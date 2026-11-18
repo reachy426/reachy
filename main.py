@@ -11,6 +11,7 @@ from brain.tts import TTS
 from brain.vad import VAD
 from motion.idle import IdleAnimation
 from motion.talking import TalkingAnimation
+from motion.dance import DanceAnimation, is_dance_command
 from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, Microphone, Speaker, rms
 from robot.connection import ReachyConnection
 from websockets.exceptions import ConnectionClosed
@@ -36,23 +37,24 @@ class ReachyFSM:
         self.current_rms = 0.0
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
-
+        self._dance = DanceAnimation(mini)
     def transition(self, new_state: State) -> None:
         if new_state is not self.state:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
         self.state = new_state
-
     async def motion_loop(self, stop_event: asyncio.Event) -> None:
         t0 = time.monotonic()
         while not stop_event.is_set():
             t = time.monotonic() - t0
+            body = 0.0
             if self.state is State.SPEAKING:
                 head, antennas = self._talking.pose_at(t, self.current_rms)
+            elif self.state is State.DANCING:
+                head, antennas, body = self._dance.pose_at(t)
             else:
                 head, antennas = self._idle._pose_at(t)
-            self.mini.set_target(head=head, antennas=antennas)
+            self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
             await asyncio.sleep(1.0 / MOTION_HZ)
-
     async def dialogue_loop(self, mic, vad_listen, vad_interrupt, stt, llm, tts, speaker, stop_event) -> None:
         tail = []
         while not stop_event.is_set():
@@ -61,14 +63,16 @@ class ReachyFSM:
             tail = []
             if stop_event.is_set() or speech is None:
                 continue
-
             self.transition(State.THINKING)
             text = await stt.transcribe(speech)
             if not text:
                 print("[STT] 未识别到有效文本，回到倾听", flush=True)
                 continue
             print(f"[STT] 转写：{text}", flush=True)
-
+            if is_dance_command(text):
+                self.transition(State.DANCING)
+                await self._dance.session(mic, stop_event)
+                continue
             reply = ""
             async for delta in llm.stream(text):
                 if stop_event.is_set():
@@ -80,11 +84,9 @@ class ReachyFSM:
             if not reply:
                 continue
             print(f"[LLM] 回复：{reply}", flush=True)
-
             audio = await tts.synthesize(reply)
             if audio.size == 0:
                 continue
-
             self.transition(State.SPEAKING)
             print(f"[TTS] 播放设备: {speaker.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
             tail = await self._speak(speaker, audio, mic, vad_interrupt, stop_event)
@@ -92,7 +94,6 @@ class ReachyFSM:
                 continue               # 打断：带触发帧直接进入下一轮倾听
             mic.drain()                # 正常播完：清空回声残留
             await asyncio.sleep(0.3)   # 回声尾音衰减，避免自我触发
-
     async def _listen(self, mic, vad, stop_event, tail=None) -> np.ndarray | None:
         frames = list(tail) if tail else []
         silent = 0
@@ -123,7 +124,6 @@ class ReachyFSM:
             if len(frames) >= MAX_UTTERANCE_FRAMES:
                 break
         return np.concatenate(frames) if started and frames else None
-
     async def _speak(self, speaker, audio, mic, vad, stop_event) -> list[np.ndarray]:
         speaker.start()
         mic.drain()  # 清空 THINKING 期间积压的旧帧，避免旧语音误判打断
