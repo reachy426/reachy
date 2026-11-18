@@ -1,21 +1,29 @@
-"""brain/tts.py — macOS 原生 /usr/bin/say 离线合成（按语种片段切分，并发合成拼接）。"""
+"""brain/tts.py — Kokoro-82M 离线三语合成（按语种切分，24kHz→16kHz 重采样拼接）。"""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import re
-import subprocess
-import tempfile
 import time
 
-import miniaudio
 import numpy as np
 
 from robot.audio import SAMPLE_RATE
 
-_VOICE_PREFS = {"zh": ["Tingting", "Sinji", "Meijia"], "en": ["Samantha", "Ava"], "ja": ["Kyoko", "Otoya"]}
+# 强制离线：仅用本地 HF 缓存，不联网校验（模型与语音包已预缓存）
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+# 兼容 Homebrew espeak-ng（英语 G2P fallback 依赖）
+_ESPEAK_BIN = "/opt/homebrew/bin"
+if _ESPEAK_BIN not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = f"{_ESPEAK_BIN}:{os.environ.get('PATH', '')}"
+
+from kokoro import KModel, KPipeline  # noqa: E402  须在环境变量设置后导入
+
+REPO_ID = "hexgrad/Kokoro-82M"
+_SRC_RATE = 24000
 GAP_SAMPLES = int(0.08 * SAMPLE_RATE)  # 片段间 80ms 静音，避免拼接生硬
+_VOICES = {"zh": "zf_xiaobei", "en": "af_heart", "ja": "jf_alpha"}
 
 _KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")  # 平假名 + 片假名
 _HAN = re.compile(r"[\u4e00-\u9fff]")                # 汉字
@@ -32,20 +40,13 @@ def _kind(ch: str) -> str | None:
     return None
 
 
-def _detect_voices() -> dict[str, str]:
-    """读取本机语音包，按语种返回第一个可用的 voice 名。"""
-    try:
-        out = subprocess.run(["/usr/bin/say", "-v", "?"], capture_output=True, text=True, timeout=5).stdout
-        names = {line.split()[0] for line in out.splitlines() if line.strip()}
-    except (OSError, subprocess.SubprocessError, IndexError):
-        names = set()
-    voices: dict[str, str] = {}
-    for lang, prefs in _VOICE_PREFS.items():
-        for p in prefs:
-            if p in names:
-                voices[lang] = p
-                break
-    return voices
+def _resample(x: np.ndarray, in_rate: int = _SRC_RATE, out_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """24kHz → 16kHz 线性重采样（无 scipy 依赖）。"""
+    n = x.shape[0]
+    out_n = max(1, int(n * out_rate / in_rate))
+    t_in = np.arange(n, dtype=np.float64) / in_rate
+    t_out = np.arange(out_n, dtype=np.float64) / out_rate
+    return np.interp(t_out, t_in, x).astype(np.float32)
 
 
 def _split_segments(text: str) -> list[tuple[str, str]]:
@@ -85,48 +86,25 @@ def _split_segments(text: str) -> list[tuple[str, str]]:
 
 
 class TTS:
-    """macOS 原生离线 TTS：按语种片段并发合成，拼接为单一音频流。"""
+    """Kokoro-82M 离线三语引擎：三语共享同一权重，按语种切分合成后拼接。"""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         self.sample_rate = sample_rate
-        self._voices = _detect_voices()
-        print(f"[TTS] 本机语音: {self._voices}", flush=True)
+        model = KModel(repo_id=REPO_ID).to("cpu").eval()  # 共享单模型，省 ~2/3 内存
+        self._pipes = {
+            "zh": KPipeline(lang_code="z", repo_id=REPO_ID, model=model),
+            "en": KPipeline(lang_code="a", repo_id=REPO_ID, model=model),
+            "ja": KPipeline(lang_code="j", repo_id=REPO_ID, model=model),
+        }
+        print("[TTS] Kokoro 离线三语引擎就绪", flush=True)
 
-    async def _say_file(self, voice: str | None, text: str) -> np.ndarray:
-        fd, path = tempfile.mkstemp(suffix=".wav")
-        os.close(fd)
-        proc = None
-        try:
-            cmd = ["/usr/bin/say", "-o", path, "--data-format=LEF32@16000"]
-            if voice:
-                cmd[1:1] = ["-v", voice]
-            cmd.append(text)
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            )
-            await proc.wait()
-            if proc.returncode != 0:
-                return np.zeros(0, dtype=np.float32)
-
-            def _decode() -> np.ndarray:
-                dec = miniaudio.decode_file(
-                    path,
-                    output_format=miniaudio.SampleFormat.FLOAT32,
-                    nchannels=1,
-                    sample_rate=self.sample_rate,
-                )
-                return np.asarray(dec.samples, dtype=np.float32)
-
-            return await asyncio.to_thread(_decode)
-        except asyncio.CancelledError:
-            if proc is not None:
-                proc.terminate()
-            raise
-        finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+    def _synth(self, lang: str, text: str) -> np.ndarray:
+        """同步合成单段，返回 16kHz float32 单声道。"""
+        pipe = self._pipes[lang]
+        parts = [r.audio.cpu().numpy() for r in pipe(text, voice=_VOICES[lang])]
+        if not parts:
+            return np.zeros(0, dtype=np.float32)
+        return _resample(np.concatenate(parts).astype(np.float32))
 
     async def synthesize(self, text: str) -> np.ndarray:
         text = text.strip()
@@ -134,12 +112,9 @@ class TTS:
             return np.zeros(0, dtype=np.float32)
         t0 = time.monotonic()
         try:
-            parts = await asyncio.gather(*[
-                self._say_file(self._voices.get(lang), seg)
-                for lang, seg in _split_segments(text)
-            ])
             out: list[np.ndarray] = []
-            for arr in parts:
+            for lang, seg in _split_segments(text):
+                arr = await asyncio.to_thread(self._synth, lang, seg)
                 if arr.size:
                     out.append(arr)
                     out.append(np.zeros(GAP_SAMPLES, dtype=np.float32))
