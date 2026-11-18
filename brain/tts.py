@@ -23,7 +23,7 @@ from kokoro import KModel, KPipeline  # noqa: E402  须在环境变量设置后�
 REPO_ID = "hexgrad/Kokoro-82M"
 _SRC_RATE = 24000
 GAP_SAMPLES = int(0.08 * SAMPLE_RATE)  # 片段间 80ms 静音，避免拼接生硬
-_VOICES = {"zh": "zf_xiaobei", "en": "af_heart", "ja": "jf_alpha"}
+_VOICES = {"zh": "zf_xiaoxiao", "en": "af_heart", "ja": "jf_alpha"}
 
 _KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")  # 平假名 + 片假名
 _HAN = re.compile(r"[\u4e00-\u9fff]")                # 汉字
