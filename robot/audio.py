@@ -2,7 +2,7 @@
 
 通过 sounddevice 直接访问 CoreAudio（配合 no_media 连接，绕过 SDK 媒体系统）。
 单个 duplex 流同时持有麦克风与机载扬声器，根治双流抢占 UAC 硬件的 err=-10863。
-采样率统一 16kHz、单声道、float32，与 webrtcvad / faster-whisper / edge-tts 对齐。
+采样率统一 16kHz、单声道、float32，与 webrtcvad / faster-whisper / say 对齐。
 """
 
 from __future__ import annotations
