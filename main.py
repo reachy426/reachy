@@ -1,7 +1,7 @@
 """Reachy Mini FSM 总控：全双工语音交互。
 
 三协程并发：动作循环(30Hz 独占舵机下发) + 持续监听(录音/VAD/异步STT) +
-消费响应(LLM 流式/TTS/播音，可被新转写随时打断)。回声消除在 robot/audio 层完成。
+消费响应(LLM 流式/TTS/播音，可被新转写随时打断)。回声由 XMOS 硬件 AEC 处理。
 """
 
 import asyncio
@@ -16,9 +16,8 @@ from brain.vad import VAD
 from motion.idle import IdleAnimation
 from motion.talking import TalkingAnimation
 from motion.dance import DanceAnimation, is_dance_command
-from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, Microphone, Speaker, rms
+from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, DuplexAudio, rms
 from robot.connection import ReachyConnection
-from robot.echo import NLMS
 from websockets.exceptions import ConnectionClosed
 
 class State(Enum):
@@ -30,6 +29,7 @@ class State(Enum):
 
 SILENCE_FRAMES = 35          # 连续静默 → 语音结束（约 1.05s）
 START_FRAMES = 5             # 连续语音 → 开口（约 150ms）
+SPEAK_START_FRAMES = 6       # SPEAKING 期间开口判定（约 180ms，防自激）
 MAX_UTTERANCE_FRAMES = 200   # 单次语音上限（约 6s）
 MOTION_HZ = 30.0
 MIN_TRANSCRIPT_LEN = 2       # 过滤 ≤1 字无意义碎片
@@ -60,25 +60,28 @@ class ReachyFSM:
                 head, antennas = self._idle._pose_at(t)
             self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
             await asyncio.sleep(1.0 / MOTION_HZ)
-    async def listen_loop(self, mic, vad, stt, stop_event) -> None:
+    async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
         """后台协程：持续监听 + VAD 断句 + 异步 STT，THINKING/SPEAKING 期间永不暂停。"""
         while not stop_event.is_set():
             if self.state is State.DANCING:
                 await asyncio.sleep(0.1)  # 跳舞期间让出麦克风给律动
                 continue
+            speaking = self.state is State.SPEAKING
+            vad = vad_speak if speaking else vad_listen   # 播音期抬高门限防自激
+            start_frames = SPEAK_START_FRAMES if speaking else START_FRAMES
             frames, started, run, silent = [], False, 0, 0
             while not stop_event.is_set():
                 if self.state is State.DANCING:
                     break
-                frame = await mic.read(timeout=0.5)
+                frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
                 if not started:
                     frames.append(frame)
                     run = run + 1 if vad.is_speech(frame) else 0
                     if run == 0:
-                        frames = frames[-START_FRAMES:]
-                    if run >= START_FRAMES:
+                        frames = frames[-start_frames:]
+                    if run >= start_frames:
                         started = True
                         print("[VAD] 检测到开口，开始录音", flush=True)
                     continue
@@ -97,7 +100,7 @@ class ReachyFSM:
             if text and len(text.strip()) >= MIN_TRANSCRIPT_LEN:
                 print(f"[STT] 转写：{text}", flush=True)
                 self.transcripts.put_nowait(text)
-    async def respond_loop(self, mic, vad, stt, llm, tts, speaker, stop_event) -> None:
+    async def respond_loop(self, duplex, stt, llm, tts, stop_event) -> None:
         """消费转写：LLM 流式 + TTS 播音；新转写到达立即打断当前生成/播音。"""
         while not stop_event.is_set():
             self.transition(State.LISTENING)
@@ -106,21 +109,22 @@ class ReachyFSM:
                 return
             if is_dance_command(text):
                 self.transition(State.DANCING)
-                await self._dance.session(mic, stop_event)
-                mic.drain()
+                await self._dance.session(duplex, stop_event)
+                duplex.drain()
                 continue
-            gen = asyncio.create_task(self._generate_and_speak(text, llm, tts, speaker, stop_event))
+            gen = asyncio.create_task(self._generate_and_speak(text, llm, tts, duplex, stop_event))
             nxt = asyncio.create_task(self.transcripts.get())
             done, _ = await asyncio.wait((gen, nxt), return_when=asyncio.FIRST_COMPLETED)
             if nxt in done:
                 new_text = nxt.result()
                 gen.cancel()
                 await asyncio.gather(gen, return_exceptions=True)
+                duplex.clear_spk()  # 打断：立即清空播放队列
                 self.transcripts.put_nowait(new_text)  # 交回队列，下轮处理最新转写
             else:
                 nxt.cancel()
                 await asyncio.gather(nxt, return_exceptions=True)
-    async def _generate_and_speak(self, text, llm, tts, speaker, stop_event) -> None:
+    async def _generate_and_speak(self, text, llm, tts, duplex, stop_event) -> None:
         self.transition(State.THINKING)
         reply = ""
         async for delta in llm.stream(text):
@@ -136,20 +140,16 @@ class ReachyFSM:
         if audio.size == 0:
             return
         self.transition(State.SPEAKING)
-        print(f"[TTS] 播放设备: {speaker.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
-        await self._speak(speaker, audio, stop_event)
-    async def _speak(self, speaker, audio, stop_event) -> None:
-        speaker.start()
-        try:
-            for i in range(0, audio.size, CHUNK_SAMPLES):
-                if stop_event.is_set():
-                    break
-                chunk = audio[i:i + CHUNK_SAMPLES]
-                self.current_rms = rms(chunk)
-                await asyncio.to_thread(speaker.write, chunk)
-        finally:
-            speaker.stop()
-            self.current_rms = 0.0
+        print(f"[TTS] 播放设备: {duplex.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
+        await self._speak(duplex, audio, stop_event)
+    async def _speak(self, duplex, audio, stop_event) -> None:
+        for i in range(0, audio.size, CHUNK_SAMPLES):
+            if stop_event.is_set():
+                break
+            chunk = audio[i:i + CHUNK_SAMPLES]
+            self.current_rms = rms(chunk)
+            await duplex.write(chunk)
+        self.current_rms = 0.0
 
 def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     loop = asyncio.new_event_loop()
@@ -160,27 +160,25 @@ def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     return loop, stop_event
 
 async def _run(mini, stop_event: asyncio.Event) -> None:
-    canceller = NLMS()
-    mic = Microphone(canceller=canceller)
-    speaker = Speaker(canceller=canceller)
-    mic.start()
-    vad = VAD(energy_threshold=0.013)  # 恒定倾听门限，全双工不停耳
+    duplex = DuplexAudio(gain=2.0)
+    duplex.start()
+    vad_listen = VAD(energy_threshold=0.013)  # 倾听门限
+    vad_speak = VAD(energy_threshold=0.032)   # 播音期门限（防自激，信任 XMOS 硬件 AEC）
     stt = await asyncio.to_thread(STT)  # 模型加载 ~2.5s，放线程避免阻塞
     tts = TTS()
     llm = DeepSeekChat()                # 未设 DEEPSEEK_API_KEY 会在此抛错
     fsm = ReachyFSM(mini)
     tasks = [
         asyncio.create_task(fsm.motion_loop(stop_event)),
-        asyncio.create_task(fsm.listen_loop(mic, vad, stt, stop_event)),
-        asyncio.create_task(fsm.respond_loop(mic, vad, stt, llm, tts, speaker, stop_event)),
+        asyncio.create_task(fsm.listen_loop(duplex, vad_listen, vad_speak, stt, stop_event)),
+        asyncio.create_task(fsm.respond_loop(duplex, stt, llm, tts, stop_event)),
     ]
     try:
         await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             task.cancel()
-        mic.stop()
-        speaker.stop()
+        duplex.stop()
 
 def main() -> None:
     conn = ReachyConnection()

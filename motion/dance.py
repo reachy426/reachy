@@ -22,7 +22,7 @@ from motion.safety import (
     clamp,
     clamp_sym,
 )
-from robot.audio import Microphone, rms
+from robot.audio import rms
 
 # 幅度上限（弧度，保守）
 NOD_PITCH_AMP = math.radians(6.0)      # 节拍点头
@@ -109,7 +109,7 @@ class DanceAnimation:
         body = clamp_sym(BODY_YAW_AMP * level * math.sin(2 * math.pi * bpm / 60.0 * t + math.pi), HEAD_YAW_LIMIT)
         return head, [left, right], body
 
-    async def session(self, mic: Microphone, stop_event: asyncio.Event, duration: float = 15.0) -> None:
+    async def session(self, mic, stop_event: asyncio.Event, duration: float = 15.0) -> None:
         """DANCING 期间并发运行：读麦克风 RMS → 更新 energy/beat。"""
         self.beat = BeatTracker()
         self.energy = 0.0
