@@ -43,23 +43,25 @@ class DeepSeekChat:
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         collected = ""
         url = f"{self.base_url}/chat/completions"
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
-            async with client.stream("POST", url, json=payload, headers=headers) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        obj = json.loads(data)
-                        delta = obj["choices"][0]["delta"].get("content", "")
-                    except (json.JSONDecodeError, KeyError, IndexError):
-                        continue
-                    if delta:
-                        collected += delta
-                        yield delta
-        self._messages.append({"role": "assistant", "content": collected})
-        if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
-            self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+                async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data)
+                            delta = obj["choices"][0]["delta"].get("content", "")
+                        except (json.JSONDecodeError, KeyError, IndexError):
+                            continue
+                        if delta:
+                            collected += delta
+                            yield delta
+        finally:
+            self._messages.append({"role": "assistant", "content": collected})
+            if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
+                self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]

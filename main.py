@@ -1,4 +1,8 @@
-"""Reachy Mini FSM 总控：M2 语音对话闭环（麦克风→VAD→STT→DeepSeek→TTS→扬声器），动作循环(30Hz) 与对话循环两协程并发，舵机下发由动作循环独占。"""
+"""Reachy Mini FSM 总控：全双工语音交互。
+
+三协程并发：动作循环(30Hz 独占舵机下发) + 持续监听(录音/VAD/异步STT) +
+消费响应(LLM 流式/TTS/播音，可被新转写随时打断)。回声消除在 robot/audio 层完成。
+"""
 
 import asyncio
 import signal
@@ -14,6 +18,7 @@ from motion.talking import TalkingAnimation
 from motion.dance import DanceAnimation, is_dance_command
 from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, Microphone, Speaker, rms
 from robot.connection import ReachyConnection
+from robot.echo import NLMS
 from websockets.exceptions import ConnectionClosed
 
 class State(Enum):
@@ -23,18 +28,18 @@ class State(Enum):
     SPEAKING = auto()
     DANCING = auto()
 
-SILENCE_FRAMES = 35          # 连续静默帧数 → 语音结束（约 1.05s，防止停顿抢话）
-START_FRAMES = 5             # 连续语音帧数 → 判定开口（约 150ms，滤除孤立噪声）
-INTERRUPT_FRAMES = 6         # SPEAKING 期间连续语音帧数 → 判定打断
-INTERRUPT_BLIND_SECONDS = 0.5  # SPEAKING 前 0.5s 屏蔽打断，防机载喇叭自激
-MAX_UTTERANCE_FRAMES = 200   # 单次语音最大帧数（约 6s）
+SILENCE_FRAMES = 35          # 连续静默 → 语音结束（约 1.05s）
+START_FRAMES = 5             # 连续语音 → 开口（约 150ms）
+MAX_UTTERANCE_FRAMES = 200   # 单次语音上限（约 6s）
 MOTION_HZ = 30.0
+MIN_TRANSCRIPT_LEN = 2       # 过滤 ≤1 字无意义碎片
 
 class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
         self.state = State.IDLE
         self.current_rms = 0.0
+        self.transcripts: asyncio.Queue[str] = asyncio.Queue()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self._dance = DanceAnimation(mini)
@@ -55,104 +60,96 @@ class ReachyFSM:
                 head, antennas = self._idle._pose_at(t)
             self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
             await asyncio.sleep(1.0 / MOTION_HZ)
-    async def dialogue_loop(self, mic, vad_listen, vad_interrupt, stt, llm, tts, speaker, stop_event) -> None:
-        tail = []
+    async def listen_loop(self, mic, vad, stt, stop_event) -> None:
+        """后台协程：持续监听 + VAD 断句 + 异步 STT，THINKING/SPEAKING 期间永不暂停。"""
+        while not stop_event.is_set():
+            if self.state is State.DANCING:
+                await asyncio.sleep(0.1)  # 跳舞期间让出麦克风给律动
+                continue
+            frames, started, run, silent = [], False, 0, 0
+            while not stop_event.is_set():
+                if self.state is State.DANCING:
+                    break
+                frame = await mic.read(timeout=0.5)
+                if frame is None:
+                    continue
+                if not started:
+                    frames.append(frame)
+                    run = run + 1 if vad.is_speech(frame) else 0
+                    if run == 0:
+                        frames = frames[-START_FRAMES:]
+                    if run >= START_FRAMES:
+                        started = True
+                        print("[VAD] 检测到开口，开始录音", flush=True)
+                    continue
+                frames.append(frame)
+                if vad.is_speech(frame):
+                    silent = 0
+                else:
+                    silent += 1
+                    if silent >= SILENCE_FRAMES:
+                        break
+                if len(frames) >= MAX_UTTERANCE_FRAMES:
+                    break
+            if not started or not frames:
+                continue
+            text = await stt.transcribe(np.concatenate(frames))
+            if text and len(text.strip()) >= MIN_TRANSCRIPT_LEN:
+                print(f"[STT] 转写：{text}", flush=True)
+                self.transcripts.put_nowait(text)
+    async def respond_loop(self, mic, vad, stt, llm, tts, speaker, stop_event) -> None:
+        """消费转写：LLM 流式 + TTS 播音；新转写到达立即打断当前生成/播音。"""
         while not stop_event.is_set():
             self.transition(State.LISTENING)
-            speech = await self._listen(mic, vad_listen, stop_event, tail)
-            tail = []
-            if stop_event.is_set() or speech is None:
-                continue
-            self.transition(State.THINKING)
-            text = await stt.transcribe(speech)
-            if not text:
-                print("[STT] 未识别到有效文本，回到倾听", flush=True)
-                continue
-            print(f"[STT] 转写：{text}", flush=True)
+            text = await self.transcripts.get()
+            if stop_event.is_set():
+                return
             if is_dance_command(text):
                 self.transition(State.DANCING)
                 await self._dance.session(mic, stop_event)
+                mic.drain()
                 continue
-            reply = ""
-            async for delta in llm.stream(text):
-                if stop_event.is_set():
-                    return
-                if not reply and delta:
-                    print(f"[LLM] 首字返回：{delta!r}", flush=True)
-                reply += delta
-            reply = reply.strip()
-            if not reply:
-                continue
-            print(f"[LLM] 回复：{reply}", flush=True)
-            audio = await tts.synthesize(reply)
-            if audio.size == 0:
-                continue
-            self.transition(State.SPEAKING)
-            print(f"[TTS] 播放设备: {speaker.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
-            tail = await self._speak(speaker, audio, mic, vad_interrupt, stop_event)
-            if tail:
-                continue               # 打断：带触发帧直接进入下一轮倾听
-            mic.drain()                # 正常播完：清空回声残留
-            await asyncio.sleep(0.3)   # 回声尾音衰减，避免自我触发
-    async def _listen(self, mic, vad, stop_event, tail=None) -> np.ndarray | None:
-        frames = list(tail) if tail else []
-        silent = 0
-        started = bool(frames)  # 有打断触发帧则视为已在说话中
-        run = 0
-        while not stop_event.is_set():
-            frame = await mic.read(timeout=0.5)
-            if frame is None:
-                continue
-            if not started:
-                frames.append(frame)
-                if vad.is_speech(frame):
-                    run += 1
-                else:
-                    run = 0
-                    frames = frames[-START_FRAMES:]
-                if run >= START_FRAMES:
-                    started = True
-                    print("[VAD] 检测到开口，开始录音", flush=True)
-                continue
-            frames.append(frame)
-            if vad.is_speech(frame):
-                silent = 0
+            gen = asyncio.create_task(self._generate_and_speak(text, llm, tts, speaker, stop_event))
+            nxt = asyncio.create_task(self.transcripts.get())
+            done, _ = await asyncio.wait((gen, nxt), return_when=asyncio.FIRST_COMPLETED)
+            if nxt in done:
+                new_text = nxt.result()
+                gen.cancel()
+                await asyncio.gather(gen, return_exceptions=True)
+                self.transcripts.put_nowait(new_text)  # 交回队列，下轮处理最新转写
             else:
-                silent += 1
-                if silent >= SILENCE_FRAMES:
-                    break
-            if len(frames) >= MAX_UTTERANCE_FRAMES:
-                break
-        return np.concatenate(frames) if started and frames else None
-    async def _speak(self, speaker, audio, mic, vad, stop_event) -> list[np.ndarray]:
+                nxt.cancel()
+                await asyncio.gather(nxt, return_exceptions=True)
+    async def _generate_and_speak(self, text, llm, tts, speaker, stop_event) -> None:
+        self.transition(State.THINKING)
+        reply = ""
+        async for delta in llm.stream(text):
+            if not reply and delta:
+                print(f"[LLM] 首字返回：{delta!r}", flush=True)
+            reply += delta
+        reply = reply.strip()
+        if not reply:
+            print("[LLM] 空回复，回到倾听", flush=True)
+            return
+        print(f"[LLM] 回复：{reply}", flush=True)
+        audio = await tts.synthesize(reply)
+        if audio.size == 0:
+            return
+        self.transition(State.SPEAKING)
+        print(f"[TTS] 播放设备: {speaker.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
+        await self._speak(speaker, audio, stop_event)
+    async def _speak(self, speaker, audio, stop_event) -> None:
         speaker.start()
-        mic.drain()  # 清空 THINKING 期间积压的旧帧，避免旧语音误判打断
-        t0 = time.monotonic()
-        interrupt_run = 0
-        tail = []
         try:
             for i in range(0, audio.size, CHUNK_SAMPLES):
                 if stop_event.is_set():
                     break
-                if time.monotonic() - t0 >= INTERRUPT_BLIND_SECONDS:
-                    for _ in range(4):  # 排空麦克风队列并检测打断
-                        try:
-                            frame = mic.read_nowait()
-                        except asyncio.QueueEmpty:
-                            break
-                        speak = vad.is_speech(frame)
-                        tail = tail + [frame] if speak else []
-                        interrupt_run = interrupt_run + 1 if speak else 0
-                        if interrupt_run >= INTERRUPT_FRAMES:
-                            print("[VAD] 检测到打断，保留触发帧", flush=True)
-                            return tail
                 chunk = audio[i:i + CHUNK_SAMPLES]
                 self.current_rms = rms(chunk)
                 await asyncio.to_thread(speaker.write, chunk)
         finally:
             speaker.stop()
             self.current_rms = 0.0
-        return []
 
 def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     loop = asyncio.new_event_loop()
@@ -163,18 +160,19 @@ def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     return loop, stop_event
 
 async def _run(mini, stop_event: asyncio.Event) -> None:
-    mic = Microphone()
-    speaker = Speaker()
+    canceller = NLMS()
+    mic = Microphone(canceller=canceller)
+    speaker = Speaker(canceller=canceller)
     mic.start()
-    vad_listen = VAD(energy_threshold=0.013)     # 倾听门限，防底噪误触
-    vad_interrupt = VAD(energy_threshold=0.065)  # 打断门限，防机载喇叭自激
+    vad = VAD(energy_threshold=0.013)  # 恒定倾听门限，全双工不停耳
     stt = await asyncio.to_thread(STT)  # 模型加载 ~2.5s，放线程避免阻塞
     tts = TTS()
     llm = DeepSeekChat()                # 未设 DEEPSEEK_API_KEY 会在此抛错
     fsm = ReachyFSM(mini)
     tasks = [
         asyncio.create_task(fsm.motion_loop(stop_event)),
-        asyncio.create_task(fsm.dialogue_loop(mic, vad_listen, vad_interrupt, stt, llm, tts, speaker, stop_event)),
+        asyncio.create_task(fsm.listen_loop(mic, vad, stt, stop_event)),
+        asyncio.create_task(fsm.respond_loop(mic, vad, stt, llm, tts, speaker, stop_event)),
     ]
     try:
         await asyncio.gather(*tasks)
