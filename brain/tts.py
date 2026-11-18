@@ -39,19 +39,23 @@ class TTS:
         text = text.strip()
         if not text:
             return np.zeros(0, dtype=np.float32)
-        voice = _pick_voice(text)
-        mp3 = bytearray()
-        comm = edge_tts.Communicate(text, voice)
-        async for chunk in comm.stream():
-            if chunk.get("type") == "audio":
-                mp3 += chunk["data"]
-        if not mp3:
+        try:
+            voice = _pick_voice(text)
+            mp3 = bytearray()
+            comm = edge_tts.Communicate(text, voice)
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    mp3 += chunk["data"]
+            if not mp3:
+                return np.zeros(0, dtype=np.float32)
+            dec = await asyncio.to_thread(
+                miniaudio.decode,
+                bytes(mp3),
+                output_format=miniaudio.SampleFormat.FLOAT32,
+                nchannels=1,
+                sample_rate=self.sample_rate,
+            )
+            return np.asarray(dec.samples, dtype=np.float32)
+        except Exception as exc:
+            print(f"[TTS] 合成失败({type(exc).__name__})，切回倾听：{exc}", flush=True)
             return np.zeros(0, dtype=np.float32)
-        dec = await asyncio.to_thread(
-            miniaudio.decode,
-            bytes(mp3),
-            output_format=miniaudio.SampleFormat.FLOAT32,
-            nchannels=1,
-            sample_rate=self.sample_rate,
-        )
-        return np.asarray(dec.samples, dtype=np.float32)

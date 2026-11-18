@@ -8,6 +8,8 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 MIN_SAMPLES = 1600  # 最短有效语音 0.1s
+ALLOWED_LANGUAGES = {"zh", "en", "ja"}  # 语种白名单
+MIN_LANG_PROB = 0.65                     # 语种识别最低置信度
 
 
 class STT:
@@ -17,7 +19,7 @@ class STT:
         self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
-        """转写音频，language=None 自动检测语种（中/英/日）。"""
+        """转写音频：白名单(zh/en/ja)外或低置信度强制回退中文；抑制字幕幻觉。"""
         x = np.asarray(audio, dtype=np.float32)
         if x.ndim > 1:
             x = x.mean(axis=1)  # 多声道取均值
@@ -26,9 +28,16 @@ class STT:
         peak = float(np.abs(x).max()) if x.size else 0.0
         if peak > 1.0:
             x = x / peak  # 峰值归一化，防 XMOS DSP 过载削波
-        segments, _info = await asyncio.to_thread(
+        text, info = await self._transcribe(x, language)
+        if info.language not in ALLOWED_LANGUAGES or info.language_probability < MIN_LANG_PROB:
+            text, _ = await self._transcribe(x, "zh")
+        return text
+
+    async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
+        segments, info = await asyncio.to_thread(
             self._model.transcribe,
             x,
             language=language,
+            condition_on_previous_text=False,
         )
-        return "".join(s.text for s in segments).strip()
+        return "".join(s.text for s in segments).strip(), info
