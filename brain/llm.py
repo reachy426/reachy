@@ -12,8 +12,8 @@ API_URL = "https://api.deepseek.com/chat/completions"
 MODEL = "deepseek-chat"
 SYSTEM_PROMPT = (
     "你是 Reachy，一只可爱的桌面机器人。"
-    "用自然、口语化的中文回答，可以根据问题完整地表达多句话，"
-    "但要简洁不啰嗦，不要用 Markdown、代码块或列表。"
+    "用自然、口语化的中文回答，可以完整地表达多句话，"
+    "不要用 Markdown、代码块或列表。"
 )
 
 

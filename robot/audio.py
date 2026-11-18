@@ -17,7 +17,7 @@ FRAME_SAMPLES = 480        # 30ms（webrtcvad 帧长）
 CHUNK_SAMPLES = 1600       # 100ms 播放块
 
 MIC_DEVICE_NAME = "Reachy Mini Audio"
-SPEAKER_DEVICE_NAMES = ("MacBook Pro Speakers", "Reachy Mini Audio")
+SPEAKER_DEVICE_NAME = "Reachy Mini Audio"   # 机载扬声器（与麦克风同一 UAC 设备，2ch@16kHz）
 
 
 def _find_device(name: str, *, is_input: bool) -> Optional[int]:
@@ -30,10 +30,9 @@ def _find_device(name: str, *, is_input: bool) -> Optional[int]:
 
 
 def _resolve_speaker() -> Optional[int]:
-    """按优先级找扬声器：MacBook Pro Speakers → Reachy 本机扬声器；绝不回落到显示器默认输出。"""
-    for name in SPEAKER_DEVICE_NAMES:
-        idx = _find_device(name, is_input=False)
-        if idx is not None:
+    """锁定机载扬声器：精确匹配 Reachy Mini Audio 且 max_output_channels > 0；绝不回落到默认输出(显示器/Mac)。"""
+    for idx, dev in enumerate(sd.query_devices()):
+        if dev["name"] == SPEAKER_DEVICE_NAME and dev["max_output_channels"] > 0:
             return idx
     return None
 
@@ -48,7 +47,7 @@ def rms(x: np.ndarray) -> float:
 class Microphone:
     """后台采集线程 → asyncio.Queue（30ms 帧，非阻塞取帧）。"""
 
-    def __init__(self, device: Optional[int] = None, gain: float = 3.0) -> None:
+    def __init__(self, device: Optional[int] = None, gain: float = 2.0) -> None:
         self.device = device if device is not None else _find_device(MIC_DEVICE_NAME, is_input=True)
         if self.device is None:
             raise RuntimeError(f"未找到麦克风设备：{MIC_DEVICE_NAME}")
@@ -111,7 +110,8 @@ class Speaker:
     def __init__(self, device: Optional[int] = None) -> None:
         self.device = device if device is not None else _resolve_speaker()
         if self.device is None:
-            raise RuntimeError(f"未找到扬声器设备：{SPEAKER_DEVICE_NAMES}")
+            raise RuntimeError(f"未找到扬声器设备：{SPEAKER_DEVICE_NAME}")
+        self.device_name = sd.query_devices(self.device)["name"]
         self._stream: Optional[sd.OutputStream] = None
 
     def start(self) -> None:
