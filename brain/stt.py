@@ -16,7 +16,8 @@ class STT:
     def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8") -> None:
         self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
-    async def transcribe(self, audio: np.ndarray, language: str = "zh") -> str:
+    async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
+        """转写音频，language=None 自动检测语种（中/英/日）。"""
         x = np.asarray(audio, dtype=np.float32)
         if x.ndim > 1:
             x = x.mean(axis=1)  # 多声道取均值
@@ -29,6 +30,5 @@ class STT:
             self._model.transcribe,
             x,
             language=language,
-            initial_prompt="以下是普通话的句子。",
         )
         return "".join(s.text for s in segments).strip()

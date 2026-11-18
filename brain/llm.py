@@ -1,4 +1,4 @@
-"""brain/llm.py — DeepSeek 流式对话（httpx SSE，全异步）。"""
+"""brain/llm.py — 流式对话（httpx SSE，全异步）：DeepSeek / 本地 OpenAI 兼容服务。"""
 
 from __future__ import annotations
 
@@ -8,23 +8,25 @@ from typing import AsyncIterator
 
 import httpx
 
-API_URL = "https://api.deepseek.com/chat/completions"
+DEFAULT_BASE_URL = "https://api.deepseek.com"
 MODEL = "deepseek-chat"
+MAX_HISTORY_MESSAGES = 12  # 最近 6 轮对话（12 条 user/assistant）
 SYSTEM_PROMPT = (
-    "你是 Reachy，一只可爱的桌面机器人。"
-    "用自然、口语化的中文回答，可以完整地表达多句话，"
-    "不要用 Markdown、代码块或列表。"
+    "你是 Reachy，一只可爱的桌面机器人，精通中文、英文和日语。"
+    "用户用什么语言提问，就用同一种语言自然、口语化地回复，不要拒绝说日语。"
+    "回答简洁自然，可以完整表达多句话，不要用 Markdown、代码块或列表。"
 )
 
 
 class DeepSeekChat:
-    """流式 SSE 对话，维护简短上下文。API Key 从环境变量 DEEPSEEK_API_KEY 读取。"""
+    """流式 SSE 对话，滑动窗口上下文。支持 DeepSeek 与本地 OpenAI 兼容服务（LM Studio/Ollama）。"""
 
-    def __init__(self, api_key: str | None = None, model: str = MODEL) -> None:
+    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None) -> None:
         self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY")
         if not self.api_key:
-            raise RuntimeError("未设置 DEEPSEEK_API_KEY 环境变量，无法调用 DeepSeek")
-        self.model = model
+            raise RuntimeError("未设置 DEEPSEEK_API_KEY 环境变量，无法调用 LLM")
+        self.model = model or os.environ.get("LLM_MODEL", MODEL)
+        self.base_url = (base_url or os.environ.get("LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         self._messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
 
     async def stream(self, user_text: str) -> AsyncIterator[str]:
@@ -35,12 +37,13 @@ class DeepSeekChat:
             "messages": self._messages,
             "stream": True,
             "temperature": 0.7,
-            "max_tokens": 512,
+            "max_tokens": 256,
         }
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         collected = ""
+        url = f"{self.base_url}/chat/completions"
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
-            async with client.stream("POST", API_URL, json=payload, headers=headers) as resp:
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
@@ -57,3 +60,5 @@ class DeepSeekChat:
                         collected += delta
                         yield delta
         self._messages.append({"role": "assistant", "content": collected})
+        if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
+            self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]

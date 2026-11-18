@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import edge_tts
 import miniaudio
@@ -11,6 +12,20 @@ import numpy as np
 from robot.audio import SAMPLE_RATE
 
 VOICE = "zh-CN-XiaoxiaoNeural"
+VOICE_JA = "ja-JP-NanamiNeural"
+VOICE_EN = "en-US-AriaNeural"
+
+_KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")  # 平假名 + 片假名
+_CJK = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\u31f0-\u31ff]")  # 汉字 + 假名
+
+
+def _pick_voice(text: str) -> str:
+    """按语种选原生音色：含假名→日语；无中日字符→英语；否则中文。"""
+    if _KANA.search(text):
+        return VOICE_JA
+    if not _CJK.search(text):
+        return VOICE_EN
+    return VOICE
 
 
 class TTS:
@@ -24,8 +39,9 @@ class TTS:
         text = text.strip()
         if not text:
             return np.zeros(0, dtype=np.float32)
+        voice = _pick_voice(text)
         mp3 = bytearray()
-        comm = edge_tts.Communicate(text, self.voice)
+        comm = edge_tts.Communicate(text, voice)
         async for chunk in comm.stream():
             if chunk.get("type") == "audio":
                 mp3 += chunk["data"]

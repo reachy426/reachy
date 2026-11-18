@@ -4,9 +4,7 @@ import asyncio
 import signal
 import time
 from enum import Enum, auto
-
 import numpy as np
-
 from brain.llm import DeepSeekChat
 from brain.stt import STT
 from brain.tts import TTS
@@ -17,14 +15,12 @@ from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, Microphone, Speaker, rms
 from robot.connection import ReachyConnection
 from websockets.exceptions import ConnectionClosed
 
-
 class State(Enum):
     IDLE = auto()
     LISTENING = auto()
     THINKING = auto()
     SPEAKING = auto()
     DANCING = auto()
-
 
 SILENCE_FRAMES = 35          # 连续静默帧数 → 语音结束（约 1.05s，防止停顿抢话）
 START_FRAMES = 5             # 连续语音帧数 → 判定开口（约 150ms，滤除孤立噪声）
@@ -58,9 +54,11 @@ class ReachyFSM:
             await asyncio.sleep(1.0 / MOTION_HZ)
 
     async def dialogue_loop(self, mic, vad_listen, vad_interrupt, stt, llm, tts, speaker, stop_event) -> None:
+        tail = []
         while not stop_event.is_set():
             self.transition(State.LISTENING)
-            speech = await self._listen(mic, vad_listen, stop_event)
+            speech = await self._listen(mic, vad_listen, stop_event, tail)
+            tail = []
             if stop_event.is_set() or speech is None:
                 continue
 
@@ -89,14 +87,16 @@ class ReachyFSM:
 
             self.transition(State.SPEAKING)
             print(f"[TTS] 播放设备: {speaker.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
-            await self._speak(speaker, audio, mic, vad_interrupt, stop_event)
-            mic.drain()                # 清空回声残留
+            tail = await self._speak(speaker, audio, mic, vad_interrupt, stop_event)
+            if tail:
+                continue               # 打断：带触发帧直接进入下一轮倾听
+            mic.drain()                # 正常播完：清空回声残留
             await asyncio.sleep(0.3)   # 回声尾音衰减，避免自我触发
 
-    async def _listen(self, mic, vad, stop_event) -> np.ndarray | None:
-        frames = []
+    async def _listen(self, mic, vad, stop_event, tail=None) -> np.ndarray | None:
+        frames = list(tail) if tail else []
         silent = 0
-        started = False
+        started = bool(frames)  # 有打断触发帧则视为已在说话中
         run = 0
         while not stop_event.is_set():
             frame = await mic.read(timeout=0.5)
@@ -124,11 +124,12 @@ class ReachyFSM:
                 break
         return np.concatenate(frames) if started and frames else None
 
-    async def _speak(self, speaker, audio, mic, vad, stop_event) -> None:
+    async def _speak(self, speaker, audio, mic, vad, stop_event) -> list[np.ndarray]:
         speaker.start()
         mic.drain()  # 清空 THINKING 期间积压的旧帧，避免旧语音误判打断
         t0 = time.monotonic()
         interrupt_run = 0
+        tail = []
         try:
             for i in range(0, audio.size, CHUNK_SAMPLES):
                 if stop_event.is_set():
@@ -139,17 +140,19 @@ class ReachyFSM:
                             frame = mic.read_nowait()
                         except asyncio.QueueEmpty:
                             break
-                        interrupt_run = interrupt_run + 1 if vad.is_speech(frame) else 0
+                        speak = vad.is_speech(frame)
+                        tail = tail + [frame] if speak else []
+                        interrupt_run = interrupt_run + 1 if speak else 0
                         if interrupt_run >= INTERRUPT_FRAMES:
-                            print("[VAD] 检测到打断，停止播放", flush=True)
-                            return
+                            print("[VAD] 检测到打断，保留触发帧", flush=True)
+                            return tail
                 chunk = audio[i:i + CHUNK_SAMPLES]
                 self.current_rms = rms(chunk)
                 await asyncio.to_thread(speaker.write, chunk)
         finally:
             speaker.stop()
             self.current_rms = 0.0
-
+        return []
 
 def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     loop = asyncio.new_event_loop()
@@ -158,7 +161,6 @@ def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop_event.set)
     return loop, stop_event
-
 
 async def _run(mini, stop_event: asyncio.Event) -> None:
     mic = Microphone()
@@ -182,7 +184,6 @@ async def _run(mini, stop_event: asyncio.Event) -> None:
         mic.stop()
         speaker.stop()
 
-
 def main() -> None:
     conn = ReachyConnection()
     loop, stop_event = _make_loop()
@@ -194,7 +195,6 @@ def main() -> None:
     finally:
         conn.safe_shutdown()   # cancel_move + 平滑归位
         loop.close()
-
 
 if __name__ == "__main__":
     main()
