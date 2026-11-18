@@ -13,7 +13,7 @@ MIN_SAMPLES = 1600  # 最短有效语音 0.1s
 class STT:
     """加载一次模型，多次转写。传 numpy 数组绕开 av.decode_audio 兼容问题。"""
 
-    def __init__(self, model_size: str = "base", device: str = "cpu", compute_type: str = "int8") -> None:
+    def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8") -> None:
         self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
     async def transcribe(self, audio: np.ndarray, language: str = "zh") -> str:
@@ -25,5 +25,10 @@ class STT:
         peak = float(np.abs(x).max()) if x.size else 0.0
         if peak > 1.0:
             x = x / peak  # 峰值归一化，防 XMOS DSP 过载削波
-        segments, _info = await asyncio.to_thread(self._model.transcribe, x, language=language)
+        segments, _info = await asyncio.to_thread(
+            self._model.transcribe,
+            x,
+            language=language,
+            initial_prompt="以下是普通话的句子。",
+        )
         return "".join(s.text for s in segments).strip()

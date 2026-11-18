@@ -48,10 +48,11 @@ def rms(x: np.ndarray) -> float:
 class Microphone:
     """后台采集线程 → asyncio.Queue（30ms 帧，非阻塞取帧）。"""
 
-    def __init__(self, device: Optional[int] = None) -> None:
+    def __init__(self, device: Optional[int] = None, gain: float = 3.0) -> None:
         self.device = device if device is not None else _find_device(MIC_DEVICE_NAME, is_input=True)
         if self.device is None:
             raise RuntimeError(f"未找到麦克风设备：{MIC_DEVICE_NAME}")
+        self.gain = gain
         self._loop = asyncio.get_running_loop()
         self._queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
         self._stream: Optional[sd.InputStream] = None
@@ -64,7 +65,11 @@ class Microphone:
         self._stream.start()
 
     def _on_audio(self, indata, frames, time_info, status) -> None:
-        self._loop.call_soon_threadsafe(self._put, indata[:, 0].copy())
+        # 单声道取 ch0：实测该设备 ch0==ch1（单声道信号复制到两路），取单路避免相位抵消。
+        chunk = indata[:, 0]
+        if self.gain != 1.0:
+            chunk = np.clip(chunk * self.gain, -1.0, 1.0)  # 软件增益，限幅防削波
+        self._loop.call_soon_threadsafe(self._put, chunk.copy())
 
     def _put(self, chunk: np.ndarray) -> None:
         try:
