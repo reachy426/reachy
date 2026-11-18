@@ -1,8 +1,4 @@
-"""Reachy Mini FSM 总控：全双工语音交互。
-
-三协程并发：动作循环(30Hz 独占舵机下发) + 持续监听(录音/VAD/异步STT) +
-消费响应(LLM 流式/TTS/播音，可被新转写随时打断)。回声由 XMOS 硬件 AEC 处理。
-"""
+"""Reachy Mini FSM 总控：全双工语音交互（动作/监听/消费三协程并发，XMOS 硬件 AEC）。"""
 
 import asyncio
 import signal
@@ -100,7 +96,7 @@ class ReachyFSM:
             if text and len(text.strip()) >= MIN_TRANSCRIPT_LEN:
                 print(f"[STT] 转写：{text}", flush=True)
                 self.transcripts.put_nowait(text)
-    async def respond_loop(self, duplex, stt, llm, tts, stop_event) -> None:
+    async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         """消费转写：LLM 流式 + TTS 播音；新转写到达立即打断当前生成/播音。"""
         while not stop_event.is_set():
             self.transition(State.LISTENING)
@@ -126,22 +122,30 @@ class ReachyFSM:
                 await asyncio.gather(nxt, return_exceptions=True)
     async def _generate_and_speak(self, text, llm, tts, duplex, stop_event) -> None:
         self.transition(State.THINKING)
-        reply = ""
-        async for delta in llm.stream(text):
-            if not reply and delta:
-                print(f"[LLM] 首字返回：{delta!r}", flush=True)
-            reply += delta
-        reply = reply.strip()
-        if not reply:
-            print("[LLM] 空回复，回到倾听", flush=True)
-            return
-        print(f"[LLM] 回复：{reply}", flush=True)
-        audio = await tts.synthesize(reply)
-        if audio.size == 0:
-            return
-        self.transition(State.SPEAKING)
-        print(f"[TTS] 播放设备: {duplex.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
-        await self._speak(duplex, audio, stop_event)
+        q: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def _stream() -> None:
+            n = 0
+            async for seg in llm.stream_sentences(text):
+                n += 1
+                if n == 1:
+                    print(f"[LLM] 首句：{seg!r}", flush=True)
+                q.put_nowait(seg)
+            q.put_nowait(None)
+
+        async def _speaker() -> None:
+            while True:
+                seg = await q.get()
+                if seg is None:
+                    return
+                audio = await tts.synthesize(seg)
+                if audio.size == 0:
+                    continue
+                self.transition(State.SPEAKING)
+                print(f"[TTS] 播放设备: {duplex.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
+                await self._speak(duplex, audio, stop_event)
+
+        await asyncio.gather(_stream(), _speaker())
     async def _speak(self, duplex, audio, stop_event) -> None:
         for i in range(0, audio.size, CHUNK_SAMPLES):
             if stop_event.is_set():
@@ -163,7 +167,7 @@ async def _run(mini, stop_event: asyncio.Event) -> None:
     duplex = DuplexAudio(gain=2.0)
     duplex.start()
     vad_listen = VAD(energy_threshold=0.013)  # 倾听门限
-    vad_speak = VAD(energy_threshold=0.032)   # 播音期门限（防自激，信任 XMOS 硬件 AEC）
+    vad_speak = VAD(energy_threshold=0.035)   # 播音期门限（防自激，信任 XMOS 硬件 AEC）
     stt = await asyncio.to_thread(STT)  # 模型加载 ~2.5s，放线程避免阻塞
     tts = TTS()
     llm = DeepSeekChat()                # 未设 DEEPSEEK_API_KEY 会在此抛错
@@ -171,7 +175,7 @@ async def _run(mini, stop_event: asyncio.Event) -> None:
     tasks = [
         asyncio.create_task(fsm.motion_loop(stop_event)),
         asyncio.create_task(fsm.listen_loop(duplex, vad_listen, vad_speak, stt, stop_event)),
-        asyncio.create_task(fsm.respond_loop(duplex, stt, llm, tts, stop_event)),
+        asyncio.create_task(fsm.respond_loop(duplex, llm, tts, stop_event)),
     ]
     try:
         await asyncio.gather(*tasks)

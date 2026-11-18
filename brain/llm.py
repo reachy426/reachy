@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import AsyncIterator
 
 import httpx
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
+_SENT_END = re.compile(r"[。！？!?.\n]")  # 句末标点，用于流式分句
 MODEL = "deepseek-chat"
 MAX_HISTORY_MESSAGES = 12  # 最近 6 轮对话（12 条 user/assistant）
 SYSTEM_PROMPT = (
@@ -65,3 +67,20 @@ class DeepSeekChat:
             self._messages.append({"role": "assistant", "content": collected})
             if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
                 self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
+
+    async def stream_sentences(self, user_text: str) -> AsyncIterator[str]:
+        """流式返回完整句子（≥3 字且以 。！？!?. 或换行结尾）。"""
+        buf = ""
+        async for delta in self.stream(user_text):
+            buf += delta
+            while True:
+                m = _SENT_END.search(buf)
+                if not m:
+                    break
+                idx = m.end()
+                seg = buf[:idx].strip()
+                buf = buf[idx:]
+                if len(seg) >= 3:
+                    yield seg
+        if buf.strip():
+            yield buf.strip()
