@@ -1,0 +1,58 @@
+"""brain/llm.py — DeepSeek 流式对话（httpx SSE，全异步）。"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import AsyncIterator
+
+import httpx
+
+API_URL = "https://api.deepseek.com/chat/completions"
+MODEL = "deepseek-chat"
+SYSTEM_PROMPT = (
+    "你是 Reachy，一只可爱的桌面机器人。"
+    "用简短口语化的中文回答，每次 1~3 句话，不要用 Markdown、代码块或列表。"
+)
+
+
+class DeepSeekChat:
+    """流式 SSE 对话，维护简短上下文。API Key 从环境变量 DEEPSEEK_API_KEY 读取。"""
+
+    def __init__(self, api_key: str | None = None, model: str = MODEL) -> None:
+        self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("未设置 DEEPSEEK_API_KEY 环境变量，无法调用 DeepSeek")
+        self.model = model
+        self._messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    async def stream(self, user_text: str) -> AsyncIterator[str]:
+        """流式返回 assistant 增量文本。"""
+        self._messages.append({"role": "user", "content": user_text})
+        payload = {
+            "model": self.model,
+            "messages": self._messages,
+            "stream": True,
+            "temperature": 0.7,
+            "max_tokens": 200,
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        collected = ""
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+            async with client.stream("POST", API_URL, json=payload, headers=headers) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                        delta = obj["choices"][0]["delta"].get("content", "")
+                    except (json.JSONDecodeError, KeyError, IndexError):
+                        continue
+                    if delta:
+                        collected += delta
+                        yield delta
+        self._messages.append({"role": "assistant", "content": collected})
