@@ -20,11 +20,11 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         mixed = "你好。这个主意真棒。索兰娅眼光好。"
         self.assertEqual(strip_hallucinations(mixed), "你好。")
 
-    def test_join_drops_credit_and_low_confidence(self):
+    def test_join_keeps_quiet_speech_and_drops_credits(self):
         segs = [
-            SimpleNamespace(text="你好", avg_logprob=-0.3, compression_ratio=1.1),
+            SimpleNamespace(text="你好", avg_logprob=-1.4, compression_ratio=1.1),
             SimpleNamespace(text="字幕by索兰娅", avg_logprob=-0.2, compression_ratio=1.2),
-            SimpleNamespace(text="乱码循环", avg_logprob=-1.5, compression_ratio=1.0),
+            SimpleNamespace(text="哈哈" * 20, avg_logprob=-0.2, compression_ratio=3.0),
         ]
         self.assertEqual(_join_segments(segs), "你好")
 

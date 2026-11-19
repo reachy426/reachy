@@ -12,7 +12,6 @@ from brain.hallucination import strip_hallucinations
 MIN_SAMPLES = 1600  # 最短有效语音 0.1s
 ALLOWED_LANGUAGES = {"zh", "en", "ja"}  # 语种白名单
 MIN_LANG_PROB = 0.65                     # 语种识别最低置信度
-_MIN_LOGPROB = -1.0                      # 低于此值视为解码失败（与 faster-whisper 默认一致）
 _MAX_COMPRESSION = 2.4                   # 高于此值视为重复循环
 
 
@@ -34,7 +33,9 @@ class STT:
             x = x / peak  # 峰值归一化，防 XMOS DSP 过载削波
         text, info = await self._transcribe(x, language)
         if info.language not in ALLOWED_LANGUAGES or info.language_probability < MIN_LANG_PROB:
-            text, _ = await self._transcribe(x, "zh")
+            retry, _ = await self._transcribe(x, "zh")
+            if retry:
+                text = retry  # 二次转写被滤空时保留第一次的结果，避免说不出话
         return text
 
     def _run(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
@@ -44,28 +45,27 @@ class STT:
             language=language,
             temperature=0.0,
             condition_on_previous_text=False,
+            without_timestamps=True,  # 短句不需要时间戳，避免 seek 不前进把倾听线程卡死
             vad_filter=False,
-            log_prob_threshold=_MIN_LOGPROB,
-            compression_ratio_threshold=_MAX_COMPRESSION,
         )
-        return _join_segments(segments), info
+        return _join_segments(list(segments)), info
 
     async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
         return await asyncio.to_thread(self._run, x, language)
 
 
 def _join_segments(segments) -> str:
-    """丢掉低置信片段和字幕署名，只留下能送去对话的文本。"""
+    """丢掉重复循环和字幕署名。logprob 偏低的短句仍保留，否则真实语音会被扔光。"""
     parts: list[str] = []
     for seg in segments:
         text = (getattr(seg, "text", "") or "").strip()
         if not text:
             continue
-        low = seg.avg_logprob < _MIN_LOGPROB or seg.compression_ratio > _MAX_COMPRESSION
-        cleaned = "" if low else strip_hallucinations(text)
-        if low:
-            print(f"[STT] 丢弃低置信片段：{text}", flush=True)
-        elif cleaned != text:
+        if getattr(seg, "compression_ratio", 0.0) > _MAX_COMPRESSION:
+            print(f"[STT] 丢弃重复片段：{text}", flush=True)
+            continue
+        cleaned = strip_hallucinations(text)
+        if cleaned != text:
             print(f"[STT] 丢弃字幕幻觉：{text}", flush=True)
         if cleaned:
             parts.append(cleaned)
