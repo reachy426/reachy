@@ -7,9 +7,13 @@ import asyncio
 import numpy as np
 from faster_whisper import WhisperModel
 
+from brain.hallucination import strip_hallucinations
+
 MIN_SAMPLES = 1600  # 最短有效语音 0.1s
 ALLOWED_LANGUAGES = {"zh", "en", "ja"}  # 语种白名单
 MIN_LANG_PROB = 0.65                     # 语种识别最低置信度
+_MIN_LOGPROB = -1.0                      # 低于此值视为解码失败（与 faster-whisper 默认一致）
+_MAX_COMPRESSION = 2.4                   # 高于此值视为重复循环
 
 
 class STT:
@@ -19,7 +23,7 @@ class STT:
         self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
-        """转写音频：白名单(zh/en/ja)外或低置信度强制回退中文；抑制字幕幻觉。"""
+        """转写音频：白名单(zh/en/ja)外或低置信度强制回退中文，并丢掉字幕幻觉。"""
         x = np.asarray(audio, dtype=np.float32)
         if x.ndim > 1:
             x = x.mean(axis=1)  # 多声道取均值
@@ -34,13 +38,35 @@ class STT:
         return text
 
     def _run(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
-        """转写 + segments 迭代整体在 worker 线程内执行，绝不回事件循环。"""
+        """转写 + 过滤在 worker 线程内完成。温度固定 0，禁止回退采样背字幕。"""
         segments, info = self._model.transcribe(
             x,
             language=language,
+            temperature=0.0,
             condition_on_previous_text=False,
+            vad_filter=False,
+            log_prob_threshold=_MIN_LOGPROB,
+            compression_ratio_threshold=_MAX_COMPRESSION,
         )
-        return "".join(s.text for s in segments).strip(), info
+        return _join_segments(segments), info
 
     async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
         return await asyncio.to_thread(self._run, x, language)
+
+
+def _join_segments(segments) -> str:
+    """丢掉低置信片段和字幕署名，只留下能送去对话的文本。"""
+    parts: list[str] = []
+    for seg in segments:
+        text = (getattr(seg, "text", "") or "").strip()
+        if not text:
+            continue
+        low = seg.avg_logprob < _MIN_LOGPROB or seg.compression_ratio > _MAX_COMPRESSION
+        cleaned = "" if low else strip_hallucinations(text)
+        if low:
+            print(f"[STT] 丢弃低置信片段：{text}", flush=True)
+        elif cleaned != text:
+            print(f"[STT] 丢弃字幕幻觉：{text}", flush=True)
+        if cleaned:
+            parts.append(cleaned)
+    return "".join(parts).strip()

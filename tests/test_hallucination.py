@@ -1,0 +1,63 @@
+"""字幕幻觉过滤：不加载 Whisper / 不连 MLX。"""
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from brain.hallucination import strip_hallucinations
+from brain.llm import MLXChat
+from brain.stt import _join_segments
+
+_PHRASE = "这个主意真棒，索兰娅眼光好，字幕这么棒你绝对会开心？"
+
+
+class HallucinationTest(unittest.IsolatedAsyncioTestCase):
+    def test_known_phrase_dropped(self):
+        self.assertEqual(strip_hallucinations(_PHRASE), "")
+
+    def test_real_speech_kept(self):
+        text = "你好。今天天气不错。"
+        self.assertEqual(strip_hallucinations(text), text)
+        mixed = "你好。这个主意真棒。索兰娅眼光好。"
+        self.assertEqual(strip_hallucinations(mixed), "你好。")
+
+    def test_join_drops_credit_and_low_confidence(self):
+        segs = [
+            SimpleNamespace(text="你好", avg_logprob=-0.3, compression_ratio=1.1),
+            SimpleNamespace(text="字幕by索兰娅", avg_logprob=-0.2, compression_ratio=1.2),
+            SimpleNamespace(text="乱码循环", avg_logprob=-1.5, compression_ratio=1.0),
+        ]
+        self.assertEqual(_join_segments(segs), "你好")
+
+    async def test_llm_does_not_speak_or_remember_phrase(self):
+        chat = MLXChat()
+
+        async def fake_create(**kwargs):
+            async def gen():
+                for piece in ("这个主意真棒。", "索兰娅眼光好。"):
+                    delta = mock.Mock(content=piece)
+                    yield mock.Mock(choices=[mock.Mock(delta=delta)])
+            return gen()
+
+        chat._client.chat.completions.create = fake_create
+        spoken = [seg async for seg in chat.stream_sentences("你好")]
+        self.assertEqual(spoken, [])
+        self.assertEqual([m["role"] for m in chat._messages], ["system"])
+
+    async def test_llm_keeps_normal_reply(self):
+        chat = MLXChat()
+
+        async def fake_create(**kwargs):
+            async def gen():
+                for piece in ("你好呀。", "很高兴见到你。"):
+                    delta = mock.Mock(content=piece)
+                    yield mock.Mock(choices=[mock.Mock(delta=delta)])
+            return gen()
+
+        chat._client.chat.completions.create = fake_create
+        spoken = [seg async for seg in chat.stream_sentences("你好")]
+        self.assertEqual(spoken, ["你好呀。", "很高兴见到你。"])
+        self.assertEqual(chat._messages[-1]["content"], "你好呀。很高兴见到你。")
+
+
+if __name__ == "__main__":
+    unittest.main()

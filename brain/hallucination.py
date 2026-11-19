@@ -1,0 +1,51 @@
+"""Whisper 在静音/噪声上背出的字幕署名。不能当作用户说的话，也不能念出来。"""
+
+from __future__ import annotations
+
+import re
+
+# 整句命中即丢。这些是训练集里的片尾字幕，不是日常对话。
+_MARKERS = (
+    "索兰娅",
+    "amara.org",
+    "字幕由",
+    "字幕by",
+    "字幕制作",
+    "字幕这么棒",
+    "字幕這麼棒",
+    "这个主意真棒",
+    "這個主意真棒",
+    "感谢观看",
+    "谢谢观看",
+    "感謝觀看",
+    "謝謝觀看",
+    "请不吝",
+    "請不吝",
+    "明镜与点点",
+    "明鏡與點點",
+    "点点栏目",
+    "點點欄目",
+    "thanks for watching",
+    "thank you for watching",
+)
+_CLAUSE = re.compile(r"[^。！？!?，,；;]+[。！？!?，,；;]?")
+
+
+def _fold(text: str) -> str:
+    return re.sub(r"\s+", "", text).casefold()
+
+
+_FOLDED = tuple(_fold(m) for m in _MARKERS)
+
+
+def is_hallucination(text: str) -> bool:
+    folded = _fold(text)
+    return any(marker in folded for marker in _FOLDED)
+
+
+def strip_hallucinations(text: str) -> str:
+    """删掉含署名的分句；没有命中时保持原文。"""
+    parts = [p.strip() for p in _CLAUSE.findall(text) if p.strip()]
+    if not parts or not any(is_hallucination(p) for p in parts):
+        return text.strip()
+    return "".join(p for p in parts if not is_hallucination(p)).strip()

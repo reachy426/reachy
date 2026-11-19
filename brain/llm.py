@@ -8,6 +8,8 @@ from typing import AsyncIterator
 
 from openai import AsyncOpenAI
 
+from brain.hallucination import strip_hallucinations
+
 DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
 DEFAULT_MODEL = "mlx-community/Qwen3.5-2B-4bit"
 _SENT_END = re.compile(r"[。！？!?.\n]")  # 句末标点，用于流式分句
@@ -49,7 +51,10 @@ class MLXChat:
             print(f"[LLM] 预热失败（首次对话会再试）：{type(exc).__name__}: {exc}", flush=True)
 
     async def stream(self, user_text: str) -> AsyncIterator[str]:
-        """流式返回 assistant 增量文本。"""
+        """流式返回 assistant 增量文本。字幕幻觉不入历史。"""
+        user_text = strip_hallucinations(user_text)
+        if not user_text:
+            return
         self._messages.append({"role": "user", "content": user_text})
         collected = ""
         try:
@@ -70,7 +75,11 @@ class MLXChat:
                 collected += delta.content
                 yield delta.content
         finally:
-            self._messages.append({"role": "assistant", "content": collected})
+            cleaned = strip_hallucinations(collected)
+            if cleaned:
+                self._messages.append({"role": "assistant", "content": cleaned})
+            elif self._messages and self._messages[-1].get("role") == "user":
+                self._messages.pop()
             if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
                 self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
 
@@ -84,9 +93,10 @@ class MLXChat:
                 if not m:
                     break
                 idx = m.end()
-                seg = buf[:idx].strip()
+                seg = strip_hallucinations(buf[:idx].strip())
                 buf = buf[idx:]
                 if len(seg) >= 3:
                     yield seg
-        if buf.strip():
-            yield buf.strip()
+        tail = strip_hallucinations(buf.strip())
+        if tail:
+            yield tail
