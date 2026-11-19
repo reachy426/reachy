@@ -12,6 +12,8 @@ from reachy_mini.reachy_mini import (
     INIT_HEAD_POSE,
 )
 
+from config import config
+
 SOFT_START_DURATION = 1.5  # 上电软启动平滑过渡时长（秒）
 HOME_DURATION = 1.5        # 退出归位时长（秒）
 
@@ -19,8 +21,10 @@ HOME_DURATION = 1.5        # 退出归位时长（秒）
 class ReachyConnection:
     """封装 ReachyMini 的连接生命周期与安全上电/断电流程。"""
 
-    def __init__(self, media_backend: str = "no_media") -> None:
-        self._media_backend = media_backend
+    def __init__(self, media_backend: str | None = None, host: str | None = None, port: int | None = None) -> None:
+        self._media_backend = media_backend or config.reachy_media_backend
+        self._host = host or config.reachy_host
+        self._port = port or config.reachy_port
         self.mini: ReachyMini | None = None
 
     def connect(self) -> ReachyMini:
@@ -29,7 +33,7 @@ class ReachyConnection:
         顺序说明：enable_motors 会把目标锁定在当前位姿再翻转扭矩，因此必须先
         enable_motors、后 goto_target，才能平滑过渡到初始位姿（防猛甩）。
         """
-        self.mini = ReachyMini(media_backend=self._media_backend)
+        self.mini = ReachyMini(media_backend=self._media_backend, host=self._host, port=self._port)
         self.mini.enable_motors()
         self.mini.goto_target(
             INIT_HEAD_POSE,

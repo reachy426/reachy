@@ -2,18 +2,21 @@
 import asyncio
 import signal
 import time
-from contextlib import aclosing
 from enum import Enum, auto
 import numpy as np
 from brain.llm import MLXChat
+from brain.speak import stream_speak
 from brain.stt import STT
 from brain.tts import make_tts
 from brain.vad import VAD
+from config import config
 from motion.dance import DanceAnimation, is_dance_command
+from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.talking import TalkingAnimation
-from robot.audio import DuplexAudio, rms
+from robot.audio import DuplexAudio
 from robot.connection import ReachyConnection
+from robot.vision import FaceTracker
 class State(Enum):
     IDLE = auto()
     LISTENING = auto()
@@ -37,21 +40,30 @@ class ReachyFSM:
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self._dance = DanceAnimation(mini)
+        self.gaze = GazeController(config.vision_max_yaw, config.vision_max_pitch,
+                                   config.vision_dead_zone, config.vision_ema, config.vision_rate,
+                                   config.vision_invert_yaw, config.vision_invert_pitch)
     def transition(self, new_state: State) -> None:
         if new_state is not self.state:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
         self.state = new_state
-    async def motion_loop(self, stop_event: asyncio.Event) -> None:
-        t0 = time.monotonic()
+    async def motion_loop(self, stop_event: asyncio.Event, vision: FaceTracker | None = None) -> None:
+        t0 = last = time.monotonic()
         while not stop_event.is_set():
-            t = time.monotonic() - t0
-            body = 0.0
+            now = time.monotonic()
+            dt, last = min(now - last, 0.1), now
+            t = now - t0
             if self.state is State.SPEAKING:
                 head, antennas = self._talking.pose_at(t, self.current_rms)
+                body, gain = 0.0, config.dialogue_gain
             elif self.state is State.DANCING:
                 head, antennas, body = self._dance.pose_at(t)
+                gain = 0.0  # 律动优先，暂停视觉覆盖
             else:
                 head, antennas = self._idle._pose_at(t)
+                body, gain = 0.0, config.idle_gain if self.state is State.IDLE else config.dialogue_gain
+            if vision is not None and gain > 0.0:
+                head = self.gaze.apply(head, vision.latest(), dt, gain)
             self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
             await asyncio.sleep(1.0 / MOTION_HZ)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
@@ -107,6 +119,7 @@ class ReachyFSM:
                 continue  # 过期轮，直接丢弃
             if is_dance_command(text):
                 self.transition(State.DANCING)
+                self.gaze.reset()
                 await self._dance.session(duplex, stop_event)
                 duplex.drain()
                 continue
@@ -115,38 +128,12 @@ class ReachyFSM:
         if turn != self.turn_id:
             return
         self.transition(State.THINKING)
-        q: asyncio.Queue[str | None] = asyncio.Queue()
-        async def _stream() -> None:
-            try:
-                async for seg in llm.stream_sentences(text):
-                    if stop_event.is_set() or turn != self.turn_id:
-                        return
-                    q.put_nowait(seg)
-            finally:
-                q.put_nowait(None)
-        async def _speaker() -> None:
-            first = True
-            while True:
-                seg = await q.get()
-                if seg is None:
-                    return
-                async with aclosing(tts.stream(seg)) as chunks:
-                    async for chunk in chunks:
-                        if stop_event.is_set() or turn != self.turn_id:
-                            return
-                        if chunk.size == 0:
-                            continue
-                        if first:
-                            first = False
-                            self.transition(State.SPEAKING)
-                        self.current_rms = rms(chunk)
-                        await duplex.write(chunk)
-        try:
-            await asyncio.gather(_stream(), _speaker())
-        except Exception as exc:  # LLM/TTS 断流不拖垮主循环
-            print(f"[LLM] 流中断({type(exc).__name__})：{exc}", flush=True)
-        finally:
-            self.current_rms = 0.0
+        await stream_speak(turn, text, llm, tts, duplex, stop_event,
+                           lambda: turn == self.turn_id,
+                           lambda: self.transition(State.SPEAKING), self._set_rms)
+
+    def _set_rms(self, value: float) -> None:
+        self.current_rms = value
 def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -159,6 +146,8 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
     duplex = duplex if duplex is not None else DuplexAudio(gain=2.0)
     duplex.start()
     fsm = ReachyFSM(mini)
+    vision = FaceTracker(config.camera_keywords, config.camera_index, fps=config.vision_fps,
+                         lost_seconds=config.vision_lost_seconds) if config.vision_enabled else None
     tasks: list[asyncio.Task] = []
     try:
         if vad_listen is None:
@@ -173,7 +162,7 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
             llm = MLXChat()
         await llm.warmup()                             # 启动预热
         tasks = [
-            asyncio.create_task(fsm.motion_loop(stop_event)),
+            asyncio.create_task(fsm.motion_loop(stop_event, vision)),
             asyncio.create_task(fsm.listen_loop(duplex, vad_listen, vad_speak, stt, stop_event)),
             asyncio.create_task(fsm.respond_loop(duplex, llm, tts, stop_event)),
         ]
@@ -184,6 +173,8 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if vision is not None:
+            vision.release()
         duplex.stop()
 def main() -> None:
     conn = ReachyConnection()

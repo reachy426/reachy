@@ -1,0 +1,106 @@
+"""config.py — 集中配置：`.env` 覆盖 + 默认值，收口硬编码路径/设备/IP。
+
+加载顺序：默认值 < `.env` 文件 < 进程环境变量（已存在的不被 .env 覆盖）。
+所有取值经 `Settings` 单一入口，运行期只读 `config`。
+"""
+
+from __future__ import annotations
+
+import os
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_ENV_FILE = Path(__file__).parent / ".env"
+
+
+def _load_dotenv(path: Path) -> None:
+    """极简 .env 解析：KEY=VALUE 逐行，`setdefault` 不覆盖已有环境变量。"""
+    if not path.exists():
+        return
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv(_ENV_FILE)
+
+
+def _env(key: str, default: str) -> str:
+    val = os.environ.get(key)
+    return default if val is None or val == "" else val
+
+
+def _int(key: str, default: int) -> int:
+    try:
+        return int(_env(key, str(default)))
+    except ValueError:
+        return default
+
+
+def _float(key: str, default: float) -> float:
+    try:
+        return float(_env(key, str(default)))
+    except ValueError:
+        return default
+
+
+def _bool(key: str, default: bool) -> bool:
+    val = os.environ.get(key)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _list(key: str, default: tuple[str, ...]) -> list[str]:
+    val = os.environ.get(key)
+    if not val:
+        return list(default)
+    return [s.strip() for s in val.split(",") if s.strip()]
+
+
+@dataclass(frozen=True)
+class Settings:
+    # --- 模型与运行环境（原硬编码） ---
+    tts_model_dir: str = _env("TTS_MODEL_DIR", os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"))
+    mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
+    espeak_bin: str = _env("ESPEAK_BIN", "/opt/homebrew/bin")
+
+    # --- LLM ---
+    llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
+    llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3.5-2B-4bit")
+
+    # --- Reachy 连接 ---
+    reachy_host: str = _env("REACHY_HOST", "reachy-mini.local")
+    reachy_port: int = _int("REACHY_PORT", 8000)
+    reachy_media_backend: str = _env("REACHY_MEDIA_BACKEND", "no_media")
+
+    # --- 音频设备 ---
+    audio_device_keyword: str = _env("AUDIO_DEVICE_KEYWORD", "Reachy Mini Audio")
+    audio_device_index: int | None = _int("AUDIO_DEVICE_INDEX", -1) if os.environ.get("AUDIO_DEVICE_INDEX") else None
+
+    # --- 相机 ---
+    camera_keywords: list[str] = field(default_factory=lambda: _list("CAMERA_KEYWORDS", ("Reachy Mini Camera",)))
+    camera_index: int | None = _int("CAMERA_INDEX", -1) if os.environ.get("CAMERA_INDEX") else None
+
+    # --- 视觉注视 ---
+    vision_enabled: bool = _bool("VISION_ENABLED", True)
+    vision_fps: int = _int("VISION_FPS", 5)
+    vision_lost_seconds: float = _float("VISION_LOST_SECONDS", 2.5)
+    vision_max_pitch: float = math.radians(_float("VISION_MAX_PITCH_DEG", 8.0))
+    vision_max_yaw: float = math.radians(_float("VISION_MAX_YAW_DEG", 12.0))
+    vision_dead_zone: float = _float("VISION_DEAD_ZONE", 0.08)
+    vision_ema: float = _float("VISION_EMA", 0.25)
+    vision_rate: float = math.radians(_float("VISION_RATE_DEG_S", 40.0))  # 限速 弧度/秒
+    vision_invert_yaw: bool = _bool("VISION_INVERT_YAW", False)
+    vision_invert_pitch: bool = _bool("VISION_INVERT_PITCH", False)
+
+    # 状态增益：对话中低增益跟随，避免晃头
+    idle_gain: float = _float("GAZE_IDLE_GAIN", 1.0)
+    dialogue_gain: float = _float("GAZE_DIALOGUE_GAIN", 0.35)
+
+
+config = Settings()

@@ -15,17 +15,23 @@ from typing import Optional
 import numpy as np
 import sounddevice as sd
 
+from config import config
+
 SAMPLE_RATE = 16000        # 采样率（麦克风与 TTS 统一）
 FRAME_SAMPLES = 480        # 30ms（webrtcvad 帧长）
 CHUNK_SAMPLES = 1600       # 100ms 播放块
 
-DEVICE_NAME = "Reachy Mini Audio"   # 麦克风+机载扬声器同一 UAC 设备（2ch in / 2ch out @16kHz）
+DEVICE_NAME = config.audio_device_keyword  # 麦克风+机载扬声器同一 UAC 设备（2ch in / 2ch out @16kHz）
 
 
 def _find_duplex_device() -> Optional[int]:
-    """精确匹配同时具备输入与输出的 Reachy Mini Audio 设备索引。"""
+    """按名称关键字匹配（配置覆盖索引）找出同时具备输入与输出的音频设备。"""
+    if config.audio_device_index is not None:
+        return config.audio_device_index
+    kw = config.audio_device_keyword.lower()
     for idx, dev in enumerate(sd.query_devices()):
-        if dev["name"] == DEVICE_NAME and dev["max_input_channels"] > 0 and dev["max_output_channels"] > 0:
+        name = dev["name"] or ""
+        if kw in name.lower() and dev["max_input_channels"] > 0 and dev["max_output_channels"] > 0:
             return idx
     return None
 

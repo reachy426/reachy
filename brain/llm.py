@@ -11,9 +11,8 @@ from typing import AsyncIterator
 from openai import AsyncOpenAI
 
 from brain.hallucination import strip_hallucinations
+from config import config
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
-DEFAULT_MODEL = "mlx-community/Qwen3.5-2B-4bit"
 _SENT_END = re.compile(r"[。！？!?.\n]")  # 句末标点，用于流式分句
 _NORM = re.compile(r"[\s。！？!?，,、.；;：:\"'“”]+")
 _WEEK = "一二三四五六日"
@@ -30,8 +29,8 @@ class MLXChat:
     """流式对话：AsyncOpenAI → mlx_lm.server OpenAI 兼容端点。滑动窗口上下文。"""
 
     def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
-        self.base_url = (base_url or os.environ.get("LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
-        self.model = model or os.environ.get("LLM_MODEL") or DEFAULT_MODEL
+        self.base_url = (base_url or os.environ.get("LLM_BASE_URL") or config.llm_base_url).rstrip("/")
+        self.model = model or os.environ.get("LLM_MODEL") or config.llm_model
         self._messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         self._client = AsyncOpenAI(api_key="mlx", base_url=self.base_url, timeout=60.0)
 

@@ -1,0 +1,76 @@
+# Mac mini (16GB) 部署适配
+
+目标机：M4 Mac mini 16GB，无内置麦/摄像头，外接 Reachy Mini + USB 相机/麦克风。
+开发机：M5 Pro 24GB。视觉强制 CPU 3–5 FPS，常驻内存增量 < 200MB。
+
+## 1. 同步
+
+```bash
+# 从开发机同步代码（排除协作状态/产物/缓存）
+rsync -av --delete \
+  --exclude '.deltabox/' --exclude 'bench_out/' --exclude '__pycache__/' \
+  --exclude '*.pyc' --exclude '.git/' \
+  ~/Documents/ChatGPT/Reachy/ macmini:~/Reachy/
+
+# 同步运行时依赖（一次性，体积大）
+rsync -av ~/reachy-mini-cli/   macmini:~/reachy-mini-cli/     # SDK + 常驻 daemon
+rsync -av ~/mlx-audio-venv/    macmini:~/mlx-audio-venv/      # Qwen3-TTS 推理 venv
+rsync -av ~/mlx-venv/          macmini:~/mlx-venv/            # mlx_lm.server（可选，看 LLM 部署方式）
+rsync -av ~/reachy-mini-cli/models/ macmini:~/reachy-mini-cli/models/
+```
+
+模型与 venv 路径若不同，用 `.env` 覆盖（见下），**勿再改代码里的硬编码**。
+
+## 2. 初始化
+
+```bash
+# 进入 Reachy 运行时 venv（Python 3.12）
+source ~/reachy-mini-cli/.venv/bin/activate
+# 安装 M4 视觉依赖（pyobjc 原生框架，锁定 13.0）
+pip install -r requirements.txt
+
+# 配置
+cp .env.example .env
+# 编辑 .env：CAMERA_KEYWORDS 改成外接 USB 相机名、AUDIO_DEVICE_KEYWORD 改成外接声卡名
+```
+
+设备名称用 `python scripts/list_devices.py` 查询后填入 `.env`。
+
+## 3. macOS 权限
+
+- 系统设置 > 隐私与安全性 > **相机**：允许运行 main.py 的终端/Python。
+- 系统设置 > 隐私与安全性 > **麦克风**：允许（sounddevice 拾音）。
+- 首次运行会弹授权框；未授权时视觉自动降级为 no-op，不崩。
+- 相机/麦克风被占用或拔除 → 视觉/音频自动降级，重插后需重启进程。
+
+## 4. 启动
+
+```bash
+# 先起 LLM 服务（若 LLM 部署在本机 mlx_lm.server）
+~/mlx-venv/bin/mlx_lm.server --model mlx-community/Qwen3.5-2B-4bit --port 8080 &
+
+# 再起主程序（串口/设备自适应，读 .env）
+~/reachy-mini-cli/.venv/bin/python main.py
+```
+
+LLM 若部署在别的机器，把 `.env` 的 `LLM_BASE_URL` 指向该机 IP（去掉本地环回）。
+
+## 5. 防休眠
+
+```bash
+# 会话内防休眠（Ctrl-C 退出）
+caffeinate -dimsu ~/reachy-mini-cli/.venv/bin/python main.py
+# 或长期关闭系统睡眠
+sudo pmset -a sleep 0
+```
+
+## 6. 自检
+
+```bash
+python scripts/selfcheck.py --vision-seconds 5
+# 期望：视觉内存增量 < 200MB、检测 3–5 FPS、有人脸时输出 (dx,dy)
+python scripts/list_devices.py
+```
+
+验收红线：视觉常驻内存增量 < 200MB、CPU 运行（不抢 GPU）、整机总 RSS 在 16GB 预算内、
+转头平滑（EMA+限速+死区）、语音打断正常（视觉不影响 30Hz 控制循环）。

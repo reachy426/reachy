@@ -12,6 +12,9 @@ env/
 # 本地同步/协作状态
 .deltabox/
 
+# 本机环境变量（勿提交真实密钥）
+.env
+
 # macOS
 .DS_Store
 

@@ -12,11 +12,12 @@ from typing import AsyncIterator
 
 import numpy as np
 
+from config import config
 from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE
 
 # 强制离线：仅用本地 HF 缓存，不联网校验（模型与语音包已预缓存）
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
-_ESPEAK_BIN = "/opt/homebrew/bin"
+_ESPEAK_BIN = config.espeak_bin
 if _ESPEAK_BIN not in os.environ.get("PATH", ""):
     os.environ["PATH"] = f"{_ESPEAK_BIN}:{os.environ.get('PATH', '')}"
 

@@ -3,11 +3,12 @@ import asyncio
 import atexit, base64, json, os, queue, re, subprocess, sys, threading, time
 from typing import AsyncIterator
 import numpy as np
+from config import config
 CHUNK_SAMPLES, SAMPLE_RATE = 1600, 16000  # 与 robot/audio.py 对齐，避免 worker 依赖 sounddevice
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
-_MODEL_DIR = os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit")
-_VENV_PY = os.path.expanduser("~/mlx-audio-venv/bin/python")
+_MODEL_DIR = config.tts_model_dir
+_VENV_PY = config.mlx_audio_venv_py
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）
 SPEAKER = "Serena"  # 中英同一人声；日语已停用，残留假名也用她
 _VOICES = {"zh": SPEAKER, "en": SPEAKER, "ja": SPEAKER}
