@@ -5,7 +5,7 @@ import time
 from contextlib import aclosing
 from enum import Enum, auto
 import numpy as np
-from brain.llm import OllamaChat
+from brain.llm import MLXChat
 from brain.stt import STT
 from brain.tts import make_tts
 from brain.vad import VAD
@@ -170,7 +170,7 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
         if tts is None:
             tts = await asyncio.to_thread(make_tts)    # Kokoro 加载放线程
         if llm is None:
-            llm = OllamaChat()
+            llm = MLXChat()
         await llm.warmup()                             # 启动预热
         tasks = [
             asyncio.create_task(fsm.motion_loop(stop_event)),

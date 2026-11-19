@@ -1,10 +1,13 @@
 """tests/test_sim.py — 纯软件模拟验收：不连真机、不加载真实模型。"""
 import asyncio
+import os
 import unittest
+from unittest import mock
 
 import numpy as np
 
 import main
+from brain import llm as llm_mod
 
 
 class FakeMini:
@@ -125,6 +128,15 @@ class SimTest(unittest.IsolatedAsyncioTestCase):
         await fsm._generate_and_speak(1, "问", llm, FakeTTS(n=2), duplex, stop)  # 不应抛
         self.assertGreater(duplex.writes, 0)      # 首句已播
         self.assertEqual(fsm.current_rms, 0.0)    # finally 已归零
+
+    async def test_5_mlx_defaults_and_extra(self):
+        """MLX 默认配置：8080 端点、无 Ollama 专用字段、关闭思考。"""
+        with mock.patch.dict(os.environ, {}, clear=True):
+            chat = llm_mod.MLXChat()
+            self.assertEqual(chat.base_url, "http://127.0.0.1:8080/v1")
+            self.assertEqual(chat.model, "mlx-community/Qwen3.5-2B-4bit")
+            self.assertDictEqual(chat._extra(), {"chat_template_kwargs": {"enable_thinking": False}})
+            self.assertTrue(chat._messages[0]["content"].endswith("/no_think"))
 
     async def test_4_stale_turn_discarded(self):
         """旧 PCM 回流：turn_id 自增后，旧轮 LLM/TTS 结果被丢弃。"""
