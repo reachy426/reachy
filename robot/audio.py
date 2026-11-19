@@ -48,12 +48,14 @@ class DuplexAudio:
         self.gain = gain
         self._loop = asyncio.get_running_loop()
         self._mic: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
-        self._spk: queue.Queue[np.ndarray] = queue.Queue()   # 线程安全播放队列
+        self._spk: queue.Queue[np.ndarray] = queue.Queue(maxsize=24)  # 有界播放缓冲 ~2.4s，满则背压
         self._partial = np.zeros(0, dtype=np.float32)
         self._lock = threading.Lock()
         self._stream: Optional[sd.Stream] = None
         self._playing = False
         self._silent_frames = 0
+        self.underruns = 0          # 播放期间缓冲耗尽（输出静音）的次数
+        self._read_spk_underrun = False
 
     @property
     def is_playing(self) -> bool:
@@ -63,10 +65,13 @@ class DuplexAudio:
     # ---- 内部回调与线程安全桥接 ----
 
     def _on_audio(self, indata, outdata, frames, time_info, status) -> None:
+        was_playing = self._playing
         chunk = np.clip(indata[:, 0] * self.gain, -1.0, 1.0)  # 取 ch0 + 软件增益限幅
         self._loop.call_soon_threadsafe(self._put_mic, chunk.copy())
         out = self._read_spk(frames)
         outdata[:, 0] = out
+        if was_playing and self._read_spk_underrun:
+            self.underruns += 1
         # 实际播放状态逐帧更新：有声即置位，连续 5 帧(150ms)静音才撤下
         if float(np.sqrt(np.mean(out * out))) > 1e-4:
             self._playing = True
@@ -105,6 +110,7 @@ class DuplexAudio:
                 break
         if filled < n:
             out[filled:] = 0.0
+        self._read_spk_underrun = filled < n
         return out
 
     # ---- 对外接口 ----

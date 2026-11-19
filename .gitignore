@@ -14,3 +14,6 @@ env/
 
 # macOS
 .DS_Store
+
+# 流式 TTS 验收产物
+bench_out/
