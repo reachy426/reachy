@@ -10,15 +10,19 @@ from typing import Optional
 
 from reachy_mini.utils import create_head_pose
 
-from motion.safety import clamp, clamp_sym
+from motion.safety import HEAD_PITCH_LIMIT, HEAD_YAW_LIMIT, clamp, clamp_sym
+
+# 注视只取安全限位的一小段。SDK 的机身相对偏航机械上限是 65°，用满会把底座带着转。
+_GAZE_YAW_CAP = HEAD_YAW_LIMIT * 0.3    # 6°
+_GAZE_PITCH_CAP = HEAD_PITCH_LIMIT * 0.27  # 约 4°
 
 
 class GazeController:
     def __init__(self, max_yaw: float, max_pitch: float, dead_zone: float = 0.08,
                  ema: float = 0.25, rate: float = 0.7, invert_yaw: bool = False,
                  invert_pitch: bool = False) -> None:
-        self.max_yaw = max_yaw
-        self.max_pitch = max_pitch
+        self.max_yaw = min(abs(max_yaw), _GAZE_YAW_CAP)
+        self.max_pitch = min(abs(max_pitch), _GAZE_PITCH_CAP)
         self.dead_zone = dead_zone
         self.ema = ema
         self.rate = rate

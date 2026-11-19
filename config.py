@@ -90,11 +90,11 @@ class Settings:
     vision_enabled: bool = _bool("VISION_ENABLED", True)
     vision_fps: int = _int("VISION_FPS", 5)
     vision_lost_seconds: float = _float("VISION_LOST_SECONDS", 2.5)
-    vision_max_pitch: float = math.radians(_float("VISION_MAX_PITCH_DEG", 8.0))
-    vision_max_yaw: float = math.radians(_float("VISION_MAX_YAW_DEG", 12.0))
+    vision_max_pitch: float = math.radians(_float("VISION_MAX_PITCH_DEG", 4.0))
+    vision_max_yaw: float = math.radians(_float("VISION_MAX_YAW_DEG", 6.0))
     vision_dead_zone: float = _float("VISION_DEAD_ZONE", 0.08)
     vision_ema: float = _float("VISION_EMA", 0.25)
-    vision_rate: float = math.radians(_float("VISION_RATE_DEG_S", 40.0))  # 限速 弧度/秒
+    vision_rate: float = math.radians(_float("VISION_RATE_DEG_S", 12.0))  # 限速，避免头猛摆带动底座
     vision_invert_yaw: bool = _bool("VISION_INVERT_YAW", False)
     vision_invert_pitch: bool = _bool("VISION_INVERT_PITCH", False)
 

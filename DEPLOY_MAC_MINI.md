@@ -1,7 +1,7 @@
 # Mac mini (16GB) 部署适配
 
 目标机：M4 Mac mini 16GB，无内置麦/摄像头，外接 Reachy Mini + USB 相机/麦克风。
-开发机：M5 Pro 24GB。视觉强制 CPU 3–5 FPS，常驻内存增量 < 200MB。
+开发机：M5 Pro 24GB。视觉 CPU 运行；本机实测见文末「实测与未测」，验收预算见「自检」。
 
 ## 1. 同步
 
@@ -74,3 +74,16 @@ python scripts/list_devices.py
 
 验收红线：视觉常驻内存增量 < 200MB、CPU 运行（不抢 GPU）、整机总 RSS 在 16GB 预算内、
 转头平滑（EMA+限速+死区）、语音打断正常（视觉不影响 30Hz 控制循环）。
+
+## 7. 实测与未测
+
+本机（M5 Pro 24GB）`python scripts/selfcheck.py --vision-seconds 4` 实测（2026-11-19）：
+检测 3.6 FPS、CPU 峰值 13.6%、视觉内存增量 39488 KB（≈39MB）、整机总 RSS 10706 MB。
+相机命中「Reachy Mini Camera」；无人脸时输出超时，有人脸时输出 (dx,dy)。
+
+未在真机测完 / 未测：
+- M4 Mac mini 16GB 上的视觉内存、CPU、FPS：未实测，不要用开发机数字顶替。
+- 转头平滑（EMA+限速+死区）、开着视觉时的语音打断：未在真机测完。
+- SDK 机械上限相对偏航 65°、机身偏航 160° 是电机行程，不是稳定站立范围；
+  注视已封顶 yaw 6° / pitch 4° / 12°/s（motion/gaze.py + config.py），避免把底座带着转。
+- 猫跟随：没有人脸时才小幅度跟随「正在动的最大猫」，不识别某一只具体猫（robot/vision.py）。
