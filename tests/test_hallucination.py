@@ -6,7 +6,8 @@ from unittest import mock
 
 from brain.hallucination import strip_hallucinations
 from brain.llm import MLXChat
-from brain.stt import _join_segments
+from brain.stt import ALLOWED_LANGUAGES, STT, _join_segments
+import numpy as np
 
 _PHRASE = "这个主意真棒，索兰娅眼光好，字幕这么棒你绝对会开心？"
 
@@ -28,6 +29,19 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(text="哈哈" * 20, avg_logprob=-0.2, compression_ratio=3.0),
         ]
         self.assertEqual(_join_segments(segs), "你好")
+
+    def test_stt_whitelist_excludes_ja(self):
+        self.assertNotIn("ja", ALLOWED_LANGUAGES)
+
+    async def test_stt_drops_confident_nonwhitelist(self):
+        stt = object.__new__(STT)  # 不加载 Whisper，只验语言分流
+
+        async def fake_transcribe(x, language):
+            self.assertIsNone(language)
+            return ("こんにちは", SimpleNamespace(language="ja", language_probability=0.9))
+
+        stt._transcribe = fake_transcribe
+        self.assertEqual(await stt.transcribe(np.zeros(3200, dtype=np.float32)), "")
 
     async def test_llm_does_not_speak_or_remember_phrase(self):
         chat = MLXChat()

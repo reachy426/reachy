@@ -10,7 +10,7 @@ from faster_whisper import WhisperModel
 from brain.hallucination import strip_hallucinations
 
 MIN_SAMPLES = 1600  # 最短有效语音 0.1s
-ALLOWED_LANGUAGES = {"zh", "en", "ja"}  # 语种白名单
+ALLOWED_LANGUAGES = {"zh", "en"}  # 语种白名单；日语已放弃，不进默认链路
 MIN_LANG_PROB = 0.65                     # 语种识别最低置信度
 _MAX_COMPRESSION = 2.4                   # 高于此值视为重复循环
 
@@ -22,7 +22,7 @@ class STT:
         self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
-        """转写音频：白名单(zh/en/ja)外或低置信度强制回退中文，并丢掉字幕幻觉。"""
+        """转写音频：白名单(zh/en)外的高置信语种直接丢弃，低置信度回退中文，并丢掉字幕幻觉。"""
         x = np.asarray(audio, dtype=np.float32)
         if x.ndim > 1:
             x = x.mean(axis=1)  # 多声道取均值
@@ -32,6 +32,8 @@ class STT:
         if peak > 1.0:
             x = x / peak  # 峰值归一化，防 XMOS DSP 过载削波
         text, info = await self._transcribe(x, language)
+        if info.language not in ALLOWED_LANGUAGES and info.language_probability >= MIN_LANG_PROB:
+            return ""  # 明确的其他语种（如日语）：直接丢弃，不硬翻成中文制造乱语
         if info.language not in ALLOWED_LANGUAGES or info.language_probability < MIN_LANG_PROB:
             retry, _ = await self._transcribe(x, "zh")
             if retry:

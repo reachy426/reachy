@@ -25,20 +25,18 @@ REPO_ID = "hexgrad/Kokoro-82M"
 DEFAULT_ENGINE = "qwen3"
 _SRC_RATE = 24000
 GAP_SAMPLES = int(0.08 * SAMPLE_RATE)  # 片段间 80ms 静音，避免拼接生硬
-_VOICES = {"zh": "zf_xiaoxiao", "en": "af_heart", "ja": "jf_alpha"}
+_VOICES = {"zh": "zf_xiaoxiao", "en": "af_heart"}
 
-_KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+_PUNCT = set(" \t,.;:!?'\"，。！？、；：")
 _HAN = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _kind(ch: str) -> str | None:
-    if _KANA.match(ch):
-        return "ja"
     if _HAN.match(ch):
-        return "han"
+        return "zh"
     if ch.isascii() and ch.isalpha():
         return "en"
-    return None
+    return None  # 假名等不念（日语已放弃），与 qwen3_tts 同一规则
 
 
 def _resample(x: np.ndarray, in_rate: int = _SRC_RATE, out_rate: int = SAMPLE_RATE) -> np.ndarray:
@@ -50,31 +48,20 @@ def _resample(x: np.ndarray, in_rate: int = _SRC_RATE, out_rate: int = SAMPLE_RA
 
 
 def _split_segments(text: str) -> list[tuple[str, str]]:
-    marks = [_kind(ch) for ch in text]
-    n = len(marks)
-    i = 0
-    while i < n:
-        if marks[i] in ("ja", "han"):
-            j = i
-            has_kana = False
-            while j < n and marks[j] in ("ja", "han"):
-                has_kana = has_kana or marks[j] == "ja"
-                j += 1
-            label = "ja" if has_kana else "zh"
-            for k in range(i, j):
-                marks[k] = label
-            i = j
-        else:
-            i += 1
+    """和 qwen3_tts 同规则：汉字→zh、ASCII 字母→en，假名等跳过。"""
     segs: list[tuple[str, str]] = []
     cur = ""
     kind: str | None = None
-    for ch, k in zip(text, marks):
-        if k is not None and kind is not None and k != kind:
+    for ch in text:
+        k = _kind(ch)
+        if k is None:
+            if kind and (ch in _PUNCT or ch.isdigit()):
+                cur += ch
+            continue
+        if kind is not None and k != kind:
             segs.append((kind, cur))
             cur = ""
-        if k is not None:
-            kind = k
+        kind = k
         cur += ch
     if cur.strip():
         segs.append((kind or "zh", cur))
@@ -82,7 +69,7 @@ def _split_segments(text: str) -> list[tuple[str, str]]:
 
 
 class KokoroTTS:
-    """Kokoro-82M 离线三语引擎：单模型三语共享，按句流水合成（边生边播）。"""
+    """Kokoro-82M 离线中英引擎：单模型双语共享，按句流水合成（边生边播）。"""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         from kokoro import KModel, KPipeline  # 仅在选用 Kokoro 时导入
@@ -91,10 +78,9 @@ class KokoroTTS:
         self._pipes = {
             "zh": KPipeline(lang_code="z", repo_id=REPO_ID, model=model),
             "en": KPipeline(lang_code="a", repo_id=REPO_ID, model=model),
-            "ja": KPipeline(lang_code="j", repo_id=REPO_ID, model=model),
         }
         self._lock = asyncio.Lock()  # 同一实例严格串行
-        print("[TTS] Kokoro 离线三语引擎就绪", flush=True)
+        print("[TTS] Kokoro 离线中英引擎就绪", flush=True)
 
     def _produce(self, text: str, out: _queue.Queue, stop: threading.Event) -> None:
         """worker 线程：逐句合成入队，句 N+1 合成与句 N 播放并行。"""

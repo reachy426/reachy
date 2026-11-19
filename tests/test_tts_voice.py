@@ -24,6 +24,11 @@ class SerenaVoiceTest(unittest.TestCase):
     def test_default_engine_is_qwen3(self):
         self.assertEqual(DEFAULT_ENGINE, "qwen3")
 
+    def test_kokoro_split_drops_kana(self):
+        from brain import tts as tts_mod
+        self.assertEqual([lang for lang, _ in tts_mod._split_segments("你好 Hello あ")], ["zh", "en"])
+        self.assertNotIn("ja", tts_mod._VOICES)
+
 
 if __name__ == "__main__":
     unittest.main()
