@@ -26,7 +26,8 @@ class State(Enum):
 SILENCE_FRAMES = 13         # 句尾静音 ~390ms → 语音结束
 PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
 START_FRAMES = 5            # 连续语音 ~150ms → 开口
-SPEAK_START_FRAMES = 6      # 播放期间开口判定 ~180ms（防自激）
+SPEAK_START_FRAMES = 4      # 播放期打断需连续 ≥4 帧（~120ms）
+SPEAK_HANGOVER = 0.45       # 整轮播完后的保护缓冲（秒）
 MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s（PCM 缓冲上限）
 MOTION_HZ = 30.0
 MIN_TRANSCRIPT_LEN = 2      # 过滤 ≤1 字无意义碎片
@@ -36,6 +37,8 @@ class ReachyFSM:
         self.state = State.IDLE
         self.current_rms = 0.0
         self.turn_id = 0                          # 开口即自增，旧轮据此废弃
+        self._speech_guard = False                # 播报期保护：整轮 TTS 期间锁定高门限
+        self._guard_until = 0.0                   # 整轮播完后的 Hangover 截止时刻
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
@@ -71,37 +74,30 @@ class ReachyFSM:
             if self.state is State.DANCING:
                 await asyncio.sleep(0.1)
                 continue
-            frames, started, run, silent = [], False, 0, 0
+            frames, preroll, started, run, silent = [], [], False, 0, 0
             turn = self.turn_id
-            while not stop_event.is_set():
-                if self.state is State.DANCING:
-                    break
+            while not stop_event.is_set() and self.state is not State.DANCING:
                 frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
-                playing = duplex.is_playing
-                vad = vad_speak if playing else vad_listen
-                start_frames = SPEAK_START_FRAMES if playing else START_FRAMES
+                preroll.append(frame)
+                preroll = preroll[-PRE_ROLL_FRAMES:]
+                now = time.monotonic()
+                guard = not started and (self._speech_guard or now < self._guard_until or duplex.is_playing)
+                vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
                 if not started:
-                    frames.append(frame)
                     run = run + 1 if vad.is_speech(frame) else 0
-                    if run == 0:
-                        frames = frames[-PRE_ROLL_FRAMES:]  # 保留 200ms 预录
-                    if run >= start_frames:
+                    if run >= need:
                         started = True
-                        self.turn_id += 1                  # 开口即废弃旧轮
+                        self.turn_id += 1
                         turn = self.turn_id
-                        duplex.clear_spk()                 # 清播放队列与回调残余
-                        print(f"[VAD] 开口，turn={turn}，开始录音", flush=True)
+                        duplex.clear_spk()
+                        frames = preroll[-need:] if guard else preroll
+                        print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
-                if vad.is_speech(frame):
-                    silent = 0
-                else:
-                    silent += 1
-                    if silent >= SILENCE_FRAMES:
-                        break
-                if len(frames) >= MAX_UTTERANCE_FRAMES:
+                silent = 0 if vad_listen.is_speech(frame) else silent + 1
+                if silent >= SILENCE_FRAMES or len(frames) >= MAX_UTTERANCE_FRAMES:
                     break
             if not started or not frames:
                 continue
@@ -128,9 +124,16 @@ class ReachyFSM:
         if turn != self.turn_id:
             return
         self.transition(State.THINKING)
-        await stream_speak(turn, text, llm, tts, duplex, stop_event,
-                           lambda: turn == self.turn_id,
-                           lambda: self.transition(State.SPEAKING), self._set_rms)
+        try:
+            await stream_speak(turn, text, llm, tts, duplex, stop_event,
+                               lambda: turn == self.turn_id, self._on_speech_start, self._set_rms)
+        finally:
+            self._speech_guard = False
+            self._guard_until = time.monotonic() + SPEAK_HANGOVER
+
+    def _on_speech_start(self) -> None:
+        self.transition(State.SPEAKING)
+        self._speech_guard = True
 
     def _set_rms(self, value: float) -> None:
         self.current_rms = value

@@ -13,8 +13,8 @@ from reachy_mini.utils import create_head_pose
 from motion.safety import HEAD_PITCH_LIMIT, HEAD_YAW_LIMIT, clamp, clamp_sym
 
 # 注视只取安全限位的一小段。SDK 的机身相对偏航机械上限是 65°，用满会把底座带着转。
-_GAZE_YAW_CAP = HEAD_YAW_LIMIT * 0.3    # 6°
-_GAZE_PITCH_CAP = HEAD_PITCH_LIMIT * 0.27  # 约 4°
+_GAZE_YAW_CAP = HEAD_YAW_LIMIT * 0.5    # 15°
+_GAZE_PITCH_CAP = HEAD_PITCH_LIMIT * 0.5  # 10°
 
 
 class GazeController:

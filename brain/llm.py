@@ -20,8 +20,9 @@ MAX_HISTORY_MESSAGES = 16       # 最近 8 轮
 SYSTEM_PROMPT = (
     "你是小瑞，一只桌面机器人。用户用中文或英文，你就用同一种语言口语回复。名字是小瑞。"
     "只回答用户这一句，不要主动另起话题，也不要复述上一句。"
+    "每次自然口语回复 2–3 句，简短像真人聊天，不要用 Markdown、代码块或列表。"
+    "禁止说“语料库饱和”“知识库已满”“无法回答”“无法处理”等系统推辞话术；不会就说不知道，但仍要自然回应。"
     "不要说 ready to chat 这种客服套话，也不要接着编没有意义的词。"
-    "只说 1–2 句，不要用 Markdown、代码块或列表。"
     "\n/no_think"
 )
 
@@ -36,13 +37,10 @@ class MLXChat:
         self._client = AsyncOpenAI(api_key="mlx", base_url=self.base_url, timeout=60.0)
 
     def _extra(self) -> dict:
-        """关闭思考，并惩罚复读。上下文窗口覆盖上一整句，不只看最后几个词。"""
+        """关闭思考 + 惩罚复读，防止 thinking 块泄漏进语音、2B 模型复读。"""
         return {
             "chat_template_kwargs": {"enable_thinking": False},
-            "repetition_penalty": 1.12,
-            "repetition_context_size": 128,
-            "presence_context_size": 128,
-            "frequency_context_size": 128,
+            "repetition_penalty": 1.1,
         }
 
     def _outbound(self) -> list[dict]:
@@ -78,6 +76,9 @@ class MLXChat:
         user_text = strip_hallucinations(user_text)
         if not user_text:
             return
+        if _dup_user(user_text, self._messages):
+            print("[LLM] 忽略与上一轮高度重复的输入", flush=True)
+            return
         self._messages.append({"role": "user", "content": user_text})
         collected = ""
         try:
@@ -85,10 +86,9 @@ class MLXChat:
                 model=self.model,
                 messages=self._outbound(),
                 stream=True,
-                temperature=0.8,
+                temperature=0.75,
                 presence_penalty=0.6,
-                frequency_penalty=0.3,
-                max_tokens=72,
+                max_tokens=256,
                 extra_body=self._extra(),
             )
             async for chunk in resp:
@@ -114,12 +114,12 @@ class MLXChat:
         """流式返回完整句子。和最近几轮说过的话相同则不念。"""
         buf, prior, spoken = "", "", 0
         async for delta in self.stream(user_text):
-            if spoken >= 2:
+            if spoken >= 3:
                 break
             if not prior:
                 prior = self._prior_norm()
             buf += delta
-            while spoken < 2:
+            while spoken < 3:
                 m = _SENT_END.search(buf)
                 if not m:
                     break
@@ -130,7 +130,7 @@ class MLXChat:
                     spoken += 1
                     yield seg
         tail = strip_hallucinations(buf.strip())
-        if spoken < 2 and tail and not _is_echo(tail, prior):
+        if spoken < 3 and tail and not _is_echo(tail, prior):
             yield tail
 
 
@@ -147,3 +147,12 @@ def _machine_status() -> str:
 def _is_echo(text: str, prior_norm: str) -> bool:
     cur = _NORM.sub("", text).casefold()
     return len(cur) >= 4 and bool(prior_norm) and cur in prior_norm
+
+
+def _dup_user(text: str, messages: list[dict]) -> bool:
+    """与上一轮用户输入高度重复则忽略，避免把回声/重复句反复写入历史。"""
+    if not messages or messages[-1].get("role") != "user":
+        return False
+    cur = _NORM.sub("", text).casefold()
+    last = _NORM.sub("", messages[-1]["content"]).casefold()
+    return bool(cur) and (cur == last or (len(cur) >= 2 and (cur in last or last in cur)))

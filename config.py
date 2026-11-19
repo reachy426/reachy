@@ -67,11 +67,10 @@ class Settings:
     # --- 模型与运行环境（原硬编码） ---
     tts_model_dir: str = _env("TTS_MODEL_DIR", os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"))
     mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
-    espeak_bin: str = _env("ESPEAK_BIN", "/opt/homebrew/bin")
 
     # --- LLM ---
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
-    llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3.5-2B-4bit")
+    llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")
 
     # --- Reachy 连接 ---
     reachy_host: str = _env("REACHY_HOST", "reachy-mini.local")
@@ -90,11 +89,11 @@ class Settings:
     vision_enabled: bool = _bool("VISION_ENABLED", True)
     vision_fps: int = _int("VISION_FPS", 5)
     vision_lost_seconds: float = _float("VISION_LOST_SECONDS", 2.5)
-    vision_max_pitch: float = math.radians(_float("VISION_MAX_PITCH_DEG", 4.0))
-    vision_max_yaw: float = math.radians(_float("VISION_MAX_YAW_DEG", 6.0))
+    vision_max_pitch: float = math.radians(_float("VISION_MAX_PITCH_DEG", 8.0))
+    vision_max_yaw: float = math.radians(_float("VISION_MAX_YAW_DEG", 12.0))
     vision_dead_zone: float = _float("VISION_DEAD_ZONE", 0.08)
-    vision_ema: float = _float("VISION_EMA", 0.25)
-    vision_rate: float = math.radians(_float("VISION_RATE_DEG_S", 12.0))  # 限速，避免头猛摆带动底座
+    vision_ema: float = _float("VISION_EMA", 0.12)
+    vision_rate: float = math.radians(_float("VISION_RATE_DEG_S", 8.0))  # 限速，放慢避免头猛摆带动底座
     vision_invert_yaw: bool = _bool("VISION_INVERT_YAW", False)
     vision_invert_pitch: bool = _bool("VISION_INVERT_PITCH", False)
 

@@ -19,12 +19,12 @@ CONTROL_HZ = 30.0
 PERIOD = 1.0 / CONTROL_HZ
 
 # 呼吸与波浪参数（振幅保守，弧度）
-BREATH_PITCH_AMP = math.radians(3.0)   # 头部俯仰呼吸幅度
-BREATH_YAW_AMP = math.radians(2.0)     # 头部偏航微摆幅度
-BREATH_FREQ = 0.25                     # 呼吸频率 Hz（约 15 次/分）
+BREATH_PITCH_AMP = math.radians(6.0)   # 头部俯仰呼吸幅度（约 2 倍）
+BREATH_YAW_AMP = math.radians(4.0)     # 头部偏航微摆幅度（约 2 倍）
+BREATH_FREQ = 0.16                     # 呼吸频率 Hz（放慢）
 
 WAVE_ANTENNA_AMP = math.radians(25.0)  # 天线波浪幅度
-WAVE_ANTENNA_FREQ = 0.5                # 天线波浪频率 Hz
+WAVE_ANTENNA_FREQ = 0.35               # 天线波浪频率 Hz（放慢）
 
 
 class IdleAnimation:

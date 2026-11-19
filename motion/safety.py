@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 
 # 安全限位（弧度）
-HEAD_PITCH_LIMIT = math.radians(15.0)
-HEAD_YAW_LIMIT = math.radians(20.0)
+HEAD_PITCH_LIMIT = math.radians(20.0)
+HEAD_YAW_LIMIT = math.radians(30.0)
 HEAD_ROLL_LIMIT = math.radians(15.0)
 ANTENNA_LIMIT = math.radians(120.0)  # 物理约 ±175°；波浪振幅远小于此
 

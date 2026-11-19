@@ -8,12 +8,12 @@ from reachy_mini.utils import create_head_pose
 
 from motion.safety import ANTENNA_LIMIT, HEAD_PITCH_LIMIT, HEAD_YAW_LIMIT, clamp_sym
 
-TALK_PITCH_AMP = math.radians(3.0)      # 说话点头幅度上限
-TALK_YAW_AMP = math.radians(2.0)        # 说话摆头幅度上限
+TALK_PITCH_AMP = math.radians(6.0)      # 说话点头幅度上限（约 2 倍）
+TALK_YAW_AMP = math.radians(4.0)        # 说话摆头幅度上限（约 2 倍）
 TALK_ANTENNA_AMP = math.radians(18.0)   # 天线摆动幅度上限
-PITCH_FREQ = 2.6                        # 点头频率 Hz
-YAW_FREQ = 1.7
-ANTENNA_FREQ = 2.0
+PITCH_FREQ = 1.4                        # 点头频率 Hz（放慢）
+YAW_FREQ = 0.9
+ANTENNA_FREQ = 1.2
 
 
 class TalkingAnimation:

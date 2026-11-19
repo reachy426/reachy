@@ -12,8 +12,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 _MODEL_DIR = config.tts_model_dir
 _VENV_PY = config.mlx_audio_venv_py
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）
-_SPEAKERS = {"zh": "Serena", "en": "Serena"}  # 中英同一人声；Ryan 是男声，不能拿来补口音
-SPEAKER = _SPEAKERS["zh"]
+SPEAKER = "Serena"  # 中英同一人声；Ryan 是男声，不能拿来补口音
 _LANGS = {"zh": "Chinese", "en": "English"}
 _HAN = re.compile(r"[\u4e00-\u9fff]")
 _PUNCT = set(" \t,.;:!?'\"，。！？、；：")
@@ -56,10 +55,6 @@ def _split_segments(text: str) -> list[tuple[str, str]]:
     flush()
     return segs
 
-def _resolve_ref(ref_audio: str | None) -> str | None:
-    # 只在显式传入或 TTS_REF_AUDIO 时克隆，不自动读 assets/ref.wav（会盖掉 Serena）
-    return (ref_audio or None) if ref_audio is not None else (os.environ.get("TTS_REF_AUDIO") or None)
-
 def _send_line(obj: dict) -> None:
     sys.__stdout__.write(json.dumps(obj, ensure_ascii=False) + "\n"); sys.__stdout__.flush()
 
@@ -84,7 +79,7 @@ def _worker_main() -> None:
         tid, lang, text = req["turn_id"], req["lang"], req["text"]
         try:
             gen = model.generate_custom_voice(
-                text=text, speaker=_SPEAKERS[lang], language=_LANGS[lang],
+                text=text, speaker=SPEAKER, language=_LANGS[lang],
                 temperature=0.5 if lang == "en" else None, max_tokens=_budget(text),
                 stream=True, streaming_interval=STREAM_INTERVAL)
             for r in gen:

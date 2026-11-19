@@ -134,7 +134,7 @@ class SimTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             chat = llm_mod.MLXChat()
             self.assertEqual(chat.base_url, "http://127.0.0.1:8080/v1")
-            self.assertEqual(chat.model, "mlx-community/Qwen3.5-2B-4bit")
+            self.assertEqual(chat.model, "mlx-community/Qwen3-4B-4bit")
             self.assertEqual(chat._extra()["chat_template_kwargs"], {"enable_thinking": False})
             self.assertGreater(chat._extra()["repetition_penalty"], 1.0)
             self.assertTrue(chat._messages[0]["content"].endswith("/no_think"))
