@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import socket
+from datetime import datetime
 from typing import AsyncIterator
 
 from openai import AsyncOpenAI
@@ -13,12 +15,13 @@ from brain.hallucination import strip_hallucinations
 DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
 DEFAULT_MODEL = "mlx-community/Qwen3.5-2B-4bit"
 _SENT_END = re.compile(r"[。！？!?.\n]")  # 句末标点，用于流式分句
-MAX_HISTORY_MESSAGES = 8        # 最近 4 轮（8 条 user/assistant）
+_NORM = re.compile(r"[\s。！？!?，,、.；;：:\"'“”]+")
+_WEEK = "一二三四五六日"
+MAX_HISTORY_MESSAGES = 16       # 最近 8 轮
 SYSTEM_PROMPT = (
-    "你是 Reachy，一只可爱的桌面机器人，精通中文、英文和日语。"
-    "用户用什么语言提问，就用同一种语言自然、口语化地回复，不要拒绝说日语。"
-    "仅允许使用中文、英文或日语回复；若遇到其他语种或疑似乱码，一律用中文礼貌追问。"
-    "直接回答，共 1–3 句，首句务必简短自然；不要用 Markdown、代码块或列表。"
+    "你是 Reachy，一只桌面机器人。用户用中文或英文，你就用同一种语言口语回复。"
+    "只回答用户这一句，不要主动另起话题，也不要复述上一句。"
+    "只说 1–2 句，不要用 Markdown、代码块或列表。"
     "\n/no_think"
 )
 
@@ -33,11 +36,31 @@ class MLXChat:
         self._client = AsyncOpenAI(api_key="mlx", base_url=self.base_url, timeout=60.0)
 
     def _extra(self) -> dict:
-        """MLX 参数经 extra_body 透传：关闭思考模式。"""
-        return {"chat_template_kwargs": {"enable_thinking": False}}
+        """关闭思考，并惩罚复读。上下文窗口覆盖上一整句，不只看最后几个词。"""
+        return {
+            "chat_template_kwargs": {"enable_thinking": False},
+            "repetition_penalty": 1.12,
+            "repetition_context_size": 128,
+            "presence_context_size": 128,
+            "frequency_context_size": 128,
+        }
+
+    def _outbound(self) -> list[dict]:
+        """请求里只附本机时钟。存进历史的原文不动，避免时间被写死。"""
+        msgs = [dict(m) for m in self._messages]
+        if msgs and msgs[0]["role"] == "system":
+            msgs[0]["content"] = f"{msgs[0]['content']}\n{_machine_status()}"
+        return msgs
+
+    def _prior_norm(self) -> str:
+        said = "".join(m["content"] for m in self._messages[:-1] if m["role"] == "assistant")
+        return _NORM.sub("", said).casefold()
 
     async def warmup(self) -> None:
-        """启动预热：发一条 1-token 请求把模型拉入内存。失败不致命，仅告警。"""
+        """预热模型。失败不挡启动。"""
+        await self._warm_model()
+
+    async def _warm_model(self) -> None:
         try:
             await self._client.chat.completions.create(
                 model=self.model,
@@ -60,9 +83,11 @@ class MLXChat:
         try:
             resp = await self._client.chat.completions.create(
                 model=self.model,
-                messages=self._messages,
+                messages=self._outbound(),
                 stream=True,
-                temperature=0.7,
+                temperature=0.8,
+                presence_penalty=0.6,
+                frequency_penalty=0.3,
                 max_tokens=256,
                 extra_body=self._extra(),
             )
@@ -76,17 +101,22 @@ class MLXChat:
                 yield delta.content
         finally:
             cleaned = strip_hallucinations(collected)
-            if cleaned:
+            if cleaned and not _is_echo(cleaned, self._prior_norm()):
                 self._messages.append({"role": "assistant", "content": cleaned})
             elif self._messages and self._messages[-1].get("role") == "user":
+                if cleaned:
+                    print("[LLM] 跳过重复回复", flush=True)
                 self._messages.pop()
             if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
                 self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
 
     async def stream_sentences(self, user_text: str) -> AsyncIterator[str]:
-        """流式返回完整句子（≥3 字且以 。！？!?. 或换行结尾）。"""
+        """流式返回完整句子。和最近几轮说过的话相同则不念。"""
         buf = ""
+        prior = ""
         async for delta in self.stream(user_text):
+            if not prior:
+                prior = self._prior_norm()
             buf += delta
             while True:
                 m = _SENT_END.search(buf)
@@ -95,8 +125,23 @@ class MLXChat:
                 idx = m.end()
                 seg = strip_hallucinations(buf[:idx].strip())
                 buf = buf[idx:]
-                if len(seg) >= 3:
+                if len(seg) >= 3 and not _is_echo(seg, prior):
                     yield seg
         tail = strip_hallucinations(buf.strip())
-        if tail:
+        if tail and not _is_echo(tail, prior):
             yield tail
+
+
+def _machine_status() -> str:
+    """每轮现读本机时钟。模型训练截止在 2024，不注入就会编造日期。"""
+    now = datetime.now().astimezone()
+    clock = f"{now:%Y年%m月%d日}星期{_WEEK[now.weekday()]} {now:%H:%M}"
+    return (
+        f"本机状态：{socket.gethostname()}，本地时间 {clock} {now.tzname() or ''}。"
+        "问日期、时间或这台电脑时只根据这句回答，不要编造。"
+    )
+
+
+def _is_echo(text: str, prior_norm: str) -> bool:
+    cur = _NORM.sub("", text).casefold()
+    return len(cur) >= 4 and bool(prior_norm) and cur in prior_norm
