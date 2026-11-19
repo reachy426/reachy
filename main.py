@@ -1,5 +1,4 @@
 """Reachy Mini FSM 总控：全双工语音交互（动作/监听/消费三协程并发，XMOS 硬件 AEC）。"""
-
 import asyncio
 import signal
 import time
@@ -12,10 +11,9 @@ from brain.vad import VAD
 from motion.idle import IdleAnimation
 from motion.talking import TalkingAnimation
 from motion.dance import DanceAnimation, is_dance_command
-from robot.audio import CHUNK_SAMPLES, SAMPLE_RATE, DuplexAudio, rms
+from robot.audio import SAMPLE_RATE, DuplexAudio, rms
 from robot.connection import ReachyConnection
 from websockets.exceptions import ConnectionClosed
-
 class State(Enum):
     IDLE = auto()
     LISTENING = auto()
@@ -29,6 +27,7 @@ SPEAK_START_FRAMES = 6       # SPEAKING 期间开口判定（约 180ms，防自�
 MAX_UTTERANCE_FRAMES = 200   # 单次语音上限（约 6s）
 MOTION_HZ = 30.0
 MIN_TRANSCRIPT_LEN = 2       # 过滤 ≤1 字无意义碎片
+SPEAK_BLIND_SECONDS = 0.4    # 进入 SPEAKING 后屏蔽打断检测的盲区
 
 class ReachyFSM:
     def __init__(self, mini) -> None:
@@ -39,7 +38,10 @@ class ReachyFSM:
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self._dance = DanceAnimation(mini)
+        self._speak_started_at: float | None = None  # 进入 SPEAKING 时间戳（每次只记一次）
     def transition(self, new_state: State) -> None:
+        if new_state is State.SPEAKING and new_state is not self.state:
+            self._speak_started_at = time.monotonic()  # 仅进入 SPEAKING 时记一次
         if new_state is not self.state:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
         self.state = new_state
@@ -57,7 +59,6 @@ class ReachyFSM:
             self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
             await asyncio.sleep(1.0 / MOTION_HZ)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
-        """后台协程：持续监听 + VAD 断句 + 异步 STT，THINKING/SPEAKING 期间永不暂停。"""
         while not stop_event.is_set():
             if self.state is State.DANCING:
                 await asyncio.sleep(0.1)  # 跳舞期间让出麦克风给律动
@@ -72,6 +73,9 @@ class ReachyFSM:
                 frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
+                if (self.state is State.SPEAKING and self._speak_started_at is not None
+                        and time.monotonic() - self._speak_started_at < SPEAK_BLIND_SECONDS):
+                    continue  # 起播 0.4s 盲区：丢弃帧，防自激打断
                 if not started:
                     frames.append(frame)
                     run = run + 1 if vad.is_speech(frame) else 0
@@ -97,7 +101,6 @@ class ReachyFSM:
                 print(f"[STT] 转写：{text}", flush=True)
                 self.transcripts.put_nowait(text)
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
-        """消费转写：LLM 流式 + TTS 播音；新转写到达立即打断当前生成/播音。"""
         while not stop_event.is_set():
             self.transition(State.LISTENING)
             text = await self.transcripts.get()
@@ -123,7 +126,6 @@ class ReachyFSM:
     async def _generate_and_speak(self, text, llm, tts, duplex, stop_event) -> None:
         self.transition(State.THINKING)
         q: asyncio.Queue[str | None] = asyncio.Queue()
-
         async def _stream() -> None:
             n = 0
             async for seg in llm.stream_sentences(text):
@@ -132,29 +134,30 @@ class ReachyFSM:
                     print(f"[LLM] 首句：{seg!r}", flush=True)
                 q.put_nowait(seg)
             q.put_nowait(None)
-
         async def _speaker() -> None:
             while True:
                 seg = await q.get()
                 if seg is None:
                     return
-                audio = await tts.synthesize(seg)
-                if audio.size == 0:
-                    continue
-                self.transition(State.SPEAKING)
-                print(f"[TTS] 播放设备: {duplex.device_name}, 时长: {audio.size / SAMPLE_RATE:.1f}s", flush=True)
-                await self._speak(duplex, audio, stop_event)
-
+                first = True
+                total = 0
+                async for chunk in tts.stream(seg):
+                    if stop_event.is_set():
+                        return
+                    if chunk.size == 0:
+                        continue
+                    if first:
+                        first = False
+                        self.transition(State.SPEAKING)
+                        print(f"[TTS] 播放设备: {duplex.device_name}", flush=True)
+                    total += chunk.size
+                    self.current_rms = rms(chunk)
+                    await duplex.write(chunk)
+                if first:
+                    continue  # 合成失败无音频，留在 THINKING 等下一句
+                print(f"[TTS] 播放时长: {total / SAMPLE_RATE:.1f}s", flush=True)
+                self.current_rms = 0.0
         await asyncio.gather(_stream(), _speaker())
-    async def _speak(self, duplex, audio, stop_event) -> None:
-        for i in range(0, audio.size, CHUNK_SAMPLES):
-            if stop_event.is_set():
-                break
-            chunk = audio[i:i + CHUNK_SAMPLES]
-            self.current_rms = rms(chunk)
-            await duplex.write(chunk)
-        self.current_rms = 0.0
-
 def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -162,12 +165,11 @@ def _make_loop() -> tuple[asyncio.AbstractEventLoop, asyncio.Event]:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop_event.set)
     return loop, stop_event
-
 async def _run(mini, stop_event: asyncio.Event) -> None:
     duplex = DuplexAudio(gain=2.0)
     duplex.start()
     vad_listen = VAD(energy_threshold=0.013)  # 倾听门限
-    vad_speak = VAD(energy_threshold=0.035)   # 播音期门限（防自激，信任 XMOS 硬件 AEC）
+    vad_speak = VAD(energy_threshold=0.048)   # 播音期门限（防自激，信任 XMOS 硬件 AEC）
     stt = await asyncio.to_thread(STT)  # 模型加载 ~2.5s，放线程避免阻塞
     tts = TTS()
     llm = DeepSeekChat()                # 未设 DEEPSEEK_API_KEY 会在此抛错
@@ -183,7 +185,6 @@ async def _run(mini, stop_event: asyncio.Event) -> None:
         for task in tasks:
             task.cancel()
         duplex.stop()
-
 def main() -> None:
     conn = ReachyConnection()
     loop, stop_event = _make_loop()
@@ -195,6 +196,5 @@ def main() -> None:
     finally:
         conn.safe_shutdown()   # cancel_move + 平滑归位
         loop.close()
-
 if __name__ == "__main__":
     main()
