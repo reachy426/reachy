@@ -33,11 +33,14 @@ class STT:
             text, _ = await self._transcribe(x, "zh")
         return text
 
-    async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
-        segments, info = await asyncio.to_thread(
-            self._model.transcribe,
+    def _run(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
+        """转写 + segments 迭代整体在 worker 线程内执行，绝不回事件循环。"""
+        segments, info = self._model.transcribe(
             x,
             language=language,
             condition_on_previous_text=False,
         )
         return "".join(s.text for s in segments).strip(), info
+
+    async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
+        return await asyncio.to_thread(self._run, x, language)

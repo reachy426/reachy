@@ -52,13 +52,29 @@ class DuplexAudio:
         self._partial = np.zeros(0, dtype=np.float32)
         self._lock = threading.Lock()
         self._stream: Optional[sd.Stream] = None
+        self._playing = False
+        self._silent_frames = 0
+
+    @property
+    def is_playing(self) -> bool:
+        """当前回调是否正在输出非静音样本（带滞后，避免块间静音闪断误切换 VAD 门限）。"""
+        return self._playing
 
     # ---- 内部回调与线程安全桥接 ----
 
     def _on_audio(self, indata, outdata, frames, time_info, status) -> None:
         chunk = np.clip(indata[:, 0] * self.gain, -1.0, 1.0)  # 取 ch0 + 软件增益限幅
         self._loop.call_soon_threadsafe(self._put_mic, chunk.copy())
-        outdata[:, 0] = self._read_spk(frames)
+        out = self._read_spk(frames)
+        outdata[:, 0] = out
+        # 实际播放状态逐帧更新：有声即置位，连续 5 帧(150ms)静音才撤下
+        if float(np.sqrt(np.mean(out * out))) > 1e-4:
+            self._playing = True
+            self._silent_frames = 0
+        else:
+            self._silent_frames += 1
+            if self._silent_frames >= 5:
+                self._playing = False
 
     def _put_mic(self, chunk: np.ndarray) -> None:
         try:
