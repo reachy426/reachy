@@ -1,4 +1,4 @@
-"""brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit (mlx-audio)：中英共用 Vivian，句内流式，独立 venv 常驻子进程。"""
+"""brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit (mlx-audio)：中英共用 Serena，句内流式，独立 venv 常驻子进程。"""
 import asyncio
 import atexit, base64, json, os, queue, re, subprocess, sys, threading, time
 from typing import AsyncIterator
@@ -9,7 +9,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 _MODEL_DIR = os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit")
 _VENV_PY = os.path.expanduser("~/mlx-audio-venv/bin/python")
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）
-SPEAKER = "Vivian"  # 中英同一人声；日语已停用，残留假名也用她
+SPEAKER = "Serena"  # 中英同一人声；日语已停用，残留假名也用她
 _VOICES = {"zh": SPEAKER, "en": SPEAKER, "ja": SPEAKER}
 _LANGS = {"zh": "Chinese", "en": "English", "ja": "Japanese"}
 _KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
@@ -52,7 +52,7 @@ def _split_segments(text: str) -> list[tuple[str, str]]:
     return segs
 
 def _resolve_ref(ref_audio: str | None) -> str | None:
-    # 只在显式传入或 TTS_REF_AUDIO 时克隆，不自动读 assets/ref.wav（会盖掉 Vivian）
+    # 只在显式传入或 TTS_REF_AUDIO 时克隆，不自动读 assets/ref.wav（会盖掉 Serena）
     return (ref_audio or None) if ref_audio is not None else (os.environ.get("TTS_REF_AUDIO") or None)
 
 def _send_line(obj: dict) -> None:

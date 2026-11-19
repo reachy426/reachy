@@ -1,4 +1,4 @@
-"""brain/tts.py — 默认 Qwen3 Vivian（中英同一人声）；TTS_ENGINE=kokoro 时才用 Kokoro。"""
+"""brain/tts.py — 默认 Qwen3 Serena（中英同一人声）；TTS_ENGINE=kokoro 时才用 Kokoro。"""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ class KokoroTTS:
 
 
 def make_tts(engine: str | None = None):
-    """默认 Qwen3 Vivian。TTS_ENGINE=kokoro 时才加载 Kokoro。"""
+    """默认 Qwen3 Serena。TTS_ENGINE=kokoro 时才加载 Kokoro。"""
     engine = (engine or os.environ.get("TTS_ENGINE") or DEFAULT_ENGINE).lower()
     if engine == "kokoro":
         return KokoroTTS()

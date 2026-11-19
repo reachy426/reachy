@@ -1,5 +1,6 @@
 """字幕幻觉过滤：不加载 Whisper / 不连 MLX。"""
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -57,6 +58,33 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         spoken = [seg async for seg in chat.stream_sentences("你好")]
         self.assertEqual(spoken, ["你好呀。", "很高兴见到你。"])
         self.assertEqual(chat._messages[-1]["content"], "你好呀。很高兴见到你。")
+
+    async def test_llm_does_not_repeat_last_reply(self):
+        chat = MLXChat()
+        chat._messages.append({"role": "assistant", "content": "我已经说过这句话呀。"})
+
+        async def fake_create(**kwargs):
+            sent = kwargs["messages"][-1]["content"]
+            self.assertEqual(sent, "继续")
+            self.assertIn("不要复述", kwargs["messages"][0]["content"])
+
+            async def gen():
+                delta = mock.Mock(content="我已经说过这句话呀。")
+                yield mock.Mock(choices=[mock.Mock(delta=delta)])
+            return gen()
+
+        chat._client.chat.completions.create = fake_create
+        spoken = [seg async for seg in chat.stream_sentences("继续")]
+        self.assertEqual(spoken, [])
+        self.assertEqual([m["role"] for m in chat._messages], ["system", "assistant"])
+
+    def test_outbound_uses_live_clock(self):
+        chat = MLXChat()
+        chat._messages.append({"role": "user", "content": "现在几点"})
+        sent = chat._outbound()[0]["content"]
+        self.assertIn(str(datetime.now().year), sent)
+        self.assertNotIn("本地时间", chat._messages[0]["content"])
+        self.assertNotIn("新闻", chat._outbound()[0]["content"])
 
 
 if __name__ == "__main__":
