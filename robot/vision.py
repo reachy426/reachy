@@ -11,7 +11,6 @@ import threading
 import time
 from typing import Optional
 
-FACE_DETECTED_SENTINEL = object()
 _MOVE = 0.08  # 归一化坐标上的位移，小于此视为抖动
 
 
@@ -65,7 +64,7 @@ class FaceTracker:
         except Exception as exc:  # pyobjc 缺失 → 降级
             print(f"[vision] pyobjc 不可用，视觉注视关闭：{type(exc).__name__}: {exc}", flush=True)
             return
-        self._AV, self._CM, self._Vision = AV, CM, Vision
+        self._CM, self._Vision = CM, Vision
         device = self._pick_device(AV, keywords, index)
         if device is None:
             print("[vision] 未找到可用相机，视觉注视关闭（无相机降级）", flush=True)

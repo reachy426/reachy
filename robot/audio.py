@@ -50,7 +50,6 @@ class DuplexAudio:
         self.device = device if device is not None else _find_duplex_device()
         if self.device is None:
             raise RuntimeError(f"未找到全双工设备：{DEVICE_NAME}")
-        self.device_name = sd.query_devices(self.device)["name"]
         self.gain = gain
         self._loop = asyncio.get_running_loop()
         self._mic: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
@@ -159,10 +158,6 @@ class DuplexAudio:
             return await asyncio.wait_for(self._mic.get(), timeout)
         except asyncio.TimeoutError:
             return None
-
-    def read_nowait(self) -> np.ndarray:
-        """非阻塞取一帧；队列空抛 asyncio.QueueEmpty。"""
-        return self._mic.get_nowait()
 
     async def write(self, chunk: np.ndarray) -> None:
         """把播放样本送入播放队列（供回调消费），非阻塞。"""

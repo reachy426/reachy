@@ -22,7 +22,6 @@ class FakeDuplex:
     def __init__(self):
         self.is_playing = False
         self.writes = 0
-        self.cleared = 0
         self.started = self.stopped = False
 
     def start(self):
@@ -39,7 +38,7 @@ class FakeDuplex:
         self.writes += 1
 
     def clear_spk(self):
-        self.cleared += 1
+        pass
 
     def drain(self):
         pass
@@ -61,15 +60,11 @@ class FakeSTT:
 class FakeTTS:
     def __init__(self, n=3):
         self.n = n
-        self.closed = False
 
     async def stream(self, seg):
-        try:
-            for _ in range(self.n):
-                yield np.ones(1600, dtype=np.float32)
-                await asyncio.sleep(0)
-        finally:
-            self.closed = True
+        for _ in range(self.n):
+            yield np.ones(1600, dtype=np.float32)
+            await asyncio.sleep(0)
 
 
 class FakeLLM:
