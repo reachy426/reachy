@@ -25,7 +25,7 @@ def _kind(ch: str) -> str | None:
 def _budget(text: str) -> int:
     han = len(_HAN.findall(text))
     lat = sum(ch.isascii() and ch.isalpha() for ch in text)
-    return min(120, 8 + han * 4 + lat)  # 12.5Hz 下说完即停，不让模型续一段
+    return min(512, 8 + han * 4 + lat)  # 12.5Hz 下说完即停，不给长句截断
 
 def _resample(x: np.ndarray, in_rate: int, out_rate: int = SAMPLE_RATE) -> np.ndarray:
     if in_rate == out_rate or x.size == 0:  return x.astype(np.float32)

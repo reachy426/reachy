@@ -36,10 +36,22 @@ _MARKERS = (
     "let me know if",
 )
 _CLAUSE = re.compile(r"[^。！？!?，,；;]+[。！？!?，,；;]?")
+_ALNUM = re.compile(r"[\W_]+", re.UNICODE)
 
 
 def _fold(text: str) -> str:
     return re.sub(r"\s+", "", text).casefold()
+
+
+def norm_text(text: str) -> str:
+    """去空白/标点并折叠大小写，用于回声比对。"""
+    return _ALNUM.sub("", text).casefold()
+
+
+def is_echo(text: str, spoken_norm: str) -> bool:
+    """STT 文本与机器人刚播内容高度重合（互为子串）→ 判为回声。"""
+    cur = norm_text(text)
+    return len(cur) >= 4 and bool(spoken_norm) and (cur in spoken_norm or spoken_norm in cur)
 
 
 _FOLDED = tuple(_fold(m) for m in _MARKERS)

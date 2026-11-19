@@ -154,6 +154,11 @@ class SimTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fsm.turn_id, 2)
         self.assertLessEqual(duplex.writes - writes_at_bump, 1)  # 旧轮停止出声
 
+    def test_6_interrupt_guard_constants(self):
+        """打断门限：播报期需持续 ≥12 帧人声，Hangover ≥700ms。"""
+        self.assertGreaterEqual(main.SPEAK_START_FRAMES, 12)
+        self.assertGreaterEqual(main.SPEAK_HANGOVER, 0.7)
+
 
 if __name__ == "__main__":
     unittest.main()

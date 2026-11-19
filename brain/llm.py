@@ -20,7 +20,8 @@ MAX_HISTORY_MESSAGES = 16       # 最近 8 轮
 SYSTEM_PROMPT = (
     "你是小瑞，一只桌面机器人。用户用中文或英文，你就用同一种语言口语回复。名字是小瑞。"
     "只回答用户这一句，不要主动另起话题，也不要复述上一句。"
-    "每次自然口语回复 2–3 句，简短像真人聊天，不要用 Markdown、代码块或列表。"
+    "日常闲聊回复尽量简短像真人聊天；但遇到解释、说明、讲故事等需要展开的问题时，要把话完整讲完，不要中途截断或只说半句。"
+    "不要用 Markdown、代码块或列表。"
     "禁止说“语料库饱和”“知识库已满”“无法回答”“无法处理”等系统推辞话术；不会就说不知道，但仍要自然回应。"
     "不要说 ready to chat 这种客服套话，也不要接着编没有意义的词。"
     "\n/no_think"
@@ -88,7 +89,7 @@ class MLXChat:
                 stream=True,
                 temperature=0.75,
                 presence_penalty=0.6,
-                max_tokens=256,
+                max_tokens=512,
                 extra_body=self._extra(),
             )
             async for chunk in resp:
@@ -111,15 +112,13 @@ class MLXChat:
                 self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
 
     async def stream_sentences(self, user_text: str) -> AsyncIterator[str]:
-        """流式返回完整句子。和最近几轮说过的话相同则不念。"""
-        buf, prior, spoken = "", "", 0
+        """流式返回完整句子（不设句数上限）。和最近几轮说过的话相同则不念。"""
+        buf, prior = "", ""
         async for delta in self.stream(user_text):
-            if spoken >= 3:
-                break
             if not prior:
                 prior = self._prior_norm()
             buf += delta
-            while spoken < 3:
+            while True:
                 m = _SENT_END.search(buf)
                 if not m:
                     break
@@ -127,10 +126,9 @@ class MLXChat:
                 seg = strip_hallucinations(buf[:idx].strip())
                 buf = buf[idx:]
                 if len(seg) >= 3 and not _is_echo(seg, prior):
-                    spoken += 1
                     yield seg
         tail = strip_hallucinations(buf.strip())
-        if spoken < 3 and tail and not _is_echo(tail, prior):
+        if tail and not _is_echo(tail, prior):
             yield tail
 
 

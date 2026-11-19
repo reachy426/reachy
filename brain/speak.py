@@ -11,7 +11,8 @@ from robot.audio import rms
 
 async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: asyncio.Event,
                        is_current: Callable[[], bool], on_start: Callable[[], None],
-                       set_rms: Callable[[float], None]) -> None:
+                       set_rms: Callable[[float], None],
+                       on_segment: Callable[[str], None] | None = None) -> None:
     """流式生成 + 逐句 TTS + 逐块写播放队列；断流不拖垮主循环。"""
     q: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -30,6 +31,8 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             seg = await q.get()
             if seg is None:
                 return
+            if on_segment is not None:
+                on_segment(seg)
             async with aclosing(tts.stream(seg)) as chunks:
                 async for chunk in chunks:
                     if stop_event.is_set() or not is_current():

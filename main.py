@@ -5,6 +5,7 @@ import time
 from enum import Enum, auto
 import numpy as np
 from brain.llm import MLXChat
+from brain.hallucination import is_echo, norm_text
 from brain.speak import stream_speak
 from brain.stt import STT
 from brain.tts import make_tts
@@ -26,8 +27,8 @@ class State(Enum):
 SILENCE_FRAMES = 13         # 句尾静音 ~390ms → 语音结束
 PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
 START_FRAMES = 5            # 连续语音 ~150ms → 开口
-SPEAK_START_FRAMES = 4      # 播放期打断需连续 ≥4 帧（~120ms）
-SPEAK_HANGOVER = 0.45       # 整轮播完后的保护缓冲（秒）
+SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
+SPEAK_HANGOVER = 0.7        # 整轮播完后的保护缓冲（秒）
 MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s（PCM 缓冲上限）
 MOTION_HZ = 30.0
 MIN_TRANSCRIPT_LEN = 2      # 过滤 ≤1 字无意义碎片
@@ -39,6 +40,7 @@ class ReachyFSM:
         self.turn_id = 0                          # 开口即自增，旧轮据此废弃
         self._speech_guard = False                # 播报期保护：整轮 TTS 期间锁定高门限
         self._guard_until = 0.0                   # 整轮播完后的 Hangover 截止时刻
+        self._spoken_norm = ""                    # 机器人刚播内容（归一化），用于回声去重
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
@@ -101,10 +103,13 @@ class ReachyFSM:
                     break
             if not started or not frames:
                 continue
-            text = await stt.transcribe(np.concatenate(frames))
-            if text and len(text.strip()) >= MIN_TRANSCRIPT_LEN and turn == self.turn_id:
-                print(f"[STT] 转写：{text}", flush=True)
-                self.transcripts.put_nowait((turn, text))
+            text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
+            if len(text) >= MIN_TRANSCRIPT_LEN and turn == self.turn_id:
+                if is_echo(text, self._spoken_norm):
+                    print(f"[STT] 丢弃回声文本：{text}", flush=True)
+                else:
+                    print(f"[STT] 转写：{text}", flush=True)
+                    self.transcripts.put_nowait((turn, text))
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         while not stop_event.is_set():
             self.transition(State.LISTENING)
@@ -126,7 +131,8 @@ class ReachyFSM:
         self.transition(State.THINKING)
         try:
             await stream_speak(turn, text, llm, tts, duplex, stop_event,
-                               lambda: turn == self.turn_id, self._on_speech_start, self._set_rms)
+                               lambda: turn == self.turn_id, self._on_speech_start, self._set_rms,
+                               on_segment=self._note_spoken)
         finally:
             self._speech_guard = False
             self._guard_until = time.monotonic() + SPEAK_HANGOVER
@@ -134,6 +140,9 @@ class ReachyFSM:
     def _on_speech_start(self) -> None:
         self.transition(State.SPEAKING)
         self._speech_guard = True
+
+    def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重
+        self._spoken_norm = (self._spoken_norm + norm_text(seg))[-256:]
 
     def _set_rms(self, value: float) -> None:
         self.current_rms = value
@@ -153,16 +162,11 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
                          lost_seconds=config.vision_lost_seconds) if config.vision_enabled else None
     tasks: list[asyncio.Task] = []
     try:
-        if vad_listen is None:
-            vad_listen = VAD(energy_threshold=0.013)   # 倾听门限
-        if vad_speak is None:
-            vad_speak = VAD(energy_threshold=0.048)    # 播放期门限（防自激）
-        if stt is None:
-            stt = await asyncio.to_thread(STT)         # whisper 加载放线程
-        if tts is None:
-            tts = await asyncio.to_thread(make_tts)    # Qwen3 Serena 加载放线程
-        if llm is None:
-            llm = MLXChat()
+        vad_listen = vad_listen or VAD(energy_threshold=0.013)   # 倾听门限
+        vad_speak = vad_speak or VAD(energy_threshold=0.048)    # 播放期门限（防自激）
+        stt = stt or (await asyncio.to_thread(STT))              # whisper 加载放线程
+        tts = tts or (await asyncio.to_thread(make_tts))         # Qwen3 Serena 加载放线程
+        llm = llm or MLXChat()
         await llm.warmup()                             # 启动预热
         tasks = [
             asyncio.create_task(fsm.motion_loop(stop_event, vision)),

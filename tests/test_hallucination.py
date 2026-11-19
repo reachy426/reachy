@@ -4,7 +4,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
-from brain.hallucination import strip_hallucinations
+from brain.hallucination import strip_hallucinations, is_echo, norm_text
 from brain.llm import MLXChat
 from brain.stt import ALLOWED_LANGUAGES, STT, _join_segments
 import numpy as np
@@ -92,6 +92,28 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         spoken = [seg async for seg in chat.stream_sentences("继续")]
         self.assertEqual(spoken, [])
         self.assertEqual([m["role"] for m in chat._messages], ["system", "assistant"])
+
+    async def test_llm_streams_more_than_three_sentences(self):
+        chat = MLXChat()
+        sents = [f"第{i}句。" for i in range(5)]
+
+        async def fake_create(**kwargs):
+            self.assertEqual(kwargs["max_tokens"], 512)
+
+            async def gen():
+                for s in sents:
+                    yield mock.Mock(choices=[mock.Mock(delta=mock.Mock(content=s))])
+            return gen()
+
+        chat._client.chat.completions.create = fake_create
+        spoken = [seg async for seg in chat.stream_sentences("讲长一点")]
+        self.assertEqual(spoken, sents)
+
+    def test_echo_dedup(self):
+        self.assertTrue(is_echo("今天天气不错", norm_text("今天天气不错。")))
+        self.assertTrue(is_echo("今天天气不错。", norm_text("今天天气不错")))
+        self.assertFalse(is_echo("继续", norm_text("今天天气不错。")))
+        self.assertFalse(is_echo("你好", norm_text("")))
 
     def test_outbound_uses_live_clock(self):
         chat = MLXChat()
