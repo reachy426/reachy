@@ -20,6 +20,7 @@ MAX_HISTORY_MESSAGES = 16       # 最近 8 轮
 SYSTEM_PROMPT = (
     "你是小瑞，一只桌面机器人。用户用中文或英文，你就用同一种语言口语回复。名字是小瑞。"
     "只回答用户这一句，不要主动另起话题，也不要复述上一句。"
+    "不要说 ready to chat 这种客服套话，也不要接着编没有意义的词。"
     "只说 1–2 句，不要用 Markdown、代码块或列表。"
     "\n/no_think"
 )
@@ -87,7 +88,7 @@ class MLXChat:
                 temperature=0.8,
                 presence_penalty=0.6,
                 frequency_penalty=0.3,
-                max_tokens=256,
+                max_tokens=72,
                 extra_body=self._extra(),
             )
             async for chunk in resp:
@@ -111,13 +112,14 @@ class MLXChat:
 
     async def stream_sentences(self, user_text: str) -> AsyncIterator[str]:
         """流式返回完整句子。和最近几轮说过的话相同则不念。"""
-        buf = ""
-        prior = ""
+        buf, prior, spoken = "", "", 0
         async for delta in self.stream(user_text):
+            if spoken >= 2:
+                break
             if not prior:
                 prior = self._prior_norm()
             buf += delta
-            while True:
+            while spoken < 2:
                 m = _SENT_END.search(buf)
                 if not m:
                     break
@@ -125,9 +127,10 @@ class MLXChat:
                 seg = strip_hallucinations(buf[:idx].strip())
                 buf = buf[idx:]
                 if len(seg) >= 3 and not _is_echo(seg, prior):
+                    spoken += 1
                     yield seg
         tail = strip_hallucinations(buf.strip())
-        if tail and not _is_echo(tail, prior):
+        if spoken < 2 and tail and not _is_echo(tail, prior):
             yield tail
 
 

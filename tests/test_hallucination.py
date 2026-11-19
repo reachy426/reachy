@@ -15,6 +15,7 @@ _PHRASE = "这个主意真棒，索兰娅眼光好，字幕这么棒你绝对会
 class HallucinationTest(unittest.IsolatedAsyncioTestCase):
     def test_known_phrase_dropped(self):
         self.assertEqual(strip_hallucinations(_PHRASE), "")
+        self.assertEqual(strip_hallucinations("Ready to chat! 今天天气不错。"), "今天天气不错。")
 
     def test_real_speech_kept(self):
         text = "你好。今天天气不错。"

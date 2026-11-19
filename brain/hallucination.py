@@ -27,6 +27,13 @@ _MARKERS = (
     "點點欄目",
     "thanks for watching",
     "thank you for watching",
+    "ready to chat",
+    "i'm ready to",
+    "i am ready to",
+    "how can i help",
+    "how can i assist",
+    "feel free to",
+    "let me know if",
 )
 _CLAUSE = re.compile(r"[^。！？!?，,；;]+[。！？!?，,；;]?")
 
