@@ -43,7 +43,7 @@ class FaceTracker:
             return
         try:
             session = AV.AVCaptureSession.alloc().init()
-            session.setSessionPreset_(AV.AVCaptureSessionPreset640x480)
+            session.setSessionPreset_(AV.AVCaptureSessionPreset352x288)  # CIF，压低缓冲/CPU，人脸检测足够
             device_input, err = AV.AVCaptureDeviceInput.deviceInputWithDevice_error_(device, None)
             if device_input is None:
                 print(f"[vision] 相机输入创建失败：{err}", flush=True)
