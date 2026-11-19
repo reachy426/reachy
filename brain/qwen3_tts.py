@@ -1,7 +1,9 @@
 """brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit (mlx-audio)：中英共用 Serena，句内流式，独立 venv 常驻子进程。"""
 import asyncio
-import atexit, base64, json, os, queue, re, subprocess, sys, threading, time
+import atexit, base64, json, os, pathlib, queue, re, subprocess, sys, threading, time
 from typing import AsyncIterator
+if (_ROOT := str(pathlib.Path(__file__).resolve().parents[1])) not in sys.path:
+    sys.path.insert(0, _ROOT)  # worker 子进程以脚本运行(sys.path[0]=brain/)，先插根目录再导 config
 import numpy as np
 from config import config
 CHUNK_SAMPLES, SAMPLE_RATE = 1600, 16000  # 与 robot/audio.py 对齐，避免 worker 依赖 sounddevice
@@ -20,8 +22,7 @@ def _kind(ch: str) -> str | None:
     return "ja" if _KANA.match(ch) else "han" if _HAN.match(ch) else "en" if (ch.isascii() and ch.isalpha()) else None
 
 def _resample(x: np.ndarray, in_rate: int, out_rate: int = SAMPLE_RATE) -> np.ndarray:
-    if in_rate == out_rate or x.size == 0:
-        return x.astype(np.float32)
+    if in_rate == out_rate or x.size == 0:  return x.astype(np.float32)
     n = x.shape[0]
     out_n = max(1, int(n * out_rate / in_rate))
     t_in = np.arange(n, dtype=np.float64) / in_rate
@@ -57,21 +58,18 @@ def _resolve_ref(ref_audio: str | None) -> str | None:
     return (ref_audio or None) if ref_audio is not None else (os.environ.get("TTS_REF_AUDIO") or None)
 
 def _send_line(obj: dict) -> None:
-    sys.__stdout__.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    sys.__stdout__.flush()
+    sys.__stdout__.write(json.dumps(obj, ensure_ascii=False) + "\n"); sys.__stdout__.flush()
 
 def _worker_main() -> None:
     sys.stdout = sys.stderr  # 库的 print 走 stderr，stdout 只留给 JSON 协议
     from mlx_audio.tts.utils import load_model
     model = load_model(_MODEL_DIR)
-    cancelled: set[int] = set()
-    inbox = queue.Queue()
+    cancelled, inbox = set(), queue.Queue()
     def _reader() -> None:
         for line in sys.stdin:
             try: req = json.loads(line)
             except Exception: continue  # noqa: BLE001
-            if req["type"] == "cancel": cancelled.add(req["turn_id"])
-            else: inbox.put((req["type"], req))
+            cancelled.add(req["turn_id"]) if req["type"] == "cancel" else inbox.put((req["type"], req))
     threading.Thread(target=_reader, daemon=True).start()
     _send_line({"type": "ready", "model": _MODEL_DIR})
     while True:
@@ -155,9 +153,7 @@ class Qwen3TTS:
         while True:
             try:
                 t2, arr, err = self._q.get_nowait()
-                if t2 != tid:
-                    self._q.put_nowait((t2, arr, err))
-                    break
+                if t2 != tid:  self._q.put_nowait((t2, arr, err)); break
             except asyncio.QueueEmpty:
                 break
 
@@ -198,4 +194,7 @@ class Qwen3TTS:
                 self._drop(tid)
 
 if __name__ == "__main__":
-    _worker_main()
+    try:
+        _worker_main()
+    except Exception as exc:  # noqa: BLE001 — 缺依赖/模型加载失败给父进程明确报错
+        _send_line({"type": "error", "error": f"{type(exc).__name__}: {exc}"})
