@@ -1,4 +1,4 @@
-"""brain/tts.py — Kokoro-82M 离线三语流式合成（默认）+ Qwen3-TTS 懒加载可选。"""
+"""brain/tts.py — 默认 Qwen3 Vivian（中英同一人声）；TTS_ENGINE=kokoro 时才用 Kokoro。"""
 
 from __future__ import annotations
 
@@ -20,9 +20,8 @@ _ESPEAK_BIN = "/opt/homebrew/bin"
 if _ESPEAK_BIN not in os.environ.get("PATH", ""):
     os.environ["PATH"] = f"{_ESPEAK_BIN}:{os.environ.get('PATH', '')}"
 
-from kokoro import KModel, KPipeline  # noqa: E402  须在环境变量设置后导入
-
 REPO_ID = "hexgrad/Kokoro-82M"
+DEFAULT_ENGINE = "qwen3"
 _SRC_RATE = 24000
 GAP_SAMPLES = int(0.08 * SAMPLE_RATE)  # 片段间 80ms 静音，避免拼接生硬
 _VOICES = {"zh": "zf_xiaoxiao", "en": "af_heart", "ja": "jf_alpha"}
@@ -85,6 +84,7 @@ class KokoroTTS:
     """Kokoro-82M 离线三语引擎：单模型三语共享，按句流水合成（边生边播）。"""
 
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        from kokoro import KModel, KPipeline  # 仅在选用 Kokoro 时导入
         self.sample_rate = sample_rate
         model = KModel(repo_id=REPO_ID).to("cpu").eval()
         self._pipes = {
@@ -147,13 +147,9 @@ class KokoroTTS:
 
 
 def make_tts(engine: str | None = None):
-    """默认 Kokoro；TTS_ENGINE=qwen3 时懒加载 Qwen3-TTS（可选，不默认占用内存）。"""
-    engine = (engine or os.environ.get("TTS_ENGINE") or "kokoro").lower()
-    if engine == "qwen3":
-        from brain.qwen3_tts import Qwen3TTS  # 懒加载
-        return Qwen3TTS()
-    return KokoroTTS()
-
-
-# 向后兼容别名
-TTS = KokoroTTS
+    """默认 Qwen3 Vivian。TTS_ENGINE=kokoro 时才加载 Kokoro。"""
+    engine = (engine or os.environ.get("TTS_ENGINE") or DEFAULT_ENGINE).lower()
+    if engine == "kokoro":
+        return KokoroTTS()
+    from brain.qwen3_tts import Qwen3TTS  # 懒加载
+    return Qwen3TTS()

@@ -168,7 +168,7 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
         if stt is None:
             stt = await asyncio.to_thread(STT)         # whisper 加载放线程
         if tts is None:
-            tts = await asyncio.to_thread(make_tts)    # Kokoro 加载放线程
+            tts = await asyncio.to_thread(make_tts)    # Qwen3 Vivian 加载放线程
         if llm is None:
             llm = MLXChat()
         await llm.warmup()                             # 启动预热

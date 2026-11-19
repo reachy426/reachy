@@ -1,4 +1,4 @@
-"""brain/qwen3_tts.py — Qwen3-TTS-0.6B 可选离线引擎（懒加载，默认不启用）。"""
+"""brain/qwen3_tts.py — Qwen3-TTS-0.6B，中文和英文都用 Vivian。"""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ _ENDPOINTS = ("https://hf-mirror.com", "https://huggingface.co")
 REPO_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 _LOCAL_DIR = os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice")
 GAP_SAMPLES = int(0.08 * SAMPLE_RATE)
-REF_AUDIO_DEFAULT = "assets/ref.wav"
-_VOICES = {"zh": "Vivian", "en": "Ryan", "ja": "Ono_Anna"}
+SPEAKER = "Vivian"  # 中英同一人声；日语已停用，残留假名也用她，避免再换声线
+_VOICES = {"zh": SPEAKER, "en": SPEAKER, "ja": SPEAKER}
 _LANGS = {"zh": "Chinese", "en": "English", "ja": "Japanese"}
 
 _KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
@@ -77,14 +77,20 @@ def _split_segments(text: str) -> list[tuple[str, str]]:
     return segs
 
 
+def _resolve_ref(ref_audio: str | None) -> str | None:
+    """只在显式传入或 TTS_REF_AUDIO 时克隆。不自动读 assets/ref.wav，否则会盖掉 Vivian。"""
+    if ref_audio is not None:
+        return ref_audio or None
+    return os.environ.get("TTS_REF_AUDIO") or None
+
+
 class Qwen3TTS:
-    """Qwen3-TTS-0.6B：CustomVoice 内置音色，预留 ref_audio 声音克隆口子。"""
+    """Qwen3-TTS-0.6B：中英都用内置音色 Vivian。"""
 
     def __init__(self, device: str | None = None, ref_audio: str | None = None,
                  ref_text: str | None = None) -> None:
         self._device = device
-        self._ref_audio = ref_audio if ref_audio is not None else (
-            REF_AUDIO_DEFAULT if os.path.exists(REF_AUDIO_DEFAULT) else None)
+        self._ref_audio = _resolve_ref(ref_audio)
         self._ref_text = ref_text if ref_text is not None else os.environ.get("TTS_REF_TEXT")
         self._prompt = None
         self._model = self._load()
@@ -120,7 +126,7 @@ class Qwen3TTS:
         if self._ref_audio:
             self._prompt = self.create_voice_clone_prompt(self._ref_audio, self._ref_text)
             print("[TTS] 已启用声音克隆:", self._ref_audio, flush=True)
-        print(f"[TTS] Qwen3-TTS-0.6B 就绪(设备={self._device})", flush=True)
+        print(f"[TTS] Qwen3-TTS-0.6B 就绪(设备={self._device}，中英={SPEAKER})", flush=True)
         return model
 
     def create_voice_clone_prompt(self, ref_audio: str, ref_text: str | None = None):
