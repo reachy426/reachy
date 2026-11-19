@@ -1,4 +1,4 @@
-"""robot/vision.py — AVFoundation 拉流 + macOS Vision 人脸检测（CPU，无模型下载）。
+"""robot/vision.py — AVFoundation 拉流 + macOS Vision 人脸/猫检测（CPU，无模型下载）。
 
 独立 dispatch 队列后台采集，`latest()` 返回最大人脸归一化偏移 (dx, dy)∈[-1,1]；
 丢失超时返回 None。无相机 / pyobjc 缺失 / 未授权 / 配置禁用 → 优雅降级为 no-op。
@@ -12,6 +12,30 @@ import time
 from typing import Optional
 
 FACE_DETECTED_SENTINEL = object()
+_MOVE = 0.08  # 归一化坐标上的位移，小于此视为抖动
+
+
+def _offset(box) -> tuple[float, float]:
+    return ((float(box.origin.x) + float(box.size.width) * 0.5) * 2.0 - 1.0,
+            (float(box.origin.y) + float(box.size.height) * 0.5) * 2.0 - 1.0)
+
+
+def _largest(results):
+    best = None
+    for r in results:
+        box = r.boundingBox()
+        area = float(box.size.width) * float(box.size.height)
+        if best is None or area > best[0]:
+            best = (area, box)
+    return None if best is None else best[1]
+
+
+def _is_cat(result) -> bool:
+    return any("cat" in str(lb.identifier()).lower() for lb in (result.labels() or []))
+
+
+def _moved(prev: Optional[tuple[float, float]], pos: tuple[float, float]) -> bool:
+    return prev is not None and abs(pos[0] - prev[0]) + abs(pos[1] - prev[1]) >= _MOVE
 
 
 class FaceTracker:
@@ -25,6 +49,11 @@ class FaceTracker:
         self._dxdy: Optional[tuple[float, float]] = None
         self._last_seen = 0.0
         self._last_detect = 0.0
+        self._cat: Optional[tuple[float, float]] = None
+        self._cat_prev: Optional[tuple[float, float]] = None
+        self._cat_seen = 0.0
+        self._cat_until = 0.0
+        self._logged = ""
         self.frames = 0  # 实际处理（检测）帧数，供自检统计 FPS
         self._session = None
         self._delegate = None
@@ -108,36 +137,46 @@ class FaceTracker:
             pixel = self._CM.CMSampleBufferGetImageBuffer(sample_buffer)
             if pixel is None:
                 return
-            request = self._Vision.VNDetectFaceRectanglesRequest.alloc().init()
+            face_req = self._Vision.VNDetectFaceRectanglesRequest.alloc().init()
+            animal = None
+            reqs = [face_req]
+            if hasattr(self._Vision, "VNRecognizeAnimalsRequest"):
+                animal = self._Vision.VNRecognizeAnimalsRequest.alloc().init()
+                reqs.append(animal)
             handler = self._Vision.VNImageRequestHandler.alloc().initWithCVPixelBuffer_options_(pixel, None)
-            handler.performRequests_error_([request], None)
-            results = request.results() or []
+            handler.performRequests_error_(reqs, None)
+            faces = face_req.results() or []
+            animals = animal.results() if animal is not None else []
         except Exception:  # noqa: BLE001 — 单帧失败不致命
             return
-        best = None
-        for r in results:
-            box = r.boundingBox()
-            area = float(box.size.width) * float(box.size.height)
-            if best is None or area > best[0]:
-                best = (area, box)
+        face = _largest(faces)
+        cat = _largest([r for r in (animals or []) if _is_cat(r)])
         with self._lock:
-            if best is None:
-                return  # 无脸：保留上次偏移，由 latest() 按超时判定丢失
-            box = best[1]
-            dx = float(box.origin.x) + float(box.size.width) * 0.5
-            dy = float(box.origin.y) + float(box.size.height) * 0.5
-            self._dxdy = (dx * 2.0 - 1.0, dy * 2.0 - 1.0)
-            self._last_seen = now
+            if face is not None:
+                self._dxdy = _offset(face)
+                self._last_seen = now
+            if cat is not None:
+                pos = _offset(cat)
+                if _moved(self._cat_prev, pos):
+                    self._cat_until = now + 1.2  # 这一下动过，头有时间转过去
+                self._cat_prev = pos
+                if now < self._cat_until:
+                    self._cat, self._cat_seen = pos, now
 
     # ---- 对外接口 ----
 
     def latest(self) -> Optional[tuple[float, float]]:
+        """人脸优先；没有人时，才看正在动的猫。"""
         with self._lock:
-            if not self.available or self._dxdy is None:
-                return None
-            if time.monotonic() - self._last_seen > self._lost_seconds:
-                return None  # 丢脸超时 → 平滑归位
-            return self._dxdy
+            now = time.monotonic()
+            face = self._dxdy if self.available and self._dxdy is not None and now - self._last_seen <= self._lost_seconds else None
+            cat = self._cat if self._cat is not None and now - self._cat_seen <= self._lost_seconds and now < self._cat_until else None
+            target, kind = (face, "face") if face is not None else ((cat, "cat") if cat is not None else (None, ""))
+        if kind != self._logged:
+            self._logged = kind
+            if kind:
+                print("[vision] 看到人脸" if kind == "face" else "[vision] 看到移动的猫", flush=True)
+        return target
 
     def release(self) -> None:
         session, self._session = self._session, None

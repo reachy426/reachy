@@ -1,4 +1,4 @@
-"""brain/tts.py — 默认 Qwen3 Serena（中英同一人声）；TTS_ENGINE=kokoro 时才用 Kokoro。"""
+"""brain/tts.py — 默认 Qwen3：中文 Serena、英文 Ryan。TTS_ENGINE=kokoro 时才用 Kokoro。"""
 
 from __future__ import annotations
 

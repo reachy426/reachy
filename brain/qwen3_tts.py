@@ -1,4 +1,4 @@
-"""brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit (mlx-audio)：中英共用 Serena，句内流式，独立 venv 常驻子进程。"""
+"""brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit：中英都用 Serena，句内流式。"""
 import asyncio
 import atexit, base64, json, os, pathlib, queue, re, subprocess, sys, threading, time
 from typing import AsyncIterator
@@ -12,14 +12,21 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 _MODEL_DIR = config.tts_model_dir
 _VENV_PY = config.mlx_audio_venv_py
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）
-SPEAKER = "Serena"  # 中英同一人声；日语已停用，残留假名也用她
-_VOICES = {"zh": SPEAKER, "en": SPEAKER, "ja": SPEAKER}
-_LANGS = {"zh": "Chinese", "en": "English", "ja": "Japanese"}
-_KANA = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+_SPEAKERS = {"zh": "Serena", "en": "Serena"}  # 中英同一人声；Ryan 是男声，不能拿来补口音
+SPEAKER = _SPEAKERS["zh"]
+_LANGS = {"zh": "Chinese", "en": "English"}
 _HAN = re.compile(r"[\u4e00-\u9fff]")
+_PUNCT = set(" \t,.;:!?'\"，。！？、；：")
 
 def _kind(ch: str) -> str | None:
-    return "ja" if _KANA.match(ch) else "han" if _HAN.match(ch) else "en" if (ch.isascii() and ch.isalpha()) else None
+    if _HAN.match(ch):
+        return "zh"
+    return "en" if ch.isascii() and ch.isalpha() else None  # 假名等不念，避免鸟叫
+
+def _budget(text: str) -> int:
+    han = len(_HAN.findall(text))
+    lat = sum(ch.isascii() and ch.isalpha() for ch in text)
+    return min(120, 8 + han * 4 + lat)  # 12.5Hz 下说完即停，不让模型续一段
 
 def _resample(x: np.ndarray, in_rate: int, out_rate: int = SAMPLE_RATE) -> np.ndarray:
     if in_rate == out_rate or x.size == 0:  return x.astype(np.float32)
@@ -30,27 +37,23 @@ def _resample(x: np.ndarray, in_rate: int, out_rate: int = SAMPLE_RATE) -> np.nd
     return np.interp(t_out, t_in, x).astype(np.float32)
 
 def _split_segments(text: str) -> list[tuple[str, str]]:
-    marks = [_kind(c) for c in text]
-    i, n = 0, len(marks)
-    while i < n:
-        if marks[i] in ("ja", "han"):
-            j, kana = i, False
-            while j < n and marks[j] in ("ja", "han"):
-                kana = kana or marks[j] == "ja"
-                j += 1
-            marks[i:j] = ["ja" if kana else "zh"] * (j - i)
-            i = j
-        else:
-            i += 1
     segs, cur, kind = [], "", None
-    for c, k in zip(text, marks):
-        if k is not None and kind is not None and k != kind:
-            segs.append((kind, cur)); cur = ""
-        if k is not None:
-            kind = k
+    def flush() -> None:
+        nonlocal cur
+        if kind and cur.strip():
+            segs.append((kind, cur.strip()))
+        cur = ""
+    for c in text:
+        k = _kind(c)
+        if k is None:
+            if kind and (c in _PUNCT or c.isdigit()):
+                cur += c
+            continue
+        if kind and k != kind:
+            flush()
+        kind = k
         cur += c
-    if cur.strip():
-        segs.append((kind or "zh", cur))
+    flush()
     return segs
 
 def _resolve_ref(ref_audio: str | None) -> str | None:
@@ -81,7 +84,8 @@ def _worker_main() -> None:
         tid, lang, text = req["turn_id"], req["lang"], req["text"]
         try:
             gen = model.generate_custom_voice(
-                text=text, speaker=SPEAKER, language=_LANGS[lang],
+                text=text, speaker=_SPEAKERS[lang], language=_LANGS[lang],
+                temperature=0.5 if lang == "en" else None, max_tokens=_budget(text),
                 stream=True, streaming_interval=STREAM_INTERVAL)
             for r in gen:
                 if tid in cancelled:
@@ -122,7 +126,7 @@ class Qwen3TTS:
         ready = json.loads(self._read_line())
         if ready.get("type") != "ready":
             raise RuntimeError(f"TTS worker 初始化失败：{ready}")
-        print(f"[TTS] Qwen3-TTS-0.6B-8bit mlx worker 就绪(stream={STREAM_INTERVAL}s，中英={SPEAKER})", flush=True)
+        print(f"[TTS] Qwen3-TTS-0.6B-8bit 就绪(中英=Serena)", flush=True)
 
     def _send(self, obj: dict) -> None:
         self._proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -156,7 +160,6 @@ class Qwen3TTS:
                 if t2 != tid:  self._q.put_nowait((t2, arr, err)); break
             except asyncio.QueueEmpty:
                 break
-
     async def stream(self, text: str) -> AsyncIterator[np.ndarray]:
         text = text.strip()
         if not text:
@@ -180,8 +183,7 @@ class Qwen3TTS:
                         if arr is None:
                             break
                         if first:
-                            first = False
-                            print(f"[TTS] Qwen3 首块出声耗时: {time.monotonic() - t0:.1f}s", flush=True)
+                            first = False; print(f"[TTS] Qwen3 首块出声耗时: {time.monotonic() - t0:.1f}s", flush=True)
                         for i in range(0, arr.size, CHUNK_SAMPLES):
                             yield np.ascontiguousarray(arr[i:i + CHUNK_SAMPLES])
             except Exception as exc:  # noqa: BLE001
@@ -192,9 +194,7 @@ class Qwen3TTS:
                 except Exception:  # noqa: BLE001
                     pass
                 self._drop(tid)
-
 if __name__ == "__main__":
-    try:
-        _worker_main()
-    except Exception as exc:  # noqa: BLE001 — 缺依赖/模型加载失败给父进程明确报错
+    try: _worker_main()
+    except Exception as exc:  # noqa: BLE001
         _send_line({"type": "error", "error": f"{type(exc).__name__}: {exc}"})

@@ -34,7 +34,7 @@ class GazeController:
         else:
             dx = 0.0 if abs(target[0]) < self.dead_zone else target[0]
             dy = 0.0 if abs(target[1]) < self.dead_zone else target[1]
-            tyaw = self.inv_yaw * dx * self.max_yaw * gain
+            tyaw = self.inv_yaw * -dx * self.max_yaw * gain  # 正 yaw 朝左，画面右侧要取反
             tpit = self.inv_pitch * dy * self.max_pitch * gain
         new_yaw = self.yaw + self.ema * (tyaw - self.yaw)
         new_pitch = self.pitch + self.ema * (tpit - self.pitch)

@@ -3,16 +3,17 @@ import os
 import unittest
 from unittest import mock
 
-from brain.qwen3_tts import SPEAKER, _VOICES, _resolve_ref, _split_segments
+from brain.qwen3_tts import _SPEAKERS, _budget, _resolve_ref, _split_segments
 from brain.tts import DEFAULT_ENGINE
 
 
 class SerenaVoiceTest(unittest.TestCase):
     def test_zh_and_en_share_serena(self):
-        segs = _split_segments("你好 Hello")
-        langs = [lang for lang, _ in segs]
-        self.assertEqual(langs, ["zh", "en"])
-        self.assertTrue(all(_VOICES[lang] == SPEAKER == "Serena" for lang, _ in segs))
+        segs = _split_segments("你好 Hello あ")
+        self.assertEqual([lang for lang, _ in segs], ["zh", "en"])
+        self.assertEqual(_SPEAKERS["zh"], "Serena")
+        self.assertEqual(_SPEAKERS["en"], "Serena")
+        self.assertLess(_budget("Hello"), 30)
 
     def test_ref_wav_does_not_override(self):
         with mock.patch.dict(os.environ, {}, clear=False):
