@@ -1,0 +1,2 @@
+# Optional dependency for scripts/bench_voice.py --mode live
+websockets>=15,<16

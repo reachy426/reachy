@@ -1,213 +1,103 @@
-"""scripts/bench_voice.py — 千问 Live 打通探针（一次运行 = 一条连接）。
-
-本轮只验证 Live 链路，本地回放要等 A/B 阶段接入，因此必须显式 --mode live，
-且启动时先查 DASHSCOPE_API_KEY：缺 Key 在读取录音和建连之前退出。
-只接受指定 WAV（16 kHz / 16 bit / 单声道）；不开麦克风、相机和机器人动作。
-正常流程发 session.close；超时或异常直接关连接，不自动重试。
-产出（不提交）：bench_out/live_reply_24k.wav、bench_out/live_probe.json。
-
-用法：
-  DASHSCOPE_API_KEY=sk-xxx python scripts/bench_voice.py --mode live \
-      --audio bench_out/recording_mic.wav
-  换域名/入口：--host ap-southeast-1.maas.qwencloudapi.com
-"""
+"""Replay a WAV through local or explicitly opted-in Live voice, without hardware."""
 import argparse
 import asyncio
 import json
 import os
 import sys
-import time
 import wave
 from pathlib import Path
+from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # 支持 python scripts/bench_voice.py
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from brain.live import (
-    IN_RATE,
-    LiveConfig,
-    LiveError,
-    LiveSession,
-    OUT_RATE,
-    event_audio,
-    resample_24k_to_16k,
-)
-
-INSTRUCTIONS = (
-    "你是小瑞，一台陪伴型桌面机器人。用和对方相同的语言回答：对方说中文就用中文，"
-    "对方说英文就用英文。先直接回应对方说的具体内容，不要复述问题；日常闲聊用一两句话"
-    "回应，语气自然，可以带一点情绪；对方问原理或细节时再展开解释；只有确实缺信息时才"
-    "追问，一次只问一个问题。不要说自己是语言模型或助手。"
-)
+from scripts.voice_replay import Speaker, load_wav
 
 
-def load_wav(path: Path) -> bytes:
-    with wave.open(str(path), "rb") as wf:
-        if (wf.getnchannels(), wf.getsampwidth(), wf.getframerate()) != (1, 2, IN_RATE):
-            raise SystemExit(
-                f"{path} 需为 16 kHz/16 bit/单声道，实际 "
-                f"{wf.getframerate()} Hz/{wf.getsampwidth() * 8} bit/{wf.getnchannels()} ch"
-            )
-        return wf.readframes(wf.getnframes())
+def elapsed(marks, end, start):
+    if end in marks and start in marks:
+        return round((marks[end] - marks[start]) * 1000, 1)
+    return None
 
 
-async def stream(session: LiveSession, pcm: bytes, chunk_ms: int, marks: dict) -> None:
-    """按 chunk_ms 实时节奏发送，发完补一段静音让服务端断句。"""
-    step = IN_RATE * chunk_ms // 1000 * 2
-    next_at = marks["t_stream_start"] = time.monotonic()
-    for offset in range(0, len(pcm), step):
-        await session.send_audio(pcm[offset:offset + step])
-        marks["chunks_sent"] += 1
-        next_at += chunk_ms / 1000
-        delay = next_at - time.monotonic()
-        if delay > 0:
-            await asyncio.sleep(delay)
-    marks["input_end"] = time.monotonic()
-
-
-async def collect(session: LiveSession, marks: dict, stop_silence: float) -> dict:
-    """收事件直到：已收到音频且静音超过 stop_silence，或服务端关会话。"""
-    audio = bytearray()
-    transcript: list[str] = []
-    last_audio = 0.0
-    events: dict[str, int] = {}
-    agen = session.events()
-    while True:
+async def measure(run, speaker):
+    async with asyncio.timeout(30):
+        player = asyncio.create_task(speaker.consume())
         try:
-            event = await asyncio.wait_for(agen.__anext__(), timeout=0.5)
-        except asyncio.TimeoutError:
-            if audio and time.monotonic() - last_audio >= stop_silence:
-                break
-            continue
-        except StopAsyncIteration:
-            break
-        kind = event.get("type", "?")
-        events[kind] = events.get(kind, 0) + 1
-        now = time.monotonic()
-        if kind == "session.output_audio.delta":
-            pcm = event_audio(event)
-            if pcm:
-                if not audio:
-                    marks["first_audio"] = now
-                audio += pcm
-                last_audio = now
-        elif kind == "session.output_transcript.delta":
-            marks.setdefault("first_transcript", now)
-            transcript.append(event.get("delta", ""))
-        elif kind == "session.input_transcript.delta":
-            marks.setdefault("first_input_transcript", now)
-            transcript.append(f"[用户] {event.get('delta', '')}")
-        elif kind == "session.usage.updated":
-            marks["billed_seconds"] = event.get("usage", {}).get("seconds")
-        elif kind == "session.closed":
-            marks["close_reason"] = event.get("reason")
-            break
-    await agen.aclose()
-    return {"pcm": bytes(audio), "transcript": "".join(transcript), "events": events}
+            result = await run
+            await player
+            return result
+        finally:
+            player.cancel()
+            await asyncio.gather(player, return_exceptions=True)
 
 
-def write_report(marks: dict, result: dict, out_dir: Path) -> dict:
-    reply = result["pcm"]
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if reply:
-        with wave.open(str(out_dir / "live_reply_24k.wav"), "wb") as wf:
-            wf.setparams((1, 2, OUT_RATE, 0, "NONE", "not compressed"))
-            wf.writeframes(reply)
-        with wave.open(str(out_dir / "live_reply_16k.wav"), "wb") as wf:
-            wf.setparams((1, 2, IN_RATE, 0, "NONE", "not compressed"))
-            wf.writeframes(resample_24k_to_16k(reply))
-    report = {
-        "model": marks["model"],
-        "voice": marks["voice"],
-        "audio_in_s": round(marks["input_bytes"] / (IN_RATE * 2), 3),
-        "reply_s": round(len(reply) / (OUT_RATE * 2), 3),
-        "session_updated_ms": _ms(marks, "t_update", "t_connect"),
-        "first_audio_ms": _ms(marks, "first_audio", _first_audio_base(marks)),
-        "input_transcript": result["transcript"],
-        "event_counts": result["events"],
-        "billed_seconds": marks.get("billed_seconds"),
-        "close_reason": marks.get("close_reason"),
-    }
-    (out_dir / "live_probe.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return report
+async def probe(args, pcm, tail_sample, marks, speaker):
+    if args.mode == "local":
+        from scripts.voice_local import local_models, run_local
 
+        clock = asyncio.get_running_loop().time
+        start = clock()
+        async with local_models() as models:
+            marks["model_load_and_warmup_ms"] = round((clock() - start) * 1000, 1)
+            return await measure(run_local(pcm, tail_sample, marks, speaker, models), speaker)
 
-def _first_audio_base(marks: dict) -> str:
-    """早于上传结束就开口（边发边答）时，以开始上传为基准，避免负值。"""
-    first = marks.get("first_audio")
-    if first is not None and first < marks.get("input_end", first):
-        return "t_stream_start"
-    return "input_end"
+    from scripts.voice_live import run_live
 
-
-def _ms(marks: dict, end: str, start: str) -> float | None:
-    if end not in marks or start not in marks:
-        return None
-    return round((marks[end] - marks[start]) * 1000, 1)
-
-
-async def run(args: argparse.Namespace, pcm: bytes, marks: dict) -> dict:
-    cfg = LiveConfig(
-        api_key=os.environ["DASHSCOPE_API_KEY"],
-        model=args.model,
-        voice=args.voice,
-        instructions=INSTRUCTIONS,
-        host=args.host,
-        entry=args.entry,
-        url=args.url,
-    )
-    marks.update(model=cfg.model, voice=cfg.voice, input_bytes=len(pcm), chunks_sent=0)
-    session = LiveSession(cfg)
-    marks["t_connect"] = time.monotonic()
-    await session.open()
-    marks["t_update"] = time.monotonic()
-    print(f"会话就绪：{session.info['session_updated'].get('id')}")
-    try:
-        sender = asyncio.create_task(stream(session, pcm, args.chunk_ms, marks))
-        try:
-            result = await collect(session, marks, args.stop_silence)
-            await sender
-        except BaseException:
-            sender.cancel()
-            raise
-    finally:
-        await session.close()
-    return result
+    return await measure(run_live(pcm, tail_sample, marks, speaker,
+                                  os.environ["DASHSCOPE_API_KEY"], args.host, args.url), speaker)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="千问 Live 打通探针（单连接，不重试）")
-    ap.add_argument("--mode", required=True, choices=["live"],
-                    help="本轮只实现 live；local 在 A/B 阶段加入")
-    ap.add_argument("--audio", default="bench_out/recording_mic.wav")
-    ap.add_argument("--out-dir", default="bench_out")
-    ap.add_argument("--host", default="cn-beijing.maas.qwencloudapi.com")
-    ap.add_argument("--url", default="", help="直连 URL（本地假服务端/私有域名）")
-    ap.add_argument("--entry", default="qwen-audio-3.1-live")
-    ap.add_argument("--model", default="qwen-audio-4.0-realtime-preview")
-    ap.add_argument("--voice", default="yunshu")
-    ap.add_argument("--chunk-ms", type=int, default=30)
-    ap.add_argument("--stop-silence", type=float, default=1.2)
-    ap.add_argument("--timeout", type=float, default=30.0)
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mode", choices=["local", "live"], default="local")
+    ap.add_argument("--audio", type=Path, required=True, help="Live: upload only approved, non-sensitive WAVs")
+    ap.add_argument("--tail-sample", type=int, help="End of user speech at 16 kHz; defaults to WAV end")
+    ap.add_argument("--out-dir", type=Path, default=Path("bench_out"))
+    ap.add_argument("--host", default="maas.qianwenaiapi.com")
+    ap.add_argument("--url", default="", help="Override Live URL (WSS or localhost test server)")
     args = ap.parse_args()
 
-    if not os.environ.get("DASHSCOPE_API_KEY"):
-        print("缺少 DASHSCOPE_API_KEY：未读取录音，未建连。", file=sys.stderr)
-        return 2
-    pcm = load_wav(Path(args.audio))
-    marks: dict = {}
+    if args.mode == "live":
+        if not os.environ.get("DASHSCOPE_API_KEY", "").strip():
+            print("缺少 DASHSCOPE_API_KEY：未读取录音，未建连。", file=sys.stderr)
+            return 2
+        url = urlsplit(args.url)
+        if args.url and not (url.scheme == "wss" or
+                             (url.scheme == "ws" and url.hostname in ("localhost", "127.0.0.1", "::1"))):
+            ap.error("Live URL must use WSS unless connecting to a localhost test server")
     try:
-        result = asyncio.run(asyncio.wait_for(run(args, pcm, marks), timeout=args.timeout))
-    except (LiveError, asyncio.TimeoutError) as exc:
-        print(f"失败：{type(exc).__name__}: {exc}", file=sys.stderr)
-        print(json.dumps(marks, default=str, ensure_ascii=False), file=sys.stderr)
-        return 1
+        pcm = load_wav(args.audio)
+    except (OSError, EOFError, ValueError, wave.Error) as exc:
+        ap.error(str(exc))
+    tail_sample = args.tail_sample if args.tail_sample is not None else len(pcm) // 2
+    if not 0 < tail_sample <= len(pcm) // 2:
+        ap.error("tail sample must fall inside the recording")
 
-    report = write_report(marks, result, Path(args.out_dir))
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    ok = bool(result["pcm"]) and "[用户]" in report["input_transcript"]
-    print("打通：" if ok else "未打通：缺少下行音频或用户字幕")
+    marks, result = {}, {}
+    speaker = Speaker(marks)
+    failure = None
+    try:
+        result = asyncio.run(probe(args, pcm, tail_sample, marks, speaker))
+    except Exception as exc:
+        failure = type(exc).__name__  # Do not log server payloads or credentials.
+    ok = failure is None and bool(result.get("input_transcript", "").strip()) and "first_sound" in marks
+    if args.mode == "live":
+        ok = ok and bool(result.get("output_transcript", "").strip())
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    reply = args.out_dir / f"{args.mode}_reply_16k.wav"
+    if ok:
+        speaker.save(reply)
+    else:
+        reply.unlink(missing_ok=True)
+    report = args.out_dir / f"{args.mode}_probe.json"
+    metrics = {"first_sound_from_tail_ms": elapsed(marks, "first_sound", "user_tail"),
+               "connect_ms": elapsed(marks, "session_updated", "connect_start"),
+               "first_pcm_from_tail_ms": elapsed(marks, "first_pcm", "user_tail"),
+               "first_downlink_from_tail_ms": elapsed(marks, "first_downlink", "user_tail")}
+    report.write_text(json.dumps({"ok": ok, "failure": failure or (None if ok else "missing speech or transcript"),
+                                  "tail_sample": tail_sample, "marks": marks, **metrics, **result},
+                                 ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"{args.mode}: {'OK' if ok else failure or 'missing speech or transcript'} ({report})")
     return 0 if ok else 1
 
 
