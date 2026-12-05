@@ -1,74 +1,70 @@
-"""brain/stt.py — faster-whisper 语音转写（线程内执行，避免阻塞事件循环）。"""
-
+"""16 kHz speech transcription with selectable CPU Whisper or MLX Whisper."""
 from __future__ import annotations
 
 import asyncio
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 
 import numpy as np
-from faster_whisper import WhisperModel
 
 from brain.hallucination import strip_hallucinations
+from brain.stt_whisper import STT as WhisperSTT
+from brain.stt_whisper import _join_segments, _prepare_audio
+from config import config
 
-MIN_SAMPLES = 1600  # 最短有效语音 0.1s
-ALLOWED_LANGUAGES = {"zh", "en"}  # 语种白名单；日语已放弃，不进默认链路
-MIN_LANG_PROB = 0.65                     # 语种识别最低置信度
-_MAX_COMPRESSION = 2.4                   # 高于此值视为重复循环
+ENGINES = ("mlx_whisper", "whisper")
+# Keep MLX model, streams and cache maintenance on one thread across turns.
+_MLX_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-stt")
 
 
 class STT:
-    """加载一次模型，多次转写。传 numpy 数组绕开 av.decode_audio 兼容问题。"""
-
-    def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8") -> None:
-        self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8",
+                 *, engine: str | None = None, mlx_model: str | None = None) -> None:
+        self.engine = config.stt_engine if engine is None else engine
+        if self.engine not in ENGINES:
+            raise ValueError(f"STT_ENGINE must be one of {', '.join(ENGINES)}; got {self.engine!r}")
+        self.mlx_model = mlx_model or config.stt_mlx_model
+        self._whisper = WhisperSTT(model_size, device, compute_type) if self.engine == "whisper" else None
+        self.last_language_rejected = False
+        self.last_emotion = None
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
-        """转写音频：白名单(zh/en)外的高置信语种直接丢弃，低置信度回退中文，并丢掉字幕幻觉。"""
-        x = np.asarray(audio, dtype=np.float32)
-        if x.ndim > 1:
-            x = x.mean(axis=1)  # 多声道取均值
-        if x.size < MIN_SAMPLES:
+        self.last_language_rejected = False
+        self.last_emotion = None  # Neither Whisper backend provides emotion metadata.
+        if language == "auto":
+            language = None
+        if self._whisper is not None:
+            text = await self._whisper.transcribe(audio, language)
+            self.last_language_rejected = self._whisper.last_language_rejected
+            return text
+        x = _prepare_audio(audio)
+        if x is None:
             return ""
-        peak = float(np.abs(x).max()) if x.size else 0.0
-        if peak > 1.0:
-            x = x / peak  # 峰值归一化，防 XMOS DSP 过载削波
-        text, info = await self._transcribe(x, language)
-        if info.language not in ALLOWED_LANGUAGES and info.language_probability >= MIN_LANG_PROB:
-            return ""  # 明确的其他语种（如日语）：直接丢弃，不硬翻成中文制造乱语
-        if info.language not in ALLOWED_LANGUAGES or info.language_probability < MIN_LANG_PROB:
-            retry, _ = await self._transcribe(x, "zh")
-            if retry:
-                text = retry  # 二次转写被滤空时保留第一次的结果，避免说不出话
-        return text
-
-    def _run(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
-        """转写 + 过滤在 worker 线程内完成。温度固定 0，禁止回退采样背字幕。"""
-        segments, info = self._model.transcribe(
-            x,
-            language=language,
-            temperature=0.0,
-            condition_on_previous_text=False,
-            without_timestamps=True,  # 短句不需要时间戳，避免 seek 不前进把倾听线程卡死
-            vad_filter=False,
-        )
-        return _join_segments(list(segments)), info
-
-    async def _transcribe(self, x: np.ndarray, language: str | None) -> tuple[str, object]:
-        return await asyncio.to_thread(self._run, x, language)
+        result = await asyncio.get_running_loop().run_in_executor(_MLX_WORKER, _decode_mlx, x,
+                                                                   self.mlx_model, language)
+        # MLX exposes the detected language, not its confidence; hints are not detections.
+        self.last_language_rejected = (language is None and x.size > 19_200
+                                       and result.get("language") in {"ja", "ko"})
+        if self.last_language_rejected:
+            return ""
+        if "segments" in result:
+            return _join_segments(result["segments"])
+        return strip_hallucinations(result["text"])
 
 
-def _join_segments(segments) -> str:
-    """丢掉重复循环和字幕署名。logprob 偏低的短句仍保留，否则真实语音会被扔光。"""
-    parts: list[str] = []
-    for seg in segments:
-        text = (getattr(seg, "text", "") or "").strip()
-        if not text:
-            continue
-        if getattr(seg, "compression_ratio", 0.0) > _MAX_COMPRESSION:
-            print(f"[STT] 丢弃重复片段：{text}", flush=True)
-            continue
-        cleaned = strip_hallucinations(text)
-        if cleaned != text:
-            print(f"[STT] 丢弃字幕幻觉：{text}", flush=True)
-        if cleaned:
-            parts.append(cleaned)
-    return "".join(parts).strip()
+def _decode_mlx(audio: np.ndarray, model: str, language: str | None) -> dict:
+    try:
+        mx = import_module("mlx.core")
+        mlx_whisper = import_module("mlx_whisper")
+    except ImportError as exc:
+        raise RuntimeError("MLX STT dependencies unavailable; see docs/ROADMAP.md") from exc
+    try:
+        return mlx_whisper.transcribe(audio, path_or_hf_repo=model, language=language,
+                                      task="transcribe", temperature=0.0,
+                                      condition_on_previous_text=False, without_timestamps=True)
+    finally:
+        try:
+            mx.clear_cache()
+        except Exception:
+            logging.getLogger(__name__).exception("MLX STT cache clear failed")

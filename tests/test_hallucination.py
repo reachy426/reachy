@@ -4,10 +4,11 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
-from brain.hallucination import strip_hallucinations, is_echo, norm_text
-from brain.llm import MLXChat
-from brain.stt import ALLOWED_LANGUAGES, STT, _join_segments
 import numpy as np
+
+from brain.hallucination import is_echo, norm_text, strip_hallucinations
+from brain.llm import MLXChat
+from brain.stt_whisper import ALLOWED_LANGUAGES, STT, _join_segments
 
 _PHRASE = "这个主意真棒，索兰娅眼光好，字幕这么棒你绝对会开心？"
 

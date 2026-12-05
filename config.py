@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-import os
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -67,6 +67,10 @@ class Settings:
     # --- 模型与运行环境（原硬编码） ---
     tts_model_dir: str = _env("TTS_MODEL_DIR", os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"))
     mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
+
+    # --- STT ---
+    stt_engine: str = _env("STT_ENGINE", "whisper")
+    stt_mlx_model: str = _env("STT_MLX_MODEL", "mlx-community/whisper-large-v3-turbo-q4")
 
     # --- LLM ---
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")

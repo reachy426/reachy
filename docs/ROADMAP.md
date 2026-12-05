@@ -1,0 +1,35 @@
+# 混合大脑 v2：实施与验收
+
+## 路线对比
+
+| 路线 | 用途 | 状态 |
+| --- | --- | --- |
+| faster-whisper small（CPU INT8） | STT 默认、评测对照 | 保留 |
+| MLX Whisper large-v3-turbo q4（Apple GPU） | 中英混说、低延迟候选 | 可选；M4 实测达标后切默认 |
+| DeepSeek + Qwen3 本地热备 | 深度对话；断网仍可用 | P3 起实施 |
+
+## 已否决路线
+
+- SenseVoiceSmall：权重授权存疑，暂不采用。上游模型卡链接 FunASR 自定义许可，与 ModelScope 的 Apache-2.0 标注不一致。P1 不下载权重、不引入 sherpa-onnx。
+- ChatTTS / Ultralytics：分别不满足商用许可约束、依赖许可约束。
+
+## 商用合规
+
+- 分查框架、模型原始权重、量化产物及参考声权授权；不把仓库许可证当作所有产物的许可证。OpenAI Whisper 上游权重标 MIT；发布前核对选用的 MLX 转换版本和来源。
+- `mlx-whisper==0.4.3` 的推理入口不导入 PyTorch，发行元数据却强制依赖它；Apple Silicon Python 3.12 下先装推理依赖，再跳过该包的依赖解析。勿直接 `pip install mlx-whisper`。先激活运行时 venv：
+
+  ```sh
+  python -m pip install 'mlx>=0.11' numba numpy tqdm more-itertools tiktoken huggingface_hub scipy
+  python -m pip install --no-deps mlx-whisper==0.4.3
+  STT_ENGINE=mlx_whisper python main.py
+  ```
+
+- BSD-3-Clause 已放行（含 `numba`、`scipy`）；仍拦截 BSD-4-Clause、GPL/AGPL 等不合规许可证。独立无 torch 环境已验证 GPU 音频特征，尚未完成真权重识别。
+- 可设 `STT_MLX_MODEL` 指向审查通过的本地权重目录或 Hugging Face repo；内置候选为 `mlx-community/whisper-large-v3-turbo-q4`。API Key 只经进程环境输入，不写入文件。
+
+## M4 16GB 待补基线
+
+1. **STT**（语音链路收口后统一上 M4，默认保持 `whisper`）：自备 16 kHz 单声道 PCM16 WAV，至少 8 中 / 6 英 / 6 中英混说或混合短口语；JSONL 每行示例 `{"wav":"clips/001.wav","lang":"mixed","text":"帮我 check 一下"}`。路径相对于清单。运行 `python -m scripts.bench_stt corpus.jsonl --engine both`。输出预热后 `t_p50/t_p95`（ms）、CER、英文词 WER（纯中文为 `null`）、语言过滤误杀率（不含普通空转写）。不强制语言提示，按语种分组。
+2. **VAD**：P2 落地后测尾判、播报打断和静音重置。
+3. **对话/语音**：云端和本地分别测 TTFT P50/P95、端到端首声及双语同音色；验证断网切换、恢复和首句后不重说。
+4. **稳态及冷启动**：M4 满栈 600s，记录进程 RSS、整机内存趋势及 Swap 增量；独立无 PyTorch 虚拟环境可启动完整栈。

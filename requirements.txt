@@ -6,4 +6,5 @@ pyobjc-framework-Quartz==13.0
 pyobjc-framework-libdispatch==13.0
 
 # 其余依赖已在运行时 venv 内（sounddevice / webrtcvad / faster-whisper / openai /
-# mlx-audio 等），不在此重复锁定；新增仅上述 4 项。
+# mlx-audio 等），不在此重复锁定。
+# 可选 MLX STT 请按 docs/ROADMAP.md 安装；直接安装 mlx-whisper 会拉入 PyTorch。
