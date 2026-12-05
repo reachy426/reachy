@@ -67,6 +67,12 @@ def _list(key: str, default: tuple[str, ...]) -> list[str]:
 class Settings:
     # --- 模型与运行环境（原硬编码） ---
     tts_model_dir: str = _env("TTS_MODEL_DIR", os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"))
+    tts_mixed_language: str = {"chinese": "Chinese", "auto": "Auto"}.get(
+        _env("TTS_MIXED_LANGUAGE", "Auto").strip().lower(), "Auto")
+    tts_zh_temperature: float = _float("TTS_ZH_TEMPERATURE", 0.55)
+    tts_en_temperature: float = _float("TTS_EN_TEMPERATURE", 0.5)
+    tts_top_p: float = _float("TTS_TOP_P", 0.85)
+    tts_repetition_penalty: float = _float("TTS_REPETITION_PENALTY", 1.15)
     mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
 
     # --- STT ---

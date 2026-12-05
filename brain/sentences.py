@@ -70,7 +70,7 @@ def _boundary(text: str, early: bool) -> int:
             if ch == "," and before[-1:].isdigit() and (not after or after[0].isdigit()):
                 continue
             before = plain_text(before)
-            if len(_HAN.findall(before)) >= 8 or len(_WORD.findall(before)) >= 4:
+            if len(_HAN.findall(before)) >= 12 or len(_WORD.findall(before)) >= 6:
                 return i + (2 if ascii_dash else 1)
     return 0
 
@@ -78,7 +78,7 @@ def _boundary(text: str, early: bool) -> int:
 class SentenceBuffer:
     def __init__(self, prior: str = "", *, actions: bool = False) -> None:
         self._actions = actions
-        self._buf = ""
+        self._buf = self._short = ""
         self._prior = prior
         self._first = True
 
@@ -86,16 +86,17 @@ class SentenceBuffer:
         self._buf += delta
         result = []
         while (idx := _boundary(self._buf, self._first)):
-            seg = self._clean(self._buf[:idx])
+            self._short += self._buf[:idx]
             self._buf = self._buf[idx:]
-            if seg:
+            seg = self._clean(self._short)
+            if sum(ch.isalnum() for ch in plain_text(seg)) >= 6:
                 result.append(seg)
-                if any(ch.isalnum() for ch in plain_text(seg)):
-                    self._first = False
+                self._short = ""
+                self._first = False
         return result
 
     def finish(self) -> str:
-        return self._clean(self._buf)
+        return self._clean(self._short + self._buf)
 
     def _clean(self, text: str) -> str:
         plain, action = tags.split(text)

@@ -61,17 +61,17 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
     async def test_stall_after_first_segment_truncates_no_replay(self):
         async def stalled(_):
             yield "[no"
-            yield "d]这是第一句。"
+            yield "d]这是很长的第一句。"
             yield "没有播出的半句"
             await asyncio.Future()
 
         self.cloud.stream.side_effect = stalled
         with patch("brain.chat.config", replace(config, cloud_stall_timeout=0.01)):
-            self.assertEqual(await self.ask(), ["这是第一句。"])
+            self.assertEqual(await self.ask(), ["这是很长的第一句。"])
         self.local.stream.assert_not_called()
         self.assertEqual(await self.ask("那后来呢"), ["本地回答。"])
         sent = self.local.stream.call_args.args[0]
-        self.assertEqual(sent[2]["content"], "这是第一句。")
+        self.assertEqual(sent[2]["content"], "这是很长的第一句。")
         self.assertNotIn("没有播出", str(sent))
         self.assertNotIn("[nod]", str(sent[1:]))
 
@@ -79,7 +79,7 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
         async def steady(_):
             for i in range(8):
                 await asyncio.sleep(0.012)
-                yield f"第{i}句。"
+                yield f"这是一段第{i}句。"
 
         self.cloud.stream.side_effect = steady
         with patch("brain.chat.config", replace(config, cloud_stall_timeout=0.075)):

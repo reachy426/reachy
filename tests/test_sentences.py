@@ -6,7 +6,7 @@ from brain.sentences import SentenceBuffer
 class SentenceTest(unittest.TestCase):
     def test_only_first_segment_has_aggressive_boundary(self):
         cutter = SentenceBuffer()
-        self.assertEqual(cutter.feed("今天我们先从这里开始，"), ["今天我们先从这里开始，"])
+        self.assertEqual(cutter.feed("今天我们先从这个小例子开始，"), ["今天我们先从这个小例子开始，"])
         self.assertEqual(cutter.feed("下一步我们聊另一件事，"), [])
         self.assertEqual(cutter.feed("然后举个例子。"), ["下一步我们聊另一件事，然后举个例子。"])
 
@@ -25,16 +25,22 @@ class SentenceTest(unittest.TestCase):
         self.assertEqual(cutter.feed("Go."), [])
         self.assertEqual(cutter.finish(), "Go.")
 
-    def test_tag_fragment_is_not_spoken(self):
-        cutter = SentenceBuffer()
+    def test_short_fragments_merge_with_latest_whitelisted_tag(self):
+        cutter = SentenceBuffer(actions=True)
         self.assertEqual(cutter.feed("[no"), [])
-        self.assertEqual(cutter.feed("d]你好。"), ["你好。"])
+        self.assertEqual(cutter.feed("d]好。"), [])
         self.assertEqual(cutter.feed("[til?"), [])
-        self.assertEqual(cutter.feed("t]再见。"), ["再见。"])
-        self.assertEqual(cutter.feed("[til"), [])
-        self.assertEqual(cutter.finish(), "")
+        self.assertEqual(cutter.feed("t]对。[unknown][shake]我用 Python 写代码。"), ["[shake]好。对。我用 Python 写代码。"])
+        self.assertEqual(cutter.feed("[tilt]好。"), [])
+        self.assertEqual(cutter.finish(), "[tilt]好。")
+
+    def test_soft_boundary_minimum_han_and_english(self):
+        self.assertEqual(SentenceBuffer().feed("一二三四五六七八九十甲，"), [])
+        self.assertEqual(SentenceBuffer().feed("一二三四五六七八九十甲乙，"), ["一二三四五六七八九十甲乙，"])
+        self.assertEqual(SentenceBuffer().feed("These are five tiny words,"), [])
+        self.assertEqual(SentenceBuffer().feed("These are six very short words,"), ["These are six very short words,"])
 
     def test_ascii_dash_does_not_split_url_scheme(self):
         cutter = SentenceBuffer()
-        self.assertEqual(cutter.feed("Go to the site https://example.com-"), [])
-        self.assertEqual(cutter.feed("-"), ["Go to the site https://example.com--"])
+        self.assertEqual(cutter.feed("Go to this site right now https://example.com-"), [])
+        self.assertEqual(cutter.feed("-"), ["Go to this site right now https://example.com--"])

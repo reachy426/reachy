@@ -71,7 +71,7 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
 
         chat._client.chat.completions.create = fake_create
         spoken = [seg async for seg in chat.stream_sentences("你好")]
-        self.assertEqual(spoken, ["你好呀。", "很高兴见到你。"])
+        self.assertEqual(spoken, ["你好呀。很高兴见到你。"])
         self.assertEqual(chat._messages[-1]["content"], "你好呀。很高兴见到你。")
 
     async def test_llm_does_not_repeat_last_reply(self):
@@ -95,7 +95,7 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_llm_streams_more_than_three_sentences(self):
         chat = MLXChat()
-        sents = [f"第{i}句。" for i in range(5)]
+        sents = [f"这是测试第{i}句。" for i in range(5)]
 
         async def fake_create(**kwargs):
             self.assertEqual(kwargs["max_tokens"], 512)

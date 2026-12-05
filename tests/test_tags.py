@@ -59,16 +59,16 @@ class SpeechTest(unittest.IsolatedAsyncioTestCase):
 
         async def response(_):
             yield "[no"
-            yield "d]第一句。"
+            yield "d]第一句有六个字。"
             yield "[perk]"
 
         cloud.stream.side_effect = response
         with patch.dict("os.environ", {"MOTION_TAGS": "auto"}):
             chat = HybridChat(mode="auto", local=local, cloud=cloud)
         visible = Mock()
-        self.assertEqual([s async for s in chat.speech_segments("你好", visible)], ["[nod]第一句。", "[perk]"])
+        self.assertEqual([s async for s in chat.speech_segments("你好", visible)], ["[nod]第一句有六个字。", "[perk]"])
         visible.assert_called_once()
-        self.assertEqual(chat._messages[-1]["content"], "第一句。")
+        self.assertEqual(chat._messages[-1]["content"], "第一句有六个字。")
 
         async def silent(_):
             yield "[perk]"
