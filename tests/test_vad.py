@@ -80,14 +80,17 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vad.energy_threshold, 0.002)
         mic.read.assert_awaited_once_with(timeout=0.05)
 
-    async def test_barge_in_resets_both_and_keeps_preroll_with_330ms_tail(self):
+    async def test_barge_in_keeps_quiet_onset_and_confirmation_with_450ms_tail(self):
         fsm, stop = ReachyFSM(None), asyncio.Event()
         speak, listen = VAD(energy_threshold=0.048), VAD()
         with patch.object(speak, "reset", wraps=speak.reset) as speak_reset, \
                 patch.object(listen, "reset", wraps=listen.reset) as listen_reset:
             voice = speech_frame() * 3
             silence = np.zeros(FRAME_SAMPLES)
-            frames = [voice] * 12 + [silence] * 11
+            onset = speech_frame()  # Below playback energy gate, but still part of the utterance.
+            prefix = [silence] * 5 + [onset] * 2 + [voice] * 12
+            continuation = [silence] * 12 + [voice] * 4 + [silence] * 15
+            frames = prefix + continuation
 
             async def read(timeout):
                 if frames:
@@ -96,7 +99,7 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
             def clear():
-                self.assertEqual(len(frames), 11)
+                self.assertEqual(len(frames), len(continuation))
 
             duplex = SimpleNamespace(read=read, is_playing=True, clear_spk=Mock(side_effect=clear))
             stt = SimpleNamespace(transcribe=AsyncMock(return_value="hello"))
@@ -105,5 +108,6 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(speak_reset.call_count, 2)
         listen_reset.assert_called_once_with()
         args, _ = stt.transcribe.call_args
-        np.testing.assert_array_equal(args[0], np.concatenate([voice] * 12 + [silence] * 11))
+        stt.transcribe.assert_awaited_once()
+        np.testing.assert_array_equal(args[0], np.concatenate(prefix + continuation))
         self.assertEqual(fsm.transcripts.get_nowait(), (1, "hello"))

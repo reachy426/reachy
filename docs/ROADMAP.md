@@ -30,6 +30,6 @@
 ## M4 16GB 待补基线
 
 1. **STT**（语音链路收口后统一上 M4，默认保持 `whisper`）：自备 16 kHz 单声道 PCM16 WAV，至少 8 中 / 6 英 / 6 中英混说或混合短口语；JSONL 每行示例 `{"wav":"clips/001.wav","lang":"mixed","text":"帮我 check 一下"}`。路径相对于清单。运行 `python -m scripts.bench_stt corpus.jsonl --engine both`。输出预热后 `t_p50/t_p95`（ms）、CER、英文词 WER（纯中文为 `null`）、语言过滤误杀率（不含普通空转写）。不强制语言提示，按语种分组。
-2. **VAD**：`python scripts/selfcheck.py --vad [--vad-wav speech.wav]` 测离线 ONNX；自定义路径设 `VAD_MODEL`。真机测尾判 320–352ms、播报时 12 帧打断、持续静音后的重置。
+2. **VAD**：`python scripts/selfcheck.py --vad [--vad-wav speech.wav]` 测离线 ONNX；自定义路径设 `VAD_MODEL`。本机 330ms 实麦偏早；已调为 450ms，待复测自然停顿、播报时 12 帧打断及起音完整性。
 3. **对话/语音**：云端和本地分别测 TTFT P50/P95、端到端首声及双语同音色；验证断网切换、恢复和首句后不重说。
 4. **稳态及冷启动**：M4 满栈 600s，记录进程 RSS、整机内存趋势及 Swap 增量；独立无 PyTorch 虚拟环境可启动完整栈。

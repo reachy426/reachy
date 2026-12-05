@@ -28,7 +28,7 @@ class State(Enum):
     THINKING = auto()
     SPEAKING = auto()
     DANCING = auto()
-SILENCE_FRAMES = 11         # 30ms × 11 = 330ms 句尾静音
+SILENCE_FRAMES = 15         # 30ms × 15 = 450ms 句尾静音
 PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
 START_FRAMES = 5            # 连续语音 ~150ms → 开口
 SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
@@ -85,7 +85,7 @@ class ReachyFSM:
                 frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
-                preroll = (preroll + [frame])[-max(PRE_ROLL_FRAMES, SPEAK_START_FRAMES):]
+                preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
                 vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
                 if vad is not prev_vad:
@@ -100,7 +100,7 @@ class ReachyFSM:
                         for detector in (vad_listen, vad_speak):
                             detector.reset()
                         prev_vad = vad_listen
-                        frames = preroll[-(need if guard else PRE_ROLL_FRAMES):]
+                        frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
