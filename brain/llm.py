@@ -3,27 +3,22 @@
 from __future__ import annotations
 
 import os
-import re
-import socket
-from datetime import datetime
-from typing import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
-from openai import AsyncOpenAI
+from openai import OpenAIError
 
+from brain.chat_api import LocalClient
 from brain.hallucination import strip_hallucinations
+from brain.sentences import SentenceBuffer, dup_user, is_echo, norm, plain_text
 from config import config
 
-_SENT_END = re.compile(r"[。！？!?.\n]")  # 句末标点，用于流式分句
-_NORM = re.compile(r"[\s。！？!?，,、.；;：:\"'“”]+")
-_WEEK = "一二三四五六日"
-MAX_HISTORY_MESSAGES = 16       # 最近 8 轮
+MAX_HISTORY_MESSAGES = 16
 SYSTEM_PROMPT = (
-    "你是小瑞，一只桌面机器人。用户用中文或英文，你就用同一种语言口语回复。名字是小瑞。"
-    "只回答用户这一句，不要主动另起话题，也不要复述上一句。"
-    "日常闲聊回复尽量简短像真人聊天；但遇到解释、说明、讲故事等需要展开的问题时，要把话完整讲完，不要中途截断或只说半句。"
-    "不要用 Markdown、代码块或列表。"
-    "禁止说“语料库饱和”“知识库已满”“无法回答”“无法处理”等系统推辞话术；不会就说不知道，但仍要自然回应。"
-    "不要说 ready to chat 这种客服套话，也不要接着编没有意义的词。"
+    "你是小瑞，一只桌面机器人。顺着用户的语言自然说中文、英文或中英混说。利用上下文，但不要复述上一句。"
+    "闲聊用一到两句；深度话题用三到五句口语短句，说出观点并给具体例子。"
+    "不用 Markdown、代码块、列表或第一第二第三。别说好问题、确实如此、你想聊聊什么呢，别机械反问。"
+    "不知道就直说。没拿到日期或时间就别编造。别用客服套话或报系统错误。"
     "\n/no_think"
 )
 
@@ -35,122 +30,50 @@ class MLXChat:
         self.base_url = (base_url or os.environ.get("LLM_BASE_URL") or config.llm_base_url).rstrip("/")
         self.model = model or os.environ.get("LLM_MODEL") or config.llm_model
         self._messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
-        self._client = AsyncOpenAI(api_key="mlx", base_url=self.base_url, timeout=60.0)
+        self._local = LocalClient(self.base_url, self.model)
+        self._client = self._local.client
 
     def _extra(self) -> dict:
-        """关闭思考 + 惩罚复读，防止 thinking 块泄漏进语音、2B 模型复读。"""
-        return {
-            "chat_template_kwargs": {"enable_thinking": False},
-            "repetition_penalty": 1.1,
-        }
+        return self._local.extra()
 
     def _outbound(self) -> list[dict]:
-        """请求里只附本机时钟。存进历史的原文不动，避免时间被写死。"""
-        msgs = [dict(m) for m in self._messages]
-        if msgs and msgs[0]["role"] == "system":
-            msgs[0]["content"] = f"{msgs[0]['content']}\n{_machine_status()}"
-        return msgs
+        return [dict(m) for m in self._messages]
 
     def _prior_norm(self) -> str:
-        said = "".join(m["content"] for m in self._messages[:-1] if m["role"] == "assistant")
-        return _NORM.sub("", said).casefold()
+        return norm("".join(m["content"] for m in self._messages if m["role"] == "assistant"))
 
     async def warmup(self) -> None:
-        """预热模型。失败不挡启动。"""
-        await self._warm_model()
-
-    async def _warm_model(self) -> None:
         try:
-            await self._client.chat.completions.create(
-                model=self.model,
-                messages=[{"role": "user", "content": "你好"}],
-                stream=False,
-                max_tokens=1,
-                extra_body=self._extra(),
-            )
+            await self._local.probe()
             print(f"[LLM] MLX 预热完成：{self.model}@{self.base_url}", flush=True)
-        except Exception as exc:  # noqa: BLE001
+        except OpenAIError as exc:
             print(f"[LLM] 预热失败（首次对话会再试）：{type(exc).__name__}: {exc}", flush=True)
 
-    async def stream(self, user_text: str) -> AsyncIterator[str]:
-        """流式返回 assistant 增量文本。字幕幻觉不入历史。"""
+    async def stream(self, user_text: str) -> AsyncGenerator[str, None]:
         user_text = strip_hallucinations(user_text)
-        if not user_text:
+        if not user_text or dup_user(user_text, self._messages):
             return
-        if _dup_user(user_text, self._messages):
-            print("[LLM] 忽略与上一轮高度重复的输入", flush=True)
-            return
+        prior = self._prior_norm()
         self._messages.append({"role": "user", "content": user_text})
-        collected = ""
+        collected: list[str] = []
         try:
-            resp = await self._client.chat.completions.create(
-                model=self.model,
-                messages=self._outbound(),
-                stream=True,
-                temperature=0.75,
-                presence_penalty=0.6,
-                max_tokens=512,
-                extra_body=self._extra(),
-            )
-            async for chunk in resp:
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                if delta is None or not delta.content:
-                    continue
-                collected += delta.content
-                yield delta.content
+            async with aclosing(self._local.stream(self._outbound())) as chunks:
+                async for delta in chunks:
+                    collected.append(delta)
+                    yield delta
         finally:
-            cleaned = strip_hallucinations(collected)
-            if cleaned and not _is_echo(cleaned, self._prior_norm()):
+            cleaned = strip_hallucinations(plain_text("".join(collected)))
+            if cleaned and not is_echo(cleaned, prior):
                 self._messages.append({"role": "assistant", "content": cleaned})
-            elif self._messages and self._messages[-1].get("role") == "user":
-                if cleaned:
-                    print("[LLM] 跳过重复回复", flush=True)
+            else:
                 self._messages.pop()
-            if len(self._messages) > MAX_HISTORY_MESSAGES + 1:
-                self._messages = [self._messages[0]] + self._messages[-MAX_HISTORY_MESSAGES:]
+            del self._messages[1:-MAX_HISTORY_MESSAGES]
 
-    async def stream_sentences(self, user_text: str) -> AsyncIterator[str]:
-        """流式返回完整句子（不设句数上限）。和最近几轮说过的话相同则不念。"""
-        buf, prior = "", ""
-        async for delta in self.stream(user_text):
-            if not prior:
-                prior = self._prior_norm()
-            buf += delta
-            while True:
-                m = _SENT_END.search(buf)
-                if not m:
-                    break
-                idx = m.end()
-                seg = strip_hallucinations(buf[:idx].strip())
-                buf = buf[idx:]
-                if len(seg) >= 3 and not _is_echo(seg, prior):
-                    yield seg
-        tail = strip_hallucinations(buf.strip())
-        if tail and not _is_echo(tail, prior):
+    async def stream_sentences(self, user_text: str) -> AsyncGenerator[str, None]:
+        cutter = SentenceBuffer(self._prior_norm())
+        async with aclosing(self.stream(user_text)) as chunks:
+            async for delta in chunks:
+                for segment in cutter.feed(delta):
+                    yield segment
+        if tail := cutter.finish():
             yield tail
-
-
-def _machine_status() -> str:
-    """每轮现读本机时钟。模型训练截止在 2024，不注入就会编造日期。"""
-    now = datetime.now().astimezone()
-    clock = f"{now:%Y年%m月%d日}星期{_WEEK[now.weekday()]} {now:%H:%M}"
-    return (
-        f"本机状态：{socket.gethostname()}，本地时间 {clock} {now.tzname() or ''}。"
-        "问日期、时间或这台电脑时只根据这句回答，不要编造。"
-    )
-
-
-def _is_echo(text: str, prior_norm: str) -> bool:
-    cur = _NORM.sub("", text).casefold()
-    return len(cur) >= 4 and bool(prior_norm) and cur in prior_norm
-
-
-def _dup_user(text: str, messages: list[dict]) -> bool:
-    """与上一轮用户输入高度重复则忽略，避免把回声/重复句反复写入历史。"""
-    if not messages or messages[-1].get("role") != "user":
-        return False
-    cur = _NORM.sub("", text).casefold()
-    last = _NORM.sub("", messages[-1]["content"]).casefold()
-    return bool(cur) and (cur == last or (len(cur) >= 2 and (cur in last or last in cur)))

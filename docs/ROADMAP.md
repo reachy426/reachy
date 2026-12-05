@@ -26,6 +26,7 @@
 
 - BSD-3-Clause 已放行（含 `numba`、`scipy`）；仍拦截 BSD-4-Clause、GPL/AGPL 等不合规许可证。独立无 torch 环境已验证 GPU 音频特征，尚未完成真权重识别。
 - 可设 `STT_MLX_MODEL` 指向审查通过的本地权重目录或 Hugging Face repo；内置候选为 `mlx-community/whisper-large-v3-turbo-q4`。API Key 只经进程环境输入，不写入文件。
+- P3a 云端默认 `DEEPSEEK_MODEL=deepseek-flash`（旧 `deepseek-chat` 已下线）；用 `httpx[http2]` 复用连接。路由配置：`LLM_MODE=auto|cloud|local`、`CLOUD_FIRST_TOKEN_TIMEOUT=1.5`、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`，时间单位秒。P3c 再接入 `main.py`。
 
 ## M4 16GB 待补基线
 

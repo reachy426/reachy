@@ -1,8 +1,6 @@
 """Run the production local VAD/STT/LLM/TTS chain without opening hardware."""
 import asyncio
-from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager
-from typing import cast
 
 import numpy as np
 
@@ -43,7 +41,7 @@ async def local_models():
         marks: dict
 
         async def stream(self, user_text: str):
-            async with aclosing(cast("AsyncGenerator[str, None]", super().stream(user_text))) as deltas:
+            async with aclosing(super().stream(user_text)) as deltas:
                 async for delta in deltas:
                     if delta.strip():
                         self.marks.setdefault("first_token", asyncio.get_running_loop().time())

@@ -1,6 +1,5 @@
 """字幕幻觉过滤：不加载 Whisper / 不连 MLX。"""
 import unittest
-from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -116,13 +115,12 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(is_echo("继续", norm_text("今天天气不错。")))
         self.assertFalse(is_echo("你好", norm_text("")))
 
-    def test_outbound_uses_live_clock(self):
+    def test_outbound_keeps_system_prompt_static(self):
         chat = MLXChat()
+        initial = chat._outbound()[0]
         chat._messages.append({"role": "user", "content": "现在几点"})
-        sent = chat._outbound()[0]["content"]
-        self.assertIn(str(datetime.now().year), sent)
-        self.assertNotIn("本地时间", chat._messages[0]["content"])
-        self.assertNotIn("新闻", chat._outbound()[0]["content"])
+        self.assertEqual(chat._outbound()[0], initial)
+        self.assertNotIn("本地时间", chat._outbound()[0]["content"])
 
 
 if __name__ == "__main__":
