@@ -1,6 +1,6 @@
 """scripts/selfcheck.py — 部署自检：设备探测、视觉内存增量、整机总 RSS、FPS/CPU。
 
-用法（运行时 venv）：python scripts/selfcheck.py [--vision-seconds 5]
+用法（运行时 venv）：python scripts/selfcheck.py [--vision-seconds 5 | --vad [--vad-wav FILE]]
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 def _rss_kb(pid: int | None = None) -> int:
     pid = pid or os.getpid()
-    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, check=False)
     txt = out.stdout.strip()
     return int(txt.split()[-1]) if txt else 0
 
 
 def _cpu_pct(pid: int) -> float:
-    out = subprocess.run(["ps", "-o", "%cpu=", "-p", str(pid)], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-o", "%cpu=", "-p", str(pid)], capture_output=True, text=True, check=False)
     try:
         return float(out.stdout.strip().split()[-1])
     except (ValueError, IndexError):
@@ -31,7 +31,7 @@ def _cpu_pct(pid: int) -> float:
 
 
 def _total_rss_kb() -> int:
-    out = subprocess.run(["ps", "-axo", "rss="], capture_output=True, text=True)
+    out = subprocess.run(["ps", "-axo", "rss="], capture_output=True, text=True, check=False)
     return sum(int(x) for x in out.stdout.split() if x.lstrip("-").isdigit())
 
 
@@ -47,7 +47,8 @@ def _devices() -> None:
         print(f"  音频枚举失败：{exc}")
     try:
         import AVFoundation as AV
-        devs = AV.AVCaptureDevice.devicesWithMediaType_(AV.AVMediaTypeVideo)
+        # PyObjC loads these framework members dynamically.
+        devs = AV.AVCaptureDevice.devicesWithMediaType_(AV.AVMediaTypeVideo)  # ty: ignore[missing-attribute]
         print(f"  相机 {len(devs)} 台：{[(d.localizedName()) for d in devs] or '无'}")
     except Exception as exc:  # noqa: BLE001
         print(f"  相机枚举失败：{exc}")
@@ -79,10 +80,42 @@ def _vision(seconds: float) -> None:
     print(f"  视觉内存增量={after - before} KB  视觉进程 RSS={after} KB")
 
 
+def _vad(wav: Path | None) -> None:
+    import numpy as np
+
+    from brain.vad import VAD
+    from robot.audio import FRAME_SAMPLES
+    from scripts.voice_replay import load_wav
+
+    vad = VAD()
+    silence = np.zeros(FRAME_SAMPLES, dtype=np.float32)
+    started = time.perf_counter()
+    if any(vad.is_speech(silence) for _ in range(100)):
+        raise RuntimeError("VAD misclassified digital silence")
+    latency = (time.perf_counter() - started) * 10  # 100 frames → mean milliseconds
+    print(f"[VAD] 100 帧静音通过；平均 {latency:.3f}ms/帧")
+    if wav is not None:
+        audio = np.frombuffer(load_wav(wav), dtype="<i2").astype(np.float32) / 32768
+        audio = np.pad(audio, (0, -audio.size % FRAME_SAMPLES))
+        vad.reset()
+        decisions = [vad.is_speech(frame) for frame in audio.reshape(-1, FRAME_SAMPLES)]
+        if not any(decisions):
+            raise RuntimeError("VAD did not detect speech in the supplied WAV")
+        print(f"[VAD] WAV 检出 {sum(decisions)}/{len(decisions)} 帧语音")
+    vad.reset()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--vision-seconds", type=float, default=5.0)
+    ap.add_argument("--vad", action="store_true", help="只跑离线 Silero ONNX 自检")
+    ap.add_argument("--vad-wav", type=Path, help="16 kHz mono PCM16 WAV，需含语音")
     args = ap.parse_args()
+    if args.vad:
+        _vad(args.vad_wav)
+        return
+    if args.vad_wav:
+        ap.error("--vad-wav requires --vad")
     _devices()
     _vision(args.vision_seconds)
     total = _total_rss_kb()

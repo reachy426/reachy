@@ -1,6 +1,8 @@
 """Run the production local VAD/STT/LLM/TTS chain without opening hardware."""
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import aclosing, asynccontextmanager
+from typing import cast
 
 import numpy as np
 
@@ -40,8 +42,8 @@ async def local_models():
     class TimedChat(MLXChat):
         marks: dict
 
-        async def stream(self, text):
-            async with aclosing(super().stream(text)) as deltas:
+        async def stream(self, user_text: str):
+            async with aclosing(cast("AsyncGenerator[str, None]", super().stream(user_text))) as deltas:
                 async for delta in deltas:
                     if delta.strip():
                         self.marks.setdefault("first_token", asyncio.get_running_loop().time())
@@ -97,9 +99,9 @@ async def run_local(pcm, tail_sample, marks, speaker, models):
     async def send():
         await replay(pcm, duplex.feed, marks, tail_sample)
 
+    listen, speak = VAD(energy_threshold=0.013), VAD(energy_threshold=0.048)
     tasks = [asyncio.create_task(job) for job in (
-        send(), fsm.listen_loop(duplex, VAD(energy_threshold=0.013),
-                               VAD(energy_threshold=0.048), TimedSTT(), stop),
+        send(), fsm.listen_loop(duplex, listen, speak, TimedSTT(), stop),
     )]
     try:
         turn, text = await fsm.transcripts.get()
@@ -110,3 +112,5 @@ async def run_local(pcm, tail_sample, marks, speaker, models):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        listen.reset()
+        speak.reset()

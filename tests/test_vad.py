@@ -1,0 +1,109 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import numpy as np
+
+from brain.vad import MODEL_URL, VAD, _load_session, calibrate
+from main import ReachyFSM
+from robot.audio import FRAME_SAMPLES
+
+
+def speech_frame():
+    t = np.arange(FRAME_SAMPLES, dtype=np.float32) / 16000
+    return 0.03 * (np.sin(2 * np.pi * 180 * t) + np.sin(2 * np.pi * 360 * t))
+
+
+class FakeSession:
+    def __init__(self):
+        self.feeds = []
+
+    def run(self, _, feeds):
+        self.feeds.append({name: value.copy() for name, value in feeds.items()})
+        voiced = bool(feeds["input"].any())
+        state = feeds["state"] * 0.5 + float(voiced)
+        return np.array([[0.95 if voiced or state.any() else 0.01]]), state
+
+
+class VadTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.session = FakeSession()
+        self.enterContext(patch("brain.vad._load_session", return_value=self.session))
+
+    def test_480_hop_512_window_plus_context(self):
+        vad = VAD()
+        speech = speech_frame()
+        self.assertTrue(vad.is_speech(speech))
+        self.assertTrue(vad.is_speech(speech * 2))
+        first, second = self.session.feeds
+        self.assertEqual(first["input"].shape, (1, 576))
+        self.assertEqual(first["sr"].dtype, np.int64)
+        self.assertEqual(first["sr"].item(), 16000)
+        np.testing.assert_array_equal(first["input"][0, :96], 0)
+        np.testing.assert_array_equal(second["input"][0, :96], speech[-96:])
+        np.testing.assert_array_equal(second["input"][0, 96:], speech * 2)
+        with self.assertRaisesRegex(ValueError, "480 mono samples"):
+            vad.is_speech(np.zeros(512))
+
+    def test_silence_high_gate_state_decay_and_reset(self):
+        listen, playback = VAD(), VAD(energy_threshold=0.048)
+        silence, speech = np.zeros(FRAME_SAMPLES), speech_frame()
+        self.assertFalse(listen.is_speech(silence))
+        self.assertFalse(playback.is_speech(speech))
+        self.assertTrue(listen.is_speech(speech))
+        self.assertFalse(listen.is_speech(silence))
+        self.assertFalse(listen.is_speech(silence))
+        quiet1, quiet2 = self.session.feeds[-2:]
+        np.testing.assert_array_equal(quiet1["input"], 0)
+        np.testing.assert_array_equal(quiet1["state"], 1)
+        np.testing.assert_array_equal(quiet2["state"], 0.5)
+        listen.reset()
+        self.assertTrue(listen.is_speech(speech))
+        np.testing.assert_array_equal(self.session.feeds[-1]["state"], 0)
+        np.testing.assert_array_equal(self.session.feeds[-1]["input"][0, :96], 0)
+
+    def test_missing_model_has_download_url(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "missing.onnx")
+            with self.assertRaises(FileNotFoundError) as ctx:
+                _load_session(Path(path))
+        self.assertIn(MODEL_URL, str(ctx.exception))
+        self.assertIn(path, str(ctx.exception))
+
+    async def test_calibrate_retains_floor(self):
+        mic = SimpleNamespace(read=AsyncMock(return_value=np.zeros(FRAME_SAMPLES)))
+        with patch("brain.vad.time", SimpleNamespace(monotonic=Mock(side_effect=(0, 0.1, 0.6)))):
+            vad = await calibrate(mic)
+        self.assertEqual(vad.energy_threshold, 0.002)
+        mic.read.assert_awaited_once_with(timeout=0.05)
+
+    async def test_barge_in_resets_both_and_keeps_preroll_with_330ms_tail(self):
+        fsm, stop = ReachyFSM(None), asyncio.Event()
+        speak, listen = VAD(energy_threshold=0.048), VAD()
+        with patch.object(speak, "reset", wraps=speak.reset) as speak_reset, \
+                patch.object(listen, "reset", wraps=listen.reset) as listen_reset:
+            voice = speech_frame() * 3
+            silence = np.zeros(FRAME_SAMPLES)
+            frames = [voice] * 12 + [silence] * 11
+
+            async def read(timeout):
+                if frames:
+                    return frames.pop(0)
+                stop.set()
+                return None
+
+            def clear():
+                self.assertEqual(len(frames), 11)
+
+            duplex = SimpleNamespace(read=read, is_playing=True, clear_spk=Mock(side_effect=clear))
+            stt = SimpleNamespace(transcribe=AsyncMock(return_value="hello"))
+            await fsm.listen_loop(duplex, listen, speak, stt, stop)
+        duplex.clear_spk.assert_called_once()
+        self.assertEqual(speak_reset.call_count, 2)
+        listen_reset.assert_called_once_with()
+        args, _ = stt.transcribe.call_args
+        np.testing.assert_array_equal(args[0], np.concatenate([voice] * 12 + [silence] * 11))
+        self.assertEqual(fsm.transcripts.get_nowait(), (1, "hello"))

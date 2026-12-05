@@ -29,6 +29,12 @@ source ~/reachy-mini-cli/.venv/bin/activate
 # 安装 M4 视觉依赖（pyobjc 原生框架，锁定 13.0）
 pip install -r requirements.txt
 
+# Silero VAD v6.2.1（仅 ONNX 权重；不安装 silero-vad Python 包）
+mkdir -p ~/reachy-mini-cli/models
+curl -fL https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.1/src/silero_vad/data/silero_vad.onnx \
+  -o ~/reachy-mini-cli/models/silero_vad.onnx
+python scripts/selfcheck.py --vad  # 可加 --vad-wav speech.wav 验证语音
+
 # 配置
 cp .env.example .env
 # 编辑 .env：CAMERA_KEYWORDS 改成外接 USB 相机名、AUDIO_DEVICE_KEYWORD 改成外接声卡名

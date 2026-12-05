@@ -72,6 +72,8 @@ class Settings:
     stt_engine: str = _env("STT_ENGINE", "whisper")
     stt_mlx_model: str = _env("STT_MLX_MODEL", "mlx-community/whisper-large-v3-turbo-q4")
 
+    vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
+
     # --- LLM ---
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")

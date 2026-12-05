@@ -32,7 +32,6 @@ class FakeDuplex:
 
     async def read(self, timeout=None):
         await asyncio.sleep(0.001)
-        return None
 
     async def write(self, chunk):
         self.writes += 1
@@ -47,6 +46,10 @@ class FakeDuplex:
 class FakeVAD:
     def __init__(self, speech=False):
         self.speech = speech
+        self.reset_count = 0
+
+    def reset(self):
+        self.reset_count += 1
 
     def is_speech(self, frame):
         return self.speech
@@ -95,13 +98,15 @@ class SimTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
             stop.set()
 
+        listen, speak = FakeVAD(), FakeVAD()
         await asyncio.gather(
-            main._run(FakeMini(), stop, duplex=duplex, vad_listen=FakeVAD(),
-                      vad_speak=FakeVAD(), stt=FakeSTT(), tts=FakeTTS(), llm=FakeLLM()),
+            main._run(FakeMini(), stop, duplex=duplex, vad_listen=listen,
+                      vad_speak=speak, stt=FakeSTT(), tts=FakeTTS(), llm=FakeLLM()),
             stopper(),
         )
         self.assertTrue(duplex.started)
         self.assertTrue(duplex.stopped)
+        self.assertEqual((listen.reset_count, speak.reset_count), (1, 1))
 
     async def test_2_init_failure(self):
         """初始化失败：warmup 抛错 → _run 重抛，但仍释放 duplex。"""
