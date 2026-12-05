@@ -1,53 +1,105 @@
-"""brain/speak.py — LLM 句流 → TTS 句内流 → 全双工播放（turn_id 防回流）。"""
-
+"""LLM sentences → TTS PCM → duplex playback, guarded by turn ownership."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import aclosing
-from typing import Callable
+from functools import partial
 
+from brain import tags
 from robot.audio import rms
+
+THINK_DELAY = 0.450
 
 
 async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: asyncio.Event,
                        is_current: Callable[[], bool], on_start: Callable[[], None],
                        set_rms: Callable[[float], None],
-                       on_segment: Callable[[str], None] | None = None) -> None:
-    """流式生成 + 逐句 TTS + 逐块写播放队列；断流不拖垮主循环。"""
+                       on_segment: Callable[[str], None] | None = None, *,
+                       on_tag: Callable[[str], None] | None = None,
+                       on_thinking: Callable[[], None] | None = None,
+                       interrupt: asyncio.Event | None = None) -> None:
     q: asyncio.Queue[str | None] = asyncio.Queue()
+
+    cancelled = False
+
+    def active() -> bool:
+        return not cancelled and not stop_event.is_set() and (interrupt is None or not interrupt.is_set()) and is_current()
+
+    def think() -> None:
+        if on_thinking is not None and active():
+            on_thinking()
+
+    timer = asyncio.get_running_loop().call_later(THINK_DELAY, think) if on_thinking is not None else None
+
+    def visible() -> None:
+        if timer is not None:
+            timer.cancel()
+
+    def emit(action: str) -> None:
+        if on_tag is not None and active():
+            on_tag(action)
 
     async def _stream() -> None:
         try:
-            async for seg in llm.stream_sentences(text):
-                if stop_event.is_set() or not is_current():
-                    return
-                q.put_nowait(seg)
+            speech = getattr(llm, "speech_segments", None)
+            async with aclosing(speech(text, visible) if speech else llm.stream_sentences(text)) as segments:
+                async for seg in segments:
+                    if not active():
+                        return
+                    if tags.strip(seg):
+                        visible()
+                    q.put_nowait(seg)
         finally:
+            visible()
             q.put_nowait(None)
 
     async def _speaker() -> None:
         first = True
-        while True:
-            seg = await q.get()
-            if seg is None:
-                return
+        while (seg := await q.get()) is not None and active():
+            plain, action = tags.split(seg)
+            if not any(ch.isalnum() for ch in plain):
+                if action:
+                    emit(action)
+                continue
             if on_segment is not None:
-                on_segment(seg)
-            async with aclosing(tts.stream(seg)) as chunks:
+                on_segment(plain)
+            async with aclosing(tts.stream(plain)) as chunks:
                 async for chunk in chunks:
-                    if stop_event.is_set() or not is_current():
+                    if not active():
                         return
                     if chunk.size == 0:
                         continue
                     if first:
                         first = False
+                        visible()
                         on_start()
                     set_rms(rms(chunk))
-                    await duplex.write(chunk)
+                    marked_write = getattr(duplex, "write_marked", None) if action and on_tag else None
+                    if marked_write is not None and action is not None:
+                        await marked_write(chunk, partial(emit, action))
+                    else:
+                        await duplex.write(chunk)
+                        if action:
+                            emit(action)
+                    action = None
 
+    workers = [asyncio.create_task(coro) for coro in (_stream(), _speaker())]
+    speaking = asyncio.gather(*workers)
+    guards = [asyncio.create_task(event.wait()) for event in (stop_event, interrupt) if event is not None]
     try:
-        await asyncio.gather(_stream(), _speaker())
-    except Exception as exc:  # LLM/TTS 断流不拖垮主循环
+        done, _ = await asyncio.wait([speaking, *guards], return_when=asyncio.FIRST_COMPLETED)
+        if speaking in done:
+            speaking.result()
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
+    except Exception as exc:  # noqa: BLE001 — LLM/TTS failures cannot take down the FSM.
+        cancelled = True
         print(f"[LLM] 流中断({type(exc).__name__})：{exc}", flush=True)
     finally:
+        visible()
+        for task in (*workers, *guards):
+            task.cancel()
+        await asyncio.gather(speaking, *workers, *guards, return_exceptions=True)
         set_rms(0.0)

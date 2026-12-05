@@ -73,7 +73,7 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
         sent = self.local.stream.call_args.args[0]
         self.assertEqual(sent[2]["content"], "这是第一句。")
         self.assertNotIn("没有播出", str(sent))
-        self.assertNotIn("[nod]", str(sent))
+        self.assertNotIn("[nod]", str(sent[1:]))
 
     async def test_smooth_stream_can_outlast_stall_timeout(self):
         async def steady(_):

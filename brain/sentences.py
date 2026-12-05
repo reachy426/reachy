@@ -2,22 +2,34 @@
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 
+from brain import tags
 from brain.hallucination import strip_hallucinations
 
 _NORM = re.compile(r"[\s。！？!?，,、.；;：:\"'“”]+")
 _ABBREVIATION = re.compile(r"\b(?:dr|mr|mrs|ms|prof|st|sr|jr|vs|etc|[a-z])$", re.IGNORECASE)
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _WORD = re.compile(r"[a-z]+(?:['’-][a-z]+)*", re.IGNORECASE)
-_BRACKETS = re.compile(r"\[[^\]]*(?:\]|$)")
+plain_text = tags.strip
+
+
+async def observe_text(chunks: AsyncGenerator[str, None],
+                       on_visible: Callable[[], None] | None) -> AsyncGenerator[str, None]:
+    prefix = ""
+    async with aclosing(chunks):
+        async for delta in chunks:
+            if on_visible is not None:
+                prefix += delta
+                if plain_text(prefix):
+                    on_visible()
+                    on_visible = None
+            yield delta
 
 
 def norm(text: str) -> str:
     return _NORM.sub("", text).casefold()
-
-
-def plain_text(text: str) -> str:
-    return _BRACKETS.sub("", text).strip()
 
 
 def is_echo(text: str, prior_norm: str) -> bool:
@@ -33,13 +45,13 @@ def dup_user(text: str, messages: list[dict]) -> bool:
 
 
 def _boundary(text: str, early: bool) -> int:
-    in_brackets = False
+    depth = 0
     for i, ch in enumerate(text):
         if ch == "[":
-            in_brackets = True
-        elif ch == "]":
-            in_brackets = False
-        if in_brackets or ch not in "。！？!?\n.,，:：—–-":
+            depth += 1
+        elif ch == "]" and depth:
+            depth -= 1
+        if depth or ch not in "。！？!?\n.,，:：—–-":
             continue
         before, after = text[:i], text[i + 1:]
         if ch in "。！？!?\n":
@@ -64,7 +76,8 @@ def _boundary(text: str, early: bool) -> int:
 
 
 class SentenceBuffer:
-    def __init__(self, prior: str = "") -> None:
+    def __init__(self, prior: str = "", *, actions: bool = False) -> None:
+        self._actions = actions
         self._buf = ""
         self._prior = prior
         self._first = True
@@ -77,12 +90,33 @@ class SentenceBuffer:
             self._buf = self._buf[idx:]
             if seg:
                 result.append(seg)
-                self._first = False
+                if any(ch.isalnum() for ch in plain_text(seg)):
+                    self._first = False
         return result
 
     def finish(self) -> str:
         return self._clean(self._buf)
 
     def _clean(self, text: str) -> str:
-        seg = strip_hallucinations(plain_text(text))
-        return seg if any(ch.isalnum() for ch in seg) and not is_echo(seg, self._prior) else ""
+        plain, action = tags.split(text)
+        seg = strip_hallucinations(plain)
+        if any(ch.isalnum() for ch in seg):
+            if is_echo(seg, self._prior):
+                return ""
+        else:
+            seg = ""
+        return f"[{action}]{seg}" if self._actions and action else seg
+
+
+async def render(chunks: AsyncGenerator[str, None], prior: str, sentences: bool,
+                 on_visible: Callable[[], None] | None, actions: bool) -> AsyncGenerator[str, None]:
+    cutter = SentenceBuffer(prior, actions=actions)
+    async with aclosing(observe_text(chunks, on_visible)) as observed:
+        async for delta in observed:
+            if sentences:
+                for segment in cutter.feed(delta):
+                    yield segment
+            elif delta:
+                yield delta
+    if sentences and (tail := cutter.finish()):
+        yield tail

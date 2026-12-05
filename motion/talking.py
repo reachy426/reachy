@@ -35,3 +35,42 @@ class TalkingAnimation:
         right = clamp_sym(TALK_ANTENNA_AMP * level * wave, ANTENNA_LIMIT)
         left = clamp_sym(-TALK_ANTENNA_AMP * level * wave, ANTENNA_LIMIT)
         return head, [left, right]
+
+
+# Overlay returns bounded offsets; P3c must clamp the final composed head, too.
+_GESTURES = {"nod": (0, 3, 0), "shake": (5, 0, 0), "tilt": (3, -2, 0),
+             "perk": (0, 0, 8), "thinking": (0, -1, 3)}
+_YAW_CAP = min(HEAD_YAW_LIMIT, math.radians(6))
+_PITCH_CAP = min(HEAD_PITCH_LIMIT, math.radians(4))
+_RATE = math.radians(12)
+
+
+class GestureOverlay:
+    """Latest trigger wins; start, replace and reset without angle jumps."""
+
+    def __init__(self) -> None:
+        self._action: str | None = None
+        self._at = 0.0
+        self._angles = (0.0, 0.0, 0.0)
+
+    def trigger(self, action: str, now: float) -> None:
+        if action in _GESTURES:
+            self._action, self._at = action, now
+
+    def reset(self) -> None:
+        self._action = None
+
+    def update(self, now: float, dt: float) -> tuple[float, float, float]:
+        phase = (now - self._at) / 0.8
+        if phase >= 1:
+            self.reset()
+        envelope = math.sin(math.pi * max(0.0, min(1.0, phase))) ** 2
+        yaw, pitch, antenna = (math.radians(a) * envelope for a in _GESTURES.get(self._action or "", (0, 0, 0)))
+        if self._action == "shake":
+            yaw *= math.sin(2 * math.pi * phase)
+        step = _RATE * max(0.0, dt)
+        y, p, a = self._angles
+        self._angles = (clamp_sym(y + clamp_sym(yaw - y, step), _YAW_CAP),
+                        clamp_sym(p + clamp_sym(pitch - p, step), _PITCH_CAP),
+                        clamp_sym(a + clamp_sym(antenna - a, step), ANTENNA_LIMIT))
+        return self._angles

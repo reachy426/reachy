@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import threading
-from typing import Optional
+from collections.abc import Callable
 
 import numpy as np
 import sounddevice as sd
@@ -24,7 +24,7 @@ CHUNK_SAMPLES = 1600       # 100ms 播放块
 DEVICE_NAME = config.audio_device_keyword  # 麦克风+机载扬声器同一 UAC 设备（2ch in / 2ch out @16kHz）
 
 
-def _find_duplex_device() -> Optional[int]:
+def _find_duplex_device() -> int | None:
     """按名称关键字匹配（配置覆盖索引）找出同时具备输入与输出的音频设备。"""
     if config.audio_device_index is not None:
         return config.audio_device_index
@@ -46,17 +46,17 @@ def rms(x: np.ndarray) -> float:
 class DuplexAudio:
     """单一全双工 sd.Stream：一个设备句柄、一个回调，同时采集与播放。"""
 
-    def __init__(self, device: Optional[int] = None, gain: float = 2.0) -> None:
+    def __init__(self, device: int | None = None, gain: float = 2.0) -> None:
         self.device = device if device is not None else _find_duplex_device()
         if self.device is None:
             raise RuntimeError(f"未找到全双工设备：{DEVICE_NAME}")
         self.gain = gain
         self._loop = asyncio.get_running_loop()
         self._mic: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
-        self._spk: queue.Queue[np.ndarray] = queue.Queue(maxsize=24)  # 有界播放缓冲 ~2.4s，满则背压
+        self._spk: queue.Queue[tuple[np.ndarray, Callable[[], None] | None]] = queue.Queue(maxsize=24)
         self._partial = np.zeros(0, dtype=np.float32)
         self._lock = threading.Lock()
-        self._stream: Optional[sd.Stream] = None
+        self._stream: sd.Stream | None = None
         self._playing = False
         self._silent_frames = 0
         self.underruns = 0          # 播放期间缓冲耗尽（输出静音）的次数
@@ -73,8 +73,11 @@ class DuplexAudio:
         was_playing = self._playing
         chunk = np.clip(indata[:, 0] * self.gain, -1.0, 1.0)  # 取 ch0 + 软件增益限幅
         self._loop.call_soon_threadsafe(self._put_mic, chunk.copy())
-        out = self._read_spk(frames)
+        starts: list[Callable[[], None]] = []
+        out = self._read_spk(frames, starts)
         outdata[:, 0] = out
+        for start in starts:
+            self._loop.call_soon_threadsafe(start)
         if was_playing and self._read_spk_underrun:
             self.underruns += 1
         # 实际播放状态逐帧更新：有声即置位，连续 5 帧(150ms)静音才撤下
@@ -92,7 +95,7 @@ class DuplexAudio:
         except asyncio.QueueFull:
             pass  # 队列满则丢弃积压帧，保证实时性
 
-    def _read_spk(self, n: int) -> np.ndarray:
+    def _read_spk(self, n: int, starts: list[Callable[[], None]]) -> np.ndarray:
         out = np.empty(n, dtype=np.float32)
         filled = 0
         with self._lock:
@@ -101,18 +104,19 @@ class DuplexAudio:
                 out[:take] = self._partial[:take]
                 self._partial = self._partial[take:]
                 filled = take
-        while filled < n:
-            try:
-                chunk = self._spk.get_nowait()
-            except queue.Empty:
-                break
-            take = min(n - filled, chunk.size)
-            out[filled:filled + take] = chunk[:take]
-            filled += take
-            if take < chunk.size:
-                with self._lock:
+            while filled < n:
+                try:
+                    chunk, on_first_pcm = self._spk.get_nowait()
+                except queue.Empty:
+                    break
+                if on_first_pcm is not None:
+                    starts.append(on_first_pcm)
+                take = min(n - filled, chunk.size)
+                out[filled:filled + take] = chunk[:take]
+                filled += take
+                if take < chunk.size:
                     self._partial = chunk[take:]
-                break
+                    break
         if filled < n:
             out[filled:] = 0.0
         self._read_spk_underrun = filled < n
@@ -142,27 +146,38 @@ class DuplexAudio:
 
     def clear_spk(self) -> None:
         """清空播放队列与残留（打断时立即静音）。"""
-        while True:
-            try:
-                self._spk.get_nowait()
-            except queue.Empty:
-                break
         with self._lock:
+            while True:
+                try:
+                    self._spk.get_nowait()
+                except queue.Empty:
+                    break
             self._partial = np.zeros(0, dtype=np.float32)
 
-    async def read(self, timeout: Optional[float] = None) -> Optional[np.ndarray]:
+    async def read(self, timeout: float | None = None) -> np.ndarray | None:
         """取一帧；带 timeout 超时返回 None，无限等待则阻塞至有帧。"""
         try:
             if timeout is None:
                 return await self._mic.get()
             return await asyncio.wait_for(self._mic.get(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
 
     async def write(self, chunk: np.ndarray) -> None:
         """把播放样本送入播放队列（供回调消费），非阻塞。"""
-        if chunk.size:
-            await asyncio.to_thread(self._spk.put, chunk.astype(np.float32, copy=False))
+        await self.write_marked(chunk, None)
+
+    async def write_marked(self, chunk: np.ndarray, on_first_pcm: Callable[[], None] | None) -> None:
+        if not chunk.size:
+            return
+        item = (chunk.astype(np.float32, copy=False), on_first_pcm)
+        while True:
+            try:
+                self._spk.put_nowait(item)
+                return
+            except queue.Full:
+                # A cancelled turn must not enqueue stale PCM after clear_spk().
+                await asyncio.sleep(0.005)
 
     def stop(self) -> None:
         if self._stream is not None:

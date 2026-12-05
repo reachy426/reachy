@@ -29,6 +29,8 @@
 - P3a 云端默认 `DEEPSEEK_MODEL=deepseek-chat`；实 API 联调确认可用 ID 后可通过环境变量覆盖。用 `httpx[http2]` 复用连接。路由配置：`LLM_MODE=auto|cloud|local`、`CLOUD_FIRST_TOKEN_TIMEOUT=1.5`、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`，时间单位秒。P3c 再接入 `main.py`。
 - P3c 实麦待查：长句停顿拆成两轮，后一轮在 STT 阶段顶掉前一轮。复查 `turn_id` 状态转换；若前一轮尚未播报且为短间隔补话，再评估保留或拼接前段转写。
 
+- P3b：最近 18 轮 + 淘汰轮次的异步滚动摘要 + 空闲 180 秒后更新画像（`~/.reachy-mini/profile.json`，下次启动才加载进固定 System Prompt）。云关闭/冷却 → 跳过后台推理，不占用本地 MLX。`MOTION_TAGS=auto` 默认云开、本地关；`1`／`0` 强制开／关。标签动作绑定音频设备回调的首帧；仅标签或标点不合成，直接触发。`main.py` 的路由、动作合成和打断事件接线仍留 P3c。
+
 ## M4 16GB 待补基线
 
 1. **STT**（语音链路收口后统一上 M4，默认保持 `whisper`）：自备 16 kHz 单声道 PCM16 WAV，至少 8 中 / 6 英 / 6 中英混说或混合短口语；JSONL 每行示例 `{"wav":"clips/001.wav","lang":"mixed","text":"帮我 check 一下"}`。路径相对于清单。运行 `python -m scripts.bench_stt corpus.jsonl --engine both`。输出预热后 `t_p50/t_p95`（ms）、CER、英文词 WER（纯中文为 `null`）、语言过滤误杀率（不含普通空转写）。不强制语言提示，按语种分组。
