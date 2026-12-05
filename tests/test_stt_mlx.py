@@ -1,11 +1,13 @@
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 
-from brain.stt import STT
+from brain.stt import BILINGUAL_PROMPT, STT, _select_model
 
 
 class STTTest(unittest.IsolatedAsyncioTestCase):
@@ -31,7 +33,7 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
         np.testing.assert_array_equal(args[0], np.ones(1600, np.float32))
         self.assertEqual(args[0].dtype, np.float32)
         self.assertEqual(options, {"path_or_hf_repo": "test-model", "language": None,
-                                   "task": "transcribe", "temperature": 0.0,
+                                   "task": "transcribe", "temperature": 0.0, "initial_prompt": BILINGUAL_PROMPT,
                                    "condition_on_previous_text": False, "without_timestamps": True})
         self.mx.clear_cache.assert_called_once_with()
 
@@ -77,7 +79,7 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("brain.stt", "ERROR"):
             self.assertEqual(await self.stt.transcribe(np.ones(1600)), "那就 check 一下。")
 
-    async def test_legacy_default_and_rejection_propagation(self):
+    async def test_legacy_override_and_rejection_propagation(self):
         audio = np.ones(1600)
         with patch("brain.stt.config", SimpleNamespace(stt_engine="whisper", stt_mlx_model="unused")), \
                 patch("brain.stt.WhisperSTT") as factory:
@@ -93,3 +95,22 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
     def test_unknown_engine_fails(self):
         with self.assertRaisesRegex(ValueError, "STT_ENGINE"):
             STT(engine="typo")
+
+    def test_local_model_must_have_weights_and_quantization(self):
+        repo = "mlx-community/whisper-large-v3-turbo-q4"
+        with tempfile.TemporaryDirectory() as tmp, patch("brain.stt._LOCAL_TURBO", Path(tmp)):
+            path = Path(tmp)
+            (path / "config.json").write_text('{"quantization":{"bits":4}}')
+            self.assertEqual(_select_model(repo), repo)
+            (path / "weights.safetensors").touch()
+            self.assertEqual(_select_model(repo), tmp)
+            self.assertEqual(_select_model("explicit"), "explicit")
+            (path / "config.json").write_text('{}')
+            self.assertEqual(_select_model(repo), repo)
+
+    async def test_isolated_silence_phrases_not_embedded_speech(self):
+        for phrase in ("Thank you very much.", "謝謝大家", "谢谢大家！", "of anything comprehensive."):
+            self.decode.return_value = {"text": phrase}
+            self.assertEqual(await self.stt.transcribe(np.ones(1600)), "")
+        self.decode.return_value = {"text": "Thank you very much. Now play some music."}
+        self.assertIn("Thank you", await self.stt.transcribe(np.ones(1600)))

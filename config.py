@@ -76,9 +76,10 @@ class Settings:
     mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
 
     # --- STT ---
-    stt_engine: str = _env("STT_ENGINE", "whisper")
+    stt_engine: str = _env("STT_ENGINE", "mlx_whisper")
     stt_mlx_model: str = _env("STT_MLX_MODEL", "mlx-community/whisper-large-v3-turbo-q4")
 
+    vad_silence_frames: int = max(1, _int("VAD_SILENCE_FRAMES", 19))
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
 
     # --- LLM ---
@@ -86,6 +87,7 @@ class Settings:
     llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")
     llm_mode: str = _env("LLM_MODE", "auto").strip().lower()
     cloud_model: str = _env("DEEPSEEK_MODEL", "deepseek-chat")
+    web_search_enabled: bool = _bool("WEB_SEARCH_ENABLED", True)
     cloud_temperature: float = _float("CLOUD_TEMPERATURE", 0.65)
     local_temperature: float = _float("LOCAL_TEMPERATURE", 0.5)
     cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 1.5))

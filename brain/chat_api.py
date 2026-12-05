@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from importlib.util import find_spec
 from typing import cast
 
 import httpx
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
+from brain.search import Search
 from config import config
 
+_LOG = logging.getLogger(__name__)
 _PROMPT = [{"role": "user", "content": "你好"}]
 _CLOUD_URL = "https://api.deepseek.com/chat/completions"
 _cloud_http: httpx.AsyncClient | None = None
@@ -23,7 +30,10 @@ class CloudStreamError(RuntimeError):
 def _cloud_session() -> httpx.AsyncClient:
     global _cloud_http
     if _cloud_http is None or _cloud_http.is_closed:
-        _cloud_http = httpx.AsyncClient(http2=True, limits=httpx.Limits(keepalive_expiry=60.0),
+        http2 = find_spec("h2") is not None
+        if not http2:
+            _LOG.warning("h2 unavailable; DeepSeek using HTTP/1.1")
+        _cloud_http = httpx.AsyncClient(http2=http2, limits=httpx.Limits(keepalive_expiry=60.0),
                                          timeout=httpx.Timeout(10.0, read=None))
     return _cloud_http
 
@@ -33,10 +43,27 @@ async def close_cloud_session() -> None:
         await _cloud_http.aclose()
 
 
+def cloud_error(exc: Exception) -> str:
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return type(exc).__name__
+    response = exc.response
+    detail = response.reason_phrase
+    try:
+        detail = str(response.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError, httpx.ResponseNotRead):
+        pass
+    for key in ("DEEPSEEK_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY"):
+        if secret := os.getenv(key):
+            detail = detail.replace(secret, "[REDACTED]")
+    detail = re.sub(r"(?i)\b(?:bearer\s+|sk-|tvly-)[a-z0-9_.-]+", "[REDACTED]", detail)
+    return f"HTTP {response.status_code}: {' '.join(detail.split())[:160]}"
+
+
 class CloudClient:
-    def __init__(self, key: str, model: str | None = None) -> None:
+    def __init__(self, key: str, model: str | None = None, *, search: Search | None = None) -> None:
         self._headers = {"Authorization": f"Bearer {key}"}
         self.model = model or config.cloud_model
+        self.search = search if self.model == "deepseek-chat" else None
 
     def _body(self, messages: list[dict], *, stream: bool) -> dict:
         return {"model": self.model, "messages": messages, "max_tokens": 512 if stream else 1,
@@ -50,8 +77,22 @@ class CloudClient:
             raise CloudStreamError("probe returned no choices")
 
     async def stream(self, messages: list[dict]) -> AsyncGenerator[str, None]:
-        async with _cloud_session().stream("POST", _CLOUD_URL, headers=self._headers,
-                                           json=self._body(messages, stream=True)) as response:
+        async with aclosing(self.events(messages)) as events:
+            async for delta in events:
+                text = delta.get("content")
+                if isinstance(text, str) and text:
+                    yield text
+
+    async def events(self, messages: list[dict], tools: list[dict] | None = None, *,
+                     final: bool = False) -> AsyncGenerator[dict, None]:
+        body = self._body(messages, stream=True)
+        if tools:
+            body["tools"] = tools
+            if final:
+                body["tool_choice"] = "none"
+        async with _cloud_session().stream("POST", _CLOUD_URL, headers=self._headers, json=body) as response:
+            if response.is_error:
+                await response.aread()
             response.raise_for_status()
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
@@ -65,9 +106,9 @@ class CloudClient:
                         raise CloudStreamError("DeepSeek SSE error")
                     choices = event.get("choices") or []
                     if choices:
-                        text = (choices[0].get("delta") or {}).get("content")
-                        if isinstance(text, str) and text:
-                            yield text
+                        delta = choices[0].get("delta") or {}
+                        if isinstance(delta, dict) and delta:
+                            yield delta
                 except (AttributeError, KeyError, TypeError, ValueError) as exc:
                     raise CloudStreamError("invalid DeepSeek SSE event") from exc
             raise CloudStreamError("DeepSeek closed stream without [DONE]")

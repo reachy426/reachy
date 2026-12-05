@@ -80,7 +80,7 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vad.energy_threshold, 0.002)
         mic.read.assert_awaited_once_with(timeout=0.05)
 
-    async def test_barge_in_keeps_quiet_onset_and_confirmation_with_450ms_tail(self):
+    async def test_barge_in_keeps_quiet_onset_and_confirmation_with_570ms_tail(self):
         fsm, stop = ReachyFSM(None), asyncio.Event()
         speak, listen = VAD(energy_threshold=0.048), VAD()
         with patch.object(speak, "reset", wraps=speak.reset) as speak_reset, \
@@ -89,7 +89,7 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
             silence = np.zeros(FRAME_SAMPLES)
             onset = speech_frame()  # Below playback energy gate, but still part of the utterance.
             prefix = [silence] * 5 + [onset] * 2 + [voice] * 12
-            continuation = [silence] * 12 + [voice] * 4 + [silence] * 15
+            continuation = [silence] * 12 + [voice] * 4 + [silence] * 19
             frames = prefix + continuation
 
             async def read(timeout):
@@ -111,3 +111,35 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
         stt.transcribe.assert_awaited_once()
         np.testing.assert_array_equal(args[0], np.concatenate(prefix + continuation))
         self.assertEqual(fsm.transcripts.get_nowait(), (1, "hello"))
+
+    async def test_unspoken_continuation_caps_at_three_and_clears_on_speech(self):
+        fsm, stop = ReachyFSM(None), asyncio.Event()
+        silence, voice = np.zeros(FRAME_SAMPLES), speech_frame() * 3
+        frames = ([voice] * 12 + [silence] * 19) * 5
+        words = ["I'm trying", "to find", "the setting", "for this app", "new question"]
+        clock = Mock(return_value=1.0)
+
+        async def read(timeout):
+            if len(frames) == 31:
+                fsm._on_speech_start()
+            if frames:
+                return frames.pop(0)
+            stop.set()
+            return None
+
+        duplex = SimpleNamespace(read=read, is_playing=False, clear_spk=Mock())
+        stt = SimpleNamespace(transcribe=AsyncMock(side_effect=words))
+        with patch("brain.runtime.time", SimpleNamespace(monotonic=clock)):
+            await fsm.listen_loop(duplex, VAD(), VAD(energy_threshold=0.048), stt, stop)
+        self.assertEqual([fsm.transcripts.get_nowait() for _ in words], [
+            (1, "I'm trying"), (2, "I'm trying to find"), (3, "I'm trying to find the setting"),
+            (4, "to find the setting for this app"), (5, "new question"),
+        ])
+        fsm.interrupt_turn(duplex)
+        self.assertEqual(fsm._unspoken.append("fresh after explicit interruption", 1.0), "fresh after explicit interruption")
+
+    def test_unspoken_expires_each_fragment_after_eight_seconds(self):
+        buffer = ReachyFSM(None)._unspoken
+        self.assertEqual(buffer.append("一段", 1), "一段")
+        self.assertEqual(buffer.append("二段", 9), "一段 二段")
+        self.assertEqual(buffer.append("三段", 9.01), "二段 三段")

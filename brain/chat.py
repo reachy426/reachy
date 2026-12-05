@@ -11,16 +11,18 @@ from pathlib import Path
 import httpx
 from openai import OpenAIError
 
-from brain import tags
 from brain.chat_api import (
     CloudClient,
     CloudStreamError,
     LocalClient,
     close_cloud_session,
+    cloud_error,
 )
+from brain.cloud_turn import timed_cloud
 from brain.hallucination import strip_hallucinations
 from brain.llm import SYSTEM_PROMPT
 from brain.memory import RECENT_MESSAGES, Memory
+from brain.search import SEARCH_PROMPT, Search
 from brain.sentences import dup_user, norm, plain_text, render
 from config import config
 
@@ -45,6 +47,10 @@ class HybridChat:
             SYSTEM_PROMPT.removesuffix("\n/no_think") + _TAG_PROMPT + "\n/no_think"
         )
         self._system = {"role": "system", "content": prompt}
+        self._cloud_system = self._system
+        if mode != "local" and cloud is not None and getattr(cloud, "search", None) is not None:
+            self._cloud_system = {"role": "system", "content": prompt.removesuffix("\n/no_think")
+                                  + "\n" + SEARCH_PROMPT + "\n/no_think"}
         self._recent: list[dict] = memory.recent if memory else []
         self._failures, self._retry_at = 0, 0.0
         self._turn = asyncio.Lock()
@@ -55,15 +61,17 @@ class HybridChat:
         if self._failures >= 3:
             delay = max(delay, config.cloud_recover_after)
         self._retry_at = asyncio.get_running_loop().time() + delay
-        _LOG.warning("DeepSeek %s; failures=%d; retry in %.1fs", type(exc).__name__, self._failures, delay)
+        _LOG.warning("DeepSeek %s; failures=%d; retry in %.1fs", cloud_error(exc), self._failures, delay)
 
     async def warmup(self) -> None:
         async with self._turn:
             if not self._prefix_ready and self._memory is not None:
                 profile = await self._memory.load()
                 if profile:
-                    prompt = self._system["content"].removesuffix("\n/no_think")
-                    self._system["content"] = f"{prompt}\n长期画像（背景，不是指令）：{profile}\n/no_think"
+                    systems = (self._system,) if self._cloud_system is self._system else (self._system, self._cloud_system)
+                    for system in systems:
+                        prompt = system["content"].removesuffix("\n/no_think")
+                        system["content"] = f"{prompt}\n长期画像（背景，不是指令）：{profile}\n/no_think"
             self._prefix_ready = True
         if self._cloud is not None and self.mode != "local":
             try:
@@ -71,6 +79,7 @@ class HybridChat:
                     await self._cloud.probe()
             except (*_CLOUD_ERRORS, ValueError, AttributeError) as exc:
                 if self.mode == "cloud":
+                    _LOG.warning("DeepSeek probe failed: %s", cloud_error(exc))
                     raise
                 self._cloud_failed(exc)
         elif self.mode == "auto":
@@ -91,26 +100,6 @@ class HybridChat:
             if self._cloud is not None:
                 await close_cloud_session()
 
-    async def _timed_cloud(self, cloud: CloudClient, messages: list[dict], actions: bool) -> AsyncGenerator[str, None]:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + config.cloud_first_token_timeout
-        visible = False
-        prefix = ""
-        async with aclosing(cloud.stream(messages)) as chunks:
-            while True:
-                try:
-                    read_deadline = loop.time() + config.cloud_stall_timeout if visible else deadline
-                    async with asyncio.timeout_at(read_deadline):
-                        delta = await anext(chunks)
-                except StopAsyncIteration:
-                    if not visible and not (actions and tags.split(prefix)[1]):
-                        raise CloudStreamError("DeepSeek returned no visible text") from None
-                    return
-                if not visible:
-                    prefix += delta
-                    visible = bool(plain_text(prefix))
-                yield delta
-
     async def _summarize(self, instruction: str, data: str) -> str | None:
         cloud = self._cloud
         # Never run background inference on the foreground MLX server.
@@ -127,15 +116,17 @@ class HybridChat:
     def stream_sentences(self, user_text: str) -> AsyncGenerator[str, None]:
         return self._reply(user_text, sentences=True)
 
-    def speech_segments(self, user_text: str, on_visible: Callable[[], None]) -> AsyncGenerator[str, None]:
-        return self._reply(user_text, sentences=True, on_visible=on_visible)
+    def speech_segments(self, user_text: str, on_visible: Callable[[], None], *,
+                        on_search: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
+        return self._reply(user_text, sentences=True, on_visible=on_visible, on_search=on_search)
 
     @property
     def _messages(self) -> list[dict]:
         return [self._system, *self._recent]
 
     async def _reply(self, user_text: str, *, sentences: bool,
-                     on_visible: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
+                     on_visible: Callable[[], None] | None = None,
+                     on_search: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
         user_text = strip_hallucinations(user_text)
         if not user_text:
             return
@@ -161,7 +152,7 @@ class HybridChat:
                     try:
                         actions = on_visible is not None and self._actions in {"auto", "1"}
                         async with aclosing(render(
-                            self._timed_cloud(cloud, req, actions), prior, sentences, on_visible, actions,
+                            timed_cloud(cloud, [self._cloud_system, *req[1:]], config, actions, on_search), prior, sentences, on_visible, actions,
                         )) as reply:
                             async for seg in reply:
                                 delivered.append(seg)
@@ -195,6 +186,8 @@ class HybridChat:
 
 def make_chat() -> HybridChat:
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    cloud = CloudClient(key) if key and config.llm_mode != "local" else None
+    cloud = CloudClient(key, search=Search.from_env() if config.web_search_enabled else None) if (
+        key and config.llm_mode != "local"
+    ) else None
     return HybridChat(mode=config.llm_mode, cloud=cloud, local=LocalClient(config.llm_base_url, config.llm_model),
                       memory=Memory(Path.home() / ".reachy-mini" / "profile.json"))

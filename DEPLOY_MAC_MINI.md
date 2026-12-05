@@ -61,6 +61,13 @@ cp .env.example .env
 
 LLM 若部署在别的机器，把 `.env` 的 `LLM_BASE_URL` 指向该机 IP（去掉本地环回）。
 
+### 默认 STT 与可选搜索
+
+首次使用 `mlx_whisper`，按 [无 torch 安装步骤](docs/ROADMAP.md) 准备运行环境和 q4 权重；
+需要回退时在启动命令前设 `STT_ENGINE=whisper`。`VAD_SILENCE_FRAMES` 默认为 `19`。
+默认 `LLM_MODE=auto`；通过进程环境提供 `DEEPSEEK_API_KEY`，另设 `TAVILY_API_KEY`（优先）或 `BRAVE_API_KEY` 可启用云端搜索。
+没有搜索 Key 或设置 `WEB_SEARCH_ENABLED=0` 时仍可正常对话。不要把 Key 写进文件。
+
 ## 5. 防休眠
 
 ```bash

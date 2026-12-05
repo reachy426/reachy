@@ -41,7 +41,7 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         def reset():
             trace("reset")
 
-        async def segments(_, visible):
+        async def segments(_, visible, *, on_search=None):
             await asyncio.wait_for(thinking.wait(), 1)
             visible()
             self.assertEqual([vad.reset_count for vad in fsm.vads], [1, 1])

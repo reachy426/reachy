@@ -38,6 +38,8 @@ _MARKERS = (
 _CLAUSE = re.compile(r"[^。！？!?，,；;]+[。！？!?，,；;]?")
 _ALNUM = re.compile(r"[\W_]+", re.UNICODE)
 
+_ISOLATED = frozenset({"thankyouverymuch", "謝謝大家", "谢谢大家", "ofanythingcomprehensive"})
+
 
 def _fold(text: str) -> str:
     return re.sub(r"\s+", "", text).casefold()
@@ -64,6 +66,8 @@ def is_hallucination(text: str) -> bool:
 
 def strip_hallucinations(text: str) -> str:
     """删掉含署名的分句；没有命中时保持原文。"""
+    if norm_text(text) in _ISOLATED:
+        return ""
     parts = [p.strip() for p in _CLAUSE.findall(text) if p.strip()]
     if not parts or not any(is_hallucination(p) for p in parts):
         return text.strip()

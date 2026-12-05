@@ -22,13 +22,15 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                        interrupt: asyncio.Event | None = None) -> None:
     q: asyncio.Queue[str | None] = asyncio.Queue()
 
-    cancelled = False
+    cancelled = thought = seen = False
 
     def active() -> bool:
         return not cancelled and not stop_event.is_set() and (interrupt is None or not interrupt.is_set()) and is_current()
 
     def think() -> None:
-        if on_thinking is not None and active():
+        nonlocal thought
+        if on_thinking is not None and not (seen or thought) and active():
+            thought = True
             on_thinking()
 
     timer = asyncio.get_running_loop().call_later(THINK_DELAY, think) if on_thinking is not None else None
@@ -38,7 +40,8 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             timer.cancel()
 
     def visible() -> None:
-        nonlocal on_visible
+        nonlocal on_visible, seen
+        seen = True
         cancel_thinking()
         if on_visible is not None and active():
             notify, on_visible = on_visible, None
@@ -51,7 +54,11 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
     async def _stream() -> None:
         try:
             speech = getattr(llm, "speech_segments", None)
-            async with aclosing(speech(text, visible) if speech else llm.stream_sentences(text)) as segments:
+            if speech:
+                stream = speech(text, visible, on_search=think)
+            else:
+                stream = llm.stream_sentences(text)
+            async with aclosing(stream) as segments:
                 async for seg in segments:
                     if not active():
                         return

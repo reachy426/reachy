@@ -8,6 +8,7 @@ from reachy_mini.utils import create_head_pose
 
 from brain.hallucination import is_echo, norm_text
 from brain.speak import stream_speak
+from brain.unspoken import Unspoken
 from config import config
 from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
@@ -23,7 +24,6 @@ class State(Enum):
     THINKING = auto()
     SPEAKING = auto()
     DANCING = auto()
-SILENCE_FRAMES = 15         # 30ms × 15 = 450ms 句尾静音
 PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
 START_FRAMES = 5            # 连续语音 ~150ms → 开口
 SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
@@ -38,6 +38,7 @@ class ReachyFSM:
         self._speech_guard = False                # 播报期保护：整轮 TTS 期间锁定高门限
         self._guard_until = 0.0                   # 整轮播完后的 Hangover 截止时刻
         self._spoken_norm = ""                    # 机器人刚播内容（归一化），用于回声去重
+        self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
@@ -98,14 +99,14 @@ class ReachyFSM:
                     if run >= need:
                         started = True
                         self.turn_id = turn = self.turn_id + 1
-                        self.interrupt_turn(duplex)
+                        self.interrupt_turn(duplex, keep_unspoken=not guard and self.state is not State.SPEAKING)
                         prev_vad = vad_listen
                         frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
                 silent = 0 if vad_listen.is_speech(frame) else silent + 1
-                if silent >= SILENCE_FRAMES or len(frames) >= MAX_UTTERANCE_FRAMES:
+                if silent >= config.vad_silence_frames or len(frames) >= MAX_UTTERANCE_FRAMES:
                     break
             if stop_event.is_set() or not started or not frames:
                 continue
@@ -115,7 +116,7 @@ class ReachyFSM:
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
-                    self.transcripts.put_nowait((turn, text))
+                    self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         while not stop_event.is_set():
             self.transition(State.LISTENING)
@@ -161,8 +162,9 @@ class ReachyFSM:
         finally:
             if stop_event.is_set() and not self._interrupt.is_set():
                 self.interrupt_turn(duplex)
+            if self._speech_guard:
+                self._guard_until = time.monotonic() + SPEAK_HANGOVER
             self._speech_guard = False
-            self._guard_until = time.monotonic() + SPEAK_HANGOVER
             stt = " ".join(text.splitlines())
             print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={stt} reply={first}", flush=True)
 
@@ -171,12 +173,15 @@ class ReachyFSM:
         for detector in self.vads:
             detector.reset()
 
-    def interrupt_turn(self, duplex) -> None:
+    def interrupt_turn(self, duplex, *, keep_unspoken: bool = False) -> None:
+        if not keep_unspoken:
+            self._unspoken.clear()
         self._interrupt.set()
         duplex.clear_spk()
         self._reset_cues()
 
     def _on_speech_start(self) -> None:
+        self._unspoken.clear()
         self.transition(State.SPEAKING)
         self._speech_guard = True
     def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重

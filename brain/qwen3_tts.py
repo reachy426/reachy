@@ -21,7 +21,6 @@ from config import config
 
 CHUNK_SAMPLES, SAMPLE_RATE = 1600, 16000  # 与 robot/audio.py 对齐，避免 worker 依赖 sounddevice
 
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
 _MODEL_DIR = config.tts_model_dir
 _VENV_PY = config.mlx_audio_venv_py
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）

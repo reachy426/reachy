@@ -1,5 +1,8 @@
 """中英都走 Serena，且 make_tts 固定返回 Qwen3TTS。不加载模型。"""
 import asyncio
+import os
+import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from unittest import mock
@@ -33,6 +36,12 @@ class SerenaVoiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([chunk async for chunk in tts.stream("我用 Python 写代码")], [])
         self.assertEqual([c.args[0] for c in send.call_args_list if c.args[0]["type"] == "synth"],
                          [{"type": "synth", "turn_id": 1, "text": "我用 Python 写代码"}])
+
+    def test_import_does_not_disable_hf_downloads_in_parent(self):
+        env = dict(os.environ)
+        env.pop("HF_HUB_OFFLINE", None)
+        cmd = "import os; import brain.qwen3_tts; assert 'HF_HUB_OFFLINE' not in os.environ"
+        subprocess.run([sys.executable, "-c", cmd], env=env, check=True, timeout=5)
 
     def test_make_tts_returns_qwen3(self):
         with mock.patch("brain.qwen3_tts.Qwen3TTS", autospec=True) as m:

@@ -145,7 +145,7 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, text=": heartbeat\n\n" + data + stop)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as session:
-            with patch("brain.chat_api._cloud_http", None), patch(
+            with patch("brain.chat_api.find_spec", return_value=object()), patch("brain.chat_api._cloud_http", None), patch(
                 "brain.chat_api.httpx.AsyncClient", return_value=session,
             ) as factory:
                 await CloudClient("test").probe()

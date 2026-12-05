@@ -1,0 +1,100 @@
+"""Cloud turn timing and one round of streamed function calling."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
+
+from brain import tags
+from brain.chat_api import CloudClient, CloudStreamError
+from brain.search import SEARCH_UNAVAILABLE, WEB_SEARCH
+from config import Settings
+
+
+def _accumulate(calls: dict[int, dict], deltas: list[dict]) -> None:
+    for delta in deltas:
+        index = delta.get("index", 0)
+        if not isinstance(index, int) or index not in range(4):
+            raise CloudStreamError("invalid tool index")
+        call = calls.setdefault(index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+        call["id"] += delta.get("id") or ""
+        for field in ("name", "arguments"):
+            call["function"][field] += (delta.get("function") or {}).get(field) or ""
+        if len(call["id"]) > 128 or any(len(s) > 4096 for s in call["function"].values()):
+            raise CloudStreamError("oversized tool call")
+
+
+def _query(call: dict) -> str:
+    if call["function"]["name"] != "web_search":
+        return ""
+    try:
+        parsed = json.loads(call["function"]["arguments"])
+        query = parsed.get("query") if isinstance(parsed, dict) else None
+        return query.strip() if isinstance(query, str) and len(query) <= 300 else ""
+    except ValueError:
+        return ""
+
+
+async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
+                 calls: dict[int, dict] | None = None,
+                 on_search: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.cloud_first_token_timeout
+    prefix = ""
+    visible = False
+    async with aclosing(chunks):
+        while True:
+            read_deadline = loop.time() + settings.cloud_stall_timeout if visible or calls else deadline
+            try:
+                async with asyncio.timeout_at(read_deadline):
+                    delta = await anext(chunks)
+            except StopAsyncIteration:
+                if not (visible or calls or (actions and tags.split(prefix)[1])):
+                    raise CloudStreamError("DeepSeek returned no visible text") from None
+                return
+            if isinstance(delta, dict):
+                if calls is not None and (parts := delta.get("tool_calls")):
+                    if not calls and on_search is not None:
+                        on_search()
+                    try:
+                        _accumulate(calls, parts)
+                    except (AttributeError, TypeError) as exc:
+                        raise CloudStreamError("invalid tool delta") from exc
+                delta = delta.get("content")
+            if isinstance(delta, str) and delta:
+                if not visible:
+                    prefix += delta
+                    visible = bool(tags.strip(prefix))
+                yield delta
+
+
+async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settings, actions: bool,
+                      on_search: Callable[[], None] | None) -> AsyncGenerator[str, None]:
+    search = getattr(cloud, "search", None)
+    if search is None:
+        async with aclosing(_timed(cloud.stream(messages), settings, actions)) as chunks:
+            async for text in chunks:
+                yield text
+        return
+    calls: dict[int, dict] = {}
+    preamble: list[str] = []
+    async with aclosing(_timed(cloud.events(messages, [WEB_SEARCH]), settings, actions,
+                               calls=calls, on_search=on_search)) as chunks:
+        async for text in chunks:
+            preamble.append(text)
+            yield text
+    if not calls:
+        return
+    ordered = [calls[i] for i in sorted(calls)]
+    if any(not c["id"] or not c["function"]["name"] for c in ordered):
+        raise CloudStreamError("incomplete tool call")
+    query = _query(ordered[0])
+    result = await search.lookup(query) if query else SEARCH_UNAVAILABLE
+    results = [{"role": "tool", "tool_call_id": c["id"], "content": result if i == 0 else SEARCH_UNAVAILABLE}
+               for i, c in enumerate(ordered)]
+    assistant = {"role": "assistant", "tool_calls": ordered, "content": "".join(preamble) or None}
+    followup = cloud.events([*messages, assistant, *results], [WEB_SEARCH], final=True)
+    async with aclosing(_timed(followup, settings, actions)) as chunks:
+        async for text in chunks:
+            yield text
