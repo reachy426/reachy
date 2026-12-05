@@ -79,7 +79,7 @@ class Settings:
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")
     llm_mode: str = _env("LLM_MODE", "auto").strip().lower()
-    cloud_model: str = _env("DEEPSEEK_MODEL", "deepseek-flash")
+    cloud_model: str = _env("DEEPSEEK_MODEL", "deepseek-chat")
     cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 1.5))
     cloud_stall_timeout: float = max(0.05, _float("CLOUD_STALL_TIMEOUT", 4.5))
     cloud_retry_after: float = max(0.0, _float("CLOUD_RETRY_AFTER", 300.0))
