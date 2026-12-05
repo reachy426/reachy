@@ -2,7 +2,7 @@ import asyncio
 import json
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -69,7 +69,9 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
         with patch("brain.chat.config", replace(config, cloud_stall_timeout=0.01)):
             self.assertEqual(await self.ask(), ["这是很长的第一句。"])
         self.local.stream.assert_not_called()
+        self.assertEqual(self.chat.engine, "cloud")
         self.assertEqual(await self.ask("那后来呢"), ["本地回答。"])
+        self.assertEqual(self.chat.engine, "local")
         sent = self.local.stream.call_args.args[0]
         self.assertEqual(sent[2]["content"], "这是很长的第一句。")
         self.assertNotIn("没有播出", str(sent))
@@ -153,3 +155,20 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
                 factory.assert_called_once()
                 self.assertTrue(factory.call_args.kwargs["http2"])
         self.assertEqual(requests[0]["max_tokens"], 1)
+
+    async def test_explicit_cloud_and_local_temperature(self):
+        self.assertEqual(CloudClient("test")._body([], stream=True)["temperature"], 0.65)
+        local = LocalClient("http://127.0.0.1:8080/v1", "4b")
+        self.addAsyncCleanup(local.close)
+
+        async def chunks():
+            yield Mock(choices=[Mock(delta=Mock(content="你好"))])
+
+        create = AsyncMock(side_effect=lambda **_: chunks())
+        with patch.object(local.client.chat.completions, "create", create):
+            self.assertEqual([s async for s in local.stream([])], ["你好"])
+            self.assertEqual(create.call_args.kwargs["temperature"], 0.5)
+            with patch("brain.chat_api.config", replace(config, local_temperature=0.42, cloud_temperature=0.61)):
+                self.assertEqual(CloudClient("test")._body([], stream=True)["temperature"], 0.61)
+                self.assertEqual([s async for s in local.stream([])], ["你好"])
+                self.assertEqual(create.call_args.kwargs["temperature"], 0.42)

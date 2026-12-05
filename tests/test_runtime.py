@@ -1,0 +1,130 @@
+import asyncio
+import math
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+import numpy as np
+from reachy_mini.utils import create_head_pose
+from test_sim import FakeDuplex, FakeLLM, FakeMini, FakeSTT, FakeTTS, FakeVAD
+
+import main
+from brain.llm import SYSTEM_PROMPT
+from brain.runtime import State
+from brain.speak import THINK_DELAY
+from motion.talking import HeadLimiter
+
+
+class RuntimeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_default_factory_warms_and_closes(self):
+        stop = asyncio.Event()
+        llm = Mock(warmup=AsyncMock(), close=AsyncMock())
+        llm.warmup.side_effect = stop.set
+        with patch("main.make_chat", return_value=llm) as factory, patch("main.FaceTracker", return_value=None):
+            await main._run(FakeMini(), stop, duplex=FakeDuplex(), vad_listen=FakeVAD(),
+                            vad_speak=FakeVAD(), stt=FakeSTT(), tts=FakeTTS())
+        factory.assert_called_once()
+        llm.warmup.assert_awaited_once()
+        llm.close.assert_awaited_once()
+
+    async def test_thinking_visible_reset_then_pcm_tag_and_turn_trace(self):
+        fsm = main.ReachyFSM(FakeMini())
+        fsm.turn_id = 1
+        fsm.vads = (FakeVAD(), FakeVAD())
+        trace = Mock()
+        thinking = asyncio.Event()
+
+        def trigger(action, _):
+            trace(action)
+            if action == "thinking":
+                thinking.set()
+
+        def reset():
+            trace("reset")
+
+        async def segments(_, visible):
+            await asyncio.wait_for(thinking.wait(), 1)
+            visible()
+            self.assertEqual([vad.reset_count for vad in fsm.vads], [1, 1])
+            yield "[nod]这是已经生成的回复。"
+
+        llm = Mock(engine="cloud", speech_segments=segments)
+        self.assertEqual(THINK_DELAY, 0.45)
+        with patch("brain.speak.THINK_DELAY", 0.001), patch.object(fsm.overlay, "trigger", trigger), \
+                patch.object(fsm.overlay, "reset", reset), patch("brain.runtime.print") as output:
+            await fsm._generate_and_speak(1, "原文\n续句", llm, FakeTTS(n=2), FakeDuplex(), asyncio.Event())
+        self.assertEqual([c.args[0] for c in trace.call_args_list], ["thinking", "reset", "nod"])
+        logs = [call.args[0] for call in output.call_args_list if call.args[0].startswith("[TURN]")]
+        self.assertEqual(logs, ["[TURN] engine=cloud stt=原文 续句 reply=这是已经生成的回复。"])
+
+    async def test_interruption_stop_and_cancellation_clear_all_cues(self):
+        for mode in ("barge", "stop", "cancel"):
+            with self.subTest(mode=mode):
+                started, stop, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+                fsm = main.ReachyFSM(FakeMini())
+                fsm.turn_id = 1
+                fsm.vads = (FakeVAD(), FakeVAD())
+                duplex = FakeDuplex()
+
+                async def stalled(_, started=started, closed=closed):
+                    started.set()
+                    try:
+                        await asyncio.Future()
+                        yield "不可达"
+                    finally:
+                        closed.set()
+
+                llm = Mock(spec=FakeLLM)
+                llm.stream_sentences = stalled
+                with patch.object(fsm.overlay, "reset") as reset, patch.object(duplex, "clear_spk") as clear:
+                    with patch("brain.speak.THINK_DELAY", 0.05), patch.object(fsm.overlay, "trigger") as trigger:
+                        task = asyncio.create_task(fsm._generate_and_speak(1, "问", llm, FakeTTS(), duplex, stop))
+                        await asyncio.wait_for(started.wait(), 1)
+                        if mode == "barge":
+                            fsm.interrupt_turn(duplex)
+                        elif mode == "stop":
+                            stop.set()
+                        else:
+                            task.cancel()
+                        await asyncio.gather(task, return_exceptions=(mode == "cancel"))
+                        await asyncio.sleep(0.06)
+                    trigger.assert_not_called()
+                    reset.assert_called_once()
+                    clear.assert_called_once()
+                    self.assertEqual([vad.reset_count for vad in fsm.vads], [1, 1])
+                    self.assertTrue(closed.is_set())
+
+    async def test_final_target_limits_after_gaze_and_overlay(self):
+        stop = asyncio.Event()
+        mini = Mock(spec=FakeMini)
+        fsm = main.ReachyFSM(mini)
+        fsm.state = State.SPEAKING
+        draws = []
+
+        def capture(*, head, **_):
+            draws.append(head)
+            if len(draws) >= 3:
+                stop.set()
+
+        mini.set_target.side_effect = capture
+        full = create_head_pose(yaw=40, pitch=30)
+        with patch.object(fsm.gaze, "apply", return_value=full), patch.object(
+            fsm.overlay, "update", return_value=(0.15, 0.10, 1.5),
+        ):
+            await asyncio.wait_for(fsm.motion_loop(stop, Mock()), 1)
+        self.assertTrue(all(0 <= math.degrees(math.atan2(head[1, 0], head[0, 0])) <= 6 for head in draws))
+        limiter = HeadLimiter()
+        last = (0.0, 0.0)
+        full[0, 3] = 0.01
+        for _ in range(30):
+            safe = limiter.apply(full, 0.04)
+            angles = tuple(map(math.degrees, (limiter.yaw, limiter.pitch)))
+            self.assertLessEqual(math.dist(last, angles), 12 * 0.04 + 1e-10)
+            last = angles
+            np.testing.assert_array_equal(safe[:3, 3], full[:3, 3])
+        self.assertAlmostEqual(last[0], 6)
+        self.assertAlmostEqual(last[1], 4)
+
+    def test_static_prompt_matches_language_and_avoids_dialect(self):
+        for phrase in ("纯中文问就用纯中文答", "纯英文问就用纯英文答", "专有名词", "咋、啥、整、唠"):
+            self.assertIn(phrase, SYSTEM_PROMPT)
+        self.assertTrue(SYSTEM_PROMPT.endswith("/no_think"))

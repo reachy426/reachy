@@ -26,10 +26,10 @@
 
 - BSD-3-Clause 已放行（含 `numba`、`scipy`）；仍拦截 BSD-4-Clause、GPL/AGPL 等不合规许可证。独立无 torch 环境已验证 GPU 音频特征，尚未完成真权重识别。
 - 可设 `STT_MLX_MODEL` 指向审查通过的本地权重目录或 Hugging Face repo；内置候选为 `mlx-community/whisper-large-v3-turbo-q4`。API Key 只经进程环境输入，不写入文件。
-- P3a 云端默认 `DEEPSEEK_MODEL=deepseek-chat`；实 API 联调确认可用 ID 后可通过环境变量覆盖。用 `httpx[http2]` 复用连接。路由配置：`LLM_MODE=auto|cloud|local`、`CLOUD_FIRST_TOKEN_TIMEOUT=1.5`、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`，时间单位秒。P3c 再接入 `main.py`。
-- P3c 实麦待查：长句停顿拆成两轮，后一轮在 STT 阶段顶掉前一轮。复查 `turn_id` 状态转换；若前一轮尚未播报且为短间隔补话，再评估保留或拼接前段转写。
+- P3a 云端默认 `DEEPSEEK_MODEL=deepseek-chat`；实 API 联调确认可用 ID 后可通过环境变量覆盖。用 `httpx[http2]` 复用连接。路由配置：`LLM_MODE=auto|cloud|local`、`CLOUD_FIRST_TOKEN_TIMEOUT=1.5`、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`，时间单位秒。P3c 已接入 `main.py`；`CLOUD_TEMPERATURE=0.65` / `LOCAL_TEMPERATURE=0.5`。
+- P3c 查明：后段 VAD 起音递增 `turn_id`，上一轮会被取消或判 stale。无法只靠时间判定它是补话还是新请求，本轮不自动拼接。若实麦仍复现，先保留前段未播转写，结合空隙、STT 续句线索及首帧 PCM 边界决定是否合并。
 
-- P3b：最近 18 轮 + 淘汰轮次的异步滚动摘要 + 空闲 180 秒后更新画像（`~/.reachy-mini/profile.json`，下次启动才加载进固定 System Prompt）。云关闭/冷却 → 跳过后台推理，不占用本地 MLX。`MOTION_TAGS=auto` 默认云开、本地关；`1`／`0` 强制开／关。标签动作绑定音频设备回调的首帧；仅标签或标点不合成，直接触发。`main.py` 的路由、动作合成和打断事件接线仍留 P3c。
+- P3b：最近 18 轮 + 淘汰轮次的异步滚动摘要 + 空闲 180 秒后更新画像（`~/.reachy-mini/profile.json`，下次启动才加载进固定 System Prompt）。云关闭/冷却 → 跳过后台推理，不占用本地 MLX。`MOTION_TAGS=auto` 默认云开、本地关；`1`／`0` 强制开／关。标签动作绑定音频设备回调的首帧；仅标签或标点不合成，直接触发。P3c 已接线；头部最终合成目标硬限 yaw 6°／pitch 4°／12°/s。三句 A/B 可运行 `for lang in Auto Chinese; do TTS_MIXED_LANGUAGE=$lang python -m scripts.tts_ab; done`，输出到系统临时目录。
 
 ## M4 16GB 待补基线
 

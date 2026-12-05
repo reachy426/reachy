@@ -17,6 +17,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                        set_rms: Callable[[float], None],
                        on_segment: Callable[[str], None] | None = None, *,
                        on_tag: Callable[[str], None] | None = None,
+                       on_visible: Callable[[], None] | None = None,
                        on_thinking: Callable[[], None] | None = None,
                        interrupt: asyncio.Event | None = None) -> None:
     q: asyncio.Queue[str | None] = asyncio.Queue()
@@ -32,9 +33,16 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
 
     timer = asyncio.get_running_loop().call_later(THINK_DELAY, think) if on_thinking is not None else None
 
-    def visible() -> None:
+    def cancel_thinking() -> None:
         if timer is not None:
             timer.cancel()
+
+    def visible() -> None:
+        nonlocal on_visible
+        cancel_thinking()
+        if on_visible is not None and active():
+            notify, on_visible = on_visible, None
+            notify()
 
     def emit(action: str) -> None:
         if on_tag is not None and active():
@@ -51,7 +59,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                         visible()
                     q.put_nowait(seg)
         finally:
-            visible()
+            cancel_thinking()
             q.put_nowait(None)
 
     async def _speaker() -> None:
@@ -98,7 +106,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
         cancelled = True
         print(f"[LLM] 流中断({type(exc).__name__})：{exc}", flush=True)
     finally:
-        visible()
+        cancel_thinking()
         for task in (*workers, *guards):
             task.cancel()
         await asyncio.gather(speaking, *workers, *guards, return_exceptions=True)

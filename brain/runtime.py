@@ -1,0 +1,185 @@
+"""Reachy dialogue FSM: turn cancellation, playback and bounded motion."""
+import asyncio
+import time
+from enum import Enum, auto
+
+import numpy as np
+from reachy_mini.utils import create_head_pose
+
+from brain.hallucination import is_echo, norm_text
+from brain.speak import stream_speak
+from config import config
+from motion.dance import DanceAnimation, is_dance_command
+from motion.gaze import GazeController
+from motion.idle import IdleAnimation
+from motion.safety import ANTENNA_LIMIT, clamp_sym
+from motion.talking import GestureOverlay, HeadLimiter, TalkingAnimation
+from robot.vision import FaceTracker
+
+
+class State(Enum):
+    IDLE = auto()
+    LISTENING = auto()
+    THINKING = auto()
+    SPEAKING = auto()
+    DANCING = auto()
+SILENCE_FRAMES = 15         # 30ms × 15 = 450ms 句尾静音
+PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
+START_FRAMES = 5            # 连续语音 ~150ms → 开口
+SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
+SPEAK_HANGOVER = 0.7        # 整轮播完后的保护缓冲（秒）
+MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s（PCM 缓冲上限）
+class ReachyFSM:
+    def __init__(self, mini) -> None:
+        self.mini = mini
+        self.state = State.IDLE
+        self.current_rms = 0.0
+        self.turn_id = 0                          # 开口即自增，旧轮据此废弃
+        self._speech_guard = False                # 播报期保护：整轮 TTS 期间锁定高门限
+        self._guard_until = 0.0                   # 整轮播完后的 Hangover 截止时刻
+        self._spoken_norm = ""                    # 机器人刚播内容（归一化），用于回声去重
+        self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        self._idle = IdleAnimation(mini)
+        self._talking = TalkingAnimation()
+        self.overlay, self.head_limit = GestureOverlay(), HeadLimiter()
+        self._interrupt = asyncio.Event()
+        self.vads: tuple = ()
+        self._dance = DanceAnimation(mini)
+        self.gaze = GazeController(config.vision_max_yaw, config.vision_max_pitch,
+                                   config.vision_dead_zone, config.vision_ema, config.vision_rate,
+                                   config.vision_invert_yaw, config.vision_invert_pitch)
+    def transition(self, new_state: State) -> None:
+        if new_state is not self.state:
+            print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
+        self.state = new_state
+    async def motion_loop(self, stop_event: asyncio.Event, vision: FaceTracker | None = None) -> None:
+        t0 = last = time.monotonic()
+        while not stop_event.is_set():
+            now = time.monotonic()
+            dt, last = min(now - last, 0.1), now
+            t = now - t0
+            if self.state is State.SPEAKING:
+                head, antennas = self._talking.pose_at(t, self.current_rms)
+                body, gain = 0.0, config.dialogue_gain
+            elif self.state is State.DANCING:
+                head, antennas, body = self._dance.pose_at(t)
+                gain = 0.0  # 律动优先，暂停视觉覆盖
+            else:
+                head, antennas = self._idle._pose_at(t)
+                body, gain = 0.0, config.idle_gain if self.state is State.IDLE else config.dialogue_gain
+            if vision is not None and gain > 0.0:
+                head = self.gaze.apply(head, vision.latest(), dt, gain)
+            yaw, pitch, perk = self.overlay.update(now, dt)
+            head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
+            antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT) for a, sign in zip(antennas, (1, -1), strict=True)]
+            self.mini.set_target(head=self.head_limit.apply(head, dt), antennas=antennas, body_yaw=body)
+            await asyncio.sleep(1.0 / 30.0)
+    async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
+        self.vads = (vad_listen, vad_speak)
+        prev_vad = None
+        while not stop_event.is_set():
+            if self.state is State.DANCING:
+                prev_vad = None
+                await asyncio.sleep(0.1)
+                continue
+            frames, preroll, started, run, silent, turn = [], [], False, 0, 0, self.turn_id
+            while not stop_event.is_set() and self.state is not State.DANCING:
+                frame = await duplex.read(timeout=0.5)
+                if frame is None:
+                    continue
+                preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
+                guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
+                vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
+                if vad is not prev_vad:
+                    vad.reset()
+                    prev_vad, run = vad, 0
+                if not started:
+                    run = run + 1 if vad.is_speech(frame) else 0
+                    if run >= need:
+                        started = True
+                        self.turn_id = turn = self.turn_id + 1
+                        self.interrupt_turn(duplex)
+                        prev_vad = vad_listen
+                        frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
+                        print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
+                    continue
+                frames.append(frame)
+                silent = 0 if vad_listen.is_speech(frame) else silent + 1
+                if silent >= SILENCE_FRAMES or len(frames) >= MAX_UTTERANCE_FRAMES:
+                    break
+            if stop_event.is_set() or not started or not frames:
+                continue
+            text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
+            if len(text) >= 2 and turn == self.turn_id:  # 过滤单字碎片
+                if is_echo(text, self._spoken_norm):
+                    print(f"[STT] 丢弃回声文本：{text}", flush=True)
+                else:
+                    print(f"[STT] 转写：{text}", flush=True)
+                    self.transcripts.put_nowait((turn, text))
+    async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
+        while not stop_event.is_set():
+            self.transition(State.LISTENING)
+            turn, text = await self.transcripts.get()
+            if stop_event.is_set():
+                return
+            if turn < self.turn_id:
+                continue  # 过期轮，直接丢弃
+            if is_dance_command(text):
+                self.transition(State.DANCING)
+                self.interrupt_turn(duplex)
+                self.gaze.reset()
+                await self._dance.session(duplex, stop_event)
+                duplex.drain()
+                continue
+            await self._generate_and_speak(turn, text, llm, tts, duplex, stop_event)
+    async def _generate_and_speak(self, turn, text, llm, tts, duplex, stop_event) -> None:
+        if turn != self.turn_id:
+            return
+        self._interrupt = asyncio.Event()
+        self.transition(State.THINKING)
+        first = ""
+
+        def note_segment(segment: str) -> None:
+            nonlocal first
+            if not first:
+                first = " ".join(segment.splitlines())[:40]
+            self._note_spoken(segment)
+
+        def thinking() -> None:
+            if self.state is State.THINKING:
+                self.overlay.trigger("thinking", time.monotonic())
+
+        try:
+            await stream_speak(turn, text, llm, tts, duplex, stop_event,
+                               lambda: turn == self.turn_id, self._on_speech_start, self._set_rms,
+                               on_segment=note_segment, on_tag=lambda action: self.overlay.trigger(action, time.monotonic()),
+                               on_visible=self._reset_cues, on_thinking=thinking, interrupt=self._interrupt)
+        except asyncio.CancelledError:
+            if not self._interrupt.is_set():
+                self.interrupt_turn(duplex)
+            raise
+        finally:
+            if stop_event.is_set() and not self._interrupt.is_set():
+                self.interrupt_turn(duplex)
+            self._speech_guard = False
+            self._guard_until = time.monotonic() + SPEAK_HANGOVER
+            stt = " ".join(text.splitlines())
+            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={stt} reply={first}", flush=True)
+
+    def _reset_cues(self) -> None:
+        self.overlay.reset()
+        for detector in self.vads:
+            detector.reset()
+
+    def interrupt_turn(self, duplex) -> None:
+        self._interrupt.set()
+        duplex.clear_spk()
+        self._reset_cues()
+
+    def _on_speech_start(self) -> None:
+        self.transition(State.SPEAKING)
+        self._speech_guard = True
+    def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重
+        self._spoken_norm = (self._spoken_norm + norm_text(seg))[-256:]
+    def _set_rms(self, value: float) -> None:
+        self.current_rms = value

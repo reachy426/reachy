@@ -6,7 +6,13 @@ import math
 
 from reachy_mini.utils import create_head_pose
 
-from motion.safety import ANTENNA_LIMIT, HEAD_PITCH_LIMIT, HEAD_YAW_LIMIT, clamp_sym
+from motion.safety import (
+    ANTENNA_LIMIT,
+    HEAD_PITCH_LIMIT,
+    HEAD_ROLL_LIMIT,
+    HEAD_YAW_LIMIT,
+    clamp_sym,
+)
 
 TALK_PITCH_AMP = math.radians(6.0)      # 说话点头幅度上限（约 2 倍）
 TALK_YAW_AMP = math.radians(4.0)        # 说话摆头幅度上限（约 2 倍）
@@ -37,7 +43,7 @@ class TalkingAnimation:
         return head, [left, right]
 
 
-# Overlay returns bounded offsets; P3c must clamp the final composed head, too.
+# Shared hard caps for the overlay and the final composed head target.
 _GESTURES = {"nod": (0, 3, 0), "shake": (5, 0, 0), "tilt": (3, -2, 0),
              "perk": (0, 0, 8), "thinking": (0, -1, 3)}
 _YAW_CAP = min(HEAD_YAW_LIMIT, math.radians(6))
@@ -74,3 +80,23 @@ class GestureOverlay:
                         clamp_sym(p + clamp_sym(pitch - p, step), _PITCH_CAP),
                         clamp_sym(a + clamp_sym(antenna - a, step), ANTENNA_LIMIT))
         return self._angles
+
+
+class HeadLimiter:
+    """Limit the final composed rotation, preserving translation and bounded roll."""
+
+    def __init__(self) -> None:
+        self.yaw = self.pitch = 0.0
+
+    def apply(self, head, dt: float):
+        yaw = clamp_sym(math.atan2(head[1, 0], head[0, 0]), _YAW_CAP)
+        pitch = clamp_sym(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])), _PITCH_CAP)
+        dy, dp = yaw - self.yaw, pitch - self.pitch
+        distance = math.hypot(dy, dp)
+        scale = min(1.0, _RATE * max(0.0, dt) / distance) if distance else 0.0
+        self.yaw += dy * scale
+        self.pitch += dp * scale
+        roll = clamp_sym(math.atan2(head[2, 1], head[2, 2]), HEAD_ROLL_LIMIT)
+        out = head.copy()
+        out[:3, :3] = create_head_pose(roll=roll, pitch=self.pitch, yaw=self.yaw, degrees=False)[:3, :3]
+        return out

@@ -40,7 +40,7 @@ class CloudClient:
 
     def _body(self, messages: list[dict], *, stream: bool) -> dict:
         return {"model": self.model, "messages": messages, "max_tokens": 512 if stream else 1,
-                "stream": stream, "thinking": {"type": "disabled"}}
+                "stream": stream, "temperature": config.cloud_temperature, "thinking": {"type": "disabled"}}
 
     async def probe(self) -> None:
         response = await _cloud_session().post(_CLOUD_URL, headers=self._headers,
@@ -90,7 +90,7 @@ class LocalClient:
     async def stream(self, messages: list[dict]) -> AsyncGenerator[str, None]:
         response = await self.client.chat.completions.create(
             model=self.model, messages=cast("list[ChatCompletionMessageParam]", messages),
-            stream=True, temperature=0.75,
+            stream=True, temperature=config.local_temperature,
             presence_penalty=0.6, max_tokens=512, extra_body=self.extra(),
         )
         try:

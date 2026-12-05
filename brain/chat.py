@@ -36,7 +36,7 @@ class HybridChat:
             raise ValueError("LLM_MODE must be auto, cloud or local")
         if mode == "cloud" and cloud is None:
             raise ValueError("LLM_MODE=cloud requires DEEPSEEK_API_KEY")
-        self.mode, self.model = mode, local.model
+        self.mode, self.model, self.engine = mode, local.model, "cloud" if mode == "cloud" else "local"
         self._cloud, self._local = cloud, local
         self._memory = memory
         self._prefix_ready = False
@@ -157,7 +157,7 @@ class HybridChat:
                 if cloud is not None and self.mode != "local" and (
                     self.mode == "cloud" or asyncio.get_running_loop().time() >= self._retry_at
                 ):
-                    # After cooldown the next serialized turn is the only half-open attempt.
+                    self.engine = "cloud"  # The next serialized turn is the half-open attempt.
                     try:
                         actions = on_visible is not None and self._actions in {"auto", "1"}
                         async with aclosing(render(
@@ -175,7 +175,7 @@ class HybridChat:
                     else:
                         self._failures, self._retry_at = 0, 0.0
                         return
-                actions = on_visible is not None and self._actions == "1"
+                self.engine, actions = "local", on_visible is not None and self._actions == "1"
                 async with aclosing(render(self._local.stream(req), prior, sentences, on_visible, actions)) as reply:
                     async for seg in reply:
                         delivered.append(seg)
