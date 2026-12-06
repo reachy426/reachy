@@ -1,6 +1,10 @@
 """元数据链路：AppleScript 解析、Failover 退避、403 跳过、Worker 不阻塞。"""
+import contextlib
+import io
+import subprocess
 import time
 import unittest
+from unittest import mock
 
 from music.metadata import (
     AppleScriptSource,
@@ -21,7 +25,9 @@ class AppleScriptParseTest(unittest.TestCase):
         paused = parse_applescript("paused|Song|Artist|Album")
         assert paused is not None
         self.assertFalse(paused.is_playing)
-        self.assertIsNone(parse_applescript("stopped|Song|Artist|Album"))
+        stopped = parse_applescript("stopped|Song|Artist|Album")
+        assert stopped is not None
+        self.assertFalse(stopped.is_playing)  # stopped 视为暂停，不丢曲目
         self.assertIsNone(parse_applescript(""))
         self.assertIsNone(parse_applescript("playing|Song"))
 
@@ -30,6 +36,29 @@ class AppleScriptParseTest(unittest.TestCase):
         assert playback is not None
         self.assertEqual(playback.album, "Album|Deluxe")
         self.assertIsNone(parse_applescript("playing||Band|Album"))
+
+
+class AppleScriptFailureTest(unittest.TestCase):
+    def test_nonzero_exit_logs_once(self):
+        source = AppleScriptSource()
+        proc = subprocess.CompletedProcess([], 1, "", "not authorized")
+        buffer = io.StringIO()
+        with mock.patch("music.metadata.subprocess.run", return_value=proc), \
+                contextlib.redirect_stdout(buffer):
+            self.assertIsNone(source.poll())
+            self.assertIsNone(source.poll())
+        text = buffer.getvalue()
+        self.assertEqual(text.count("AppleScript 失败：Spotify"), 1)  # 同类只打一次
+        self.assertEqual(text.count("AppleScript 失败：Music"), 1)
+        self.assertIn("exit 1", text)
+
+    def test_success_returns_playback_and_clears_failure(self):
+        source = AppleScriptSource()
+        proc = subprocess.CompletedProcess([], 0, "playing|Song|Artist|Album", "")
+        with mock.patch("music.metadata.subprocess.run", return_value=proc):
+            playback = source.poll()
+        assert playback is not None
+        self.assertEqual((playback.name, playback.is_playing), ("Song", True))
 
 
 class _Web:

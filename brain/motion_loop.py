@@ -59,7 +59,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         t = now - t0
         dsp = getattr(fsm, "dsp", None)
         features = dsp.snapshot() if dsp is not None else None
-        music_on = music.enabled
+        music_on = music.enabled or engine.mic_music
         paused = bool(features and features.paused)
         busy = music_on or fsm.state in (State.THINKING, State.SPEAKING)
         fsm.affect.update(now, active=busy)  # 忙态/听歌冻结空闲计时：不打盹
@@ -99,8 +99,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             head, antennas, body = fsm.mixer.compose(
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
                 face=face, gaze_gain=gain,
-                groove=beat if (idle and music.enabled) else None)
-            body = body + (body_extra if music.enabled else 0.0)
+                groove=beat if (idle and (music.enabled or engine.mic_music)) else None)
+            body = body + (body_extra if (music.enabled or engine.mic_music) else 0.0)
             _yaw, body = clamp_neck(_head_yaw(head), body)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)

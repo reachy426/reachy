@@ -2,13 +2,15 @@
 import math
 import unittest
 
+import numpy as np
+
 from motion.audio_dsp import Features
 from motion.groove import Groove
 from music.classifier import classify_dsp, classify_genres
 from music.director import Director, track_key
-from music.loop import format_status
+from music.loop import estimate_bpm, format_status
 from music.metadata import Playback
-from music.presets import NECK_LIMIT, PRESETS, clamp_neck
+from music.presets import NECK_LIMIT, ORDER, PRESETS, clamp_neck
 
 
 def _play(name="Song", playing=True, track_id="t1", genres=()):
@@ -27,6 +29,13 @@ class PresetTest(unittest.TestCase):
                 self.assertTrue(0.4 <= preset.low <= 2.0)
                 self.assertTrue(0.0 <= preset.head_lag <= 1.0)
                 self.assertGreater(preset.sway_hz, 0.0)
+
+    def test_rotation_order_cycles(self):
+        self.assertEqual(ORDER, ("funk", "edm", "rock", "hiphop", "indie", "ambient"))
+        director = Director()
+        director._preset = "indie"
+        seen = [director.rotate_preset() for _ in range(6)]
+        self.assertEqual(seen, ["ambient", "funk", "edm", "rock", "hiphop", "indie"])
 
     def test_neck_guard_limits_relative_yaw(self):
         head, body = clamp_neck(math.radians(90), math.radians(5))
@@ -100,6 +109,40 @@ class DirectorTest(unittest.TestCase):
     def test_track_key_prefers_id(self):
         self.assertEqual(track_key(_play(track_id="abc")), "abc")
         self.assertEqual(track_key(_play(track_id="")), "Song|Artist|Album")
+
+
+class LockThrottleTest(unittest.TestCase):
+    def test_lock_line_only_on_change_or_state_switch(self):
+        import contextlib
+        import io
+
+        from motion.audio_dsp import AudioDsp
+        from motion.groove import Groove
+
+        dsp, groove = AudioDsp(), Groove()
+        buffer = io.StringIO()
+
+        def drive(seconds, bpm=120.0, start=0.0):
+            period, t, nxt = 60.0 / bpm, start, start
+            while t < start + seconds:
+                hit = t >= nxt
+                if hit:
+                    nxt += period
+                tt = np.arange(480) / 16000
+                frame = (0.6 * np.sin(2 * np.pi * 80 * tt) if hit else 0.02 * np.sin(2 * np.pi * 400 * tt))
+                groove.update(dsp.feed(frame.astype(np.float32), t), t, voice=False, allowed=True)
+                t += 0.03
+
+        with contextlib.redirect_stdout(buffer):
+            drive(12.0)
+            drive(12.0, start=12.0)  # 同一首继续：不应重复打印
+        self.assertLessEqual(buffer.getvalue().count("[GROOVE] 锁拍"), 2)
+
+    def test_estimate_survives_unlock(self):
+        groove = Groove()
+        self.assertEqual(estimate_bpm(groove), 95.0)
+        groove.bpm = 137.0  # 曾经锁到 137，后来暂时失锁
+        self.assertEqual(estimate_bpm(groove), 137.0)
 
 
 class StatusLineTest(unittest.TestCase):

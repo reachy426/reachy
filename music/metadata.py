@@ -29,18 +29,28 @@ class Playback:
 
 
 _SCRIPT = """
-set out to ""
+if application "{player}" is not running then return ""
 tell application "{player}"
-  if it is running then
-    try
-      if player state is playing then set out to "playing|" else set out to "paused|"
-      set out to out & (name of current track) & "|" & (artist of current track) & "|" & (album of current track)
-    on error
-      set out to ""
-    end try
-  end if
+  try
+    set st to (player state as text)
+  on error
+    return ""
+  end try
+  try
+    set nm to (name of current track) as text
+  on error
+    return ""
+  end try
+  set ar to ""
+  set al to ""
+  try
+    set ar to (artist of current track) as text
+  end try
+  try
+    set al to (album of current track) as text
+  end try
+  return st & "|" & nm & "|" & ar & "|" & al
 end tell
-return out
 """
 
 
@@ -50,6 +60,8 @@ def parse_applescript(output: str) -> Playback | None:
     if not text or text.count("|") < 3:
         return None
     state, rest = text.split("|", 1)
+    if state == "stopped":
+        state = "paused"
     if state not in ("playing", "paused"):
         return None
     parts = rest.split("|")
@@ -63,19 +75,34 @@ def parse_applescript(output: str) -> Playback | None:
 
 
 class AppleScriptSource:
+    def __init__(self) -> None:
+        self._seen: set[str] = set()  # 同类失败只打一次
+
     def poll(self) -> Playback | None:
         for player in _PLAYERS:
             try:
-                out = subprocess.run(
+                proc = subprocess.run(
                     ["osascript", "-e", _SCRIPT.format(player=player)],
                     capture_output=True, text=True, timeout=3.0, check=False,
-                ).stdout
-            except (OSError, subprocess.SubprocessError):
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                self._report(f"{player}: {type(exc).__name__}: {exc}")
                 continue
-            playback = parse_applescript(out)
+            if proc.returncode != 0:
+                reason = (proc.stderr or "").strip().splitlines()
+                self._report(f"{player}: exit {proc.returncode} {reason[-1] if reason else ''}")
+                continue
+            playback = parse_applescript(proc.stdout)
             if playback is not None:
                 return playback
+            if proc.stdout.strip():
+                self._report(f"{player}: 无法解析 {proc.stdout.strip()[:60]!r}")
         return None
+
+    def _report(self, reason: str) -> None:
+        if reason not in self._seen:  # 同类只打一次，不静默吞错
+            self._seen.add(reason)
+            print(f"[META] AppleScript 失败：{reason}", flush=True)
 
 
 class SpotifySource:
@@ -131,12 +158,16 @@ class PlaybackWorker:
         self.source = source
         self.poll_sec = max(0.5, poll_sec or config.metadata_poll_sec)
         self._snapshot: Playback | None = None
+        self._started = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if self.source is None or self._thread is not None:
             return
+        kind = "spotify+applescript" if getattr(self.source, "web", None) else "applescript"
+        print(f"[META] 元数据轮询已启动 source={kind} 间隔={self.poll_sec:.1f}s", flush=True)
+        self._started = True
         self._thread = threading.Thread(target=self._run, name="metadata", daemon=True)
         self._thread.start()
 

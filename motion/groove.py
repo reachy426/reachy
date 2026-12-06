@@ -43,6 +43,9 @@ class Groove:
         self._seq = -1
         self._samples: deque[tuple[float, float]] = deque(maxlen=int(WINDOW_SEC / GRID) + 2)
         self._last_estimate = -1e9
+        self._announced = False
+        self._printed_bpm = 0.0
+        self._printed_at = -1e9
         self._active_since = 0.0
 
     def update(self, features: Features, now: float, *, voice: bool, allowed: bool) -> None:
@@ -99,7 +102,11 @@ class Groove:
         if self.locked:
             self.bpm = min(MAX_BPM, max(MIN_BPM, bpm))
             self._active_since = self._active_since or now
-            print(f"[GROOVE] 锁拍 ~{bpm:.0f} BPM (conf={self.confidence:.2f})", flush=True)
+            changed = abs(self.bpm - self._printed_bpm) >= 5.0
+            if not self._announced or (changed and now - self._printed_at >= 2.5):
+                # 仅状态切换或 BPM 变化 ≥5 才打印，避免每 90ms 刷屏
+                self._announced, self._printed_bpm, self._printed_at = True, self.bpm, now
+                print(f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM (conf={self.confidence:.2f})", flush=True)
 
     def _fade(self, *, voice: bool, allowed: bool, paused: bool) -> None:
         self._samples.clear()
@@ -108,6 +115,7 @@ class Groove:
             reason = "暂停" if paused else ("人声" if voice else "非空闲态")
             print(f"[GROOVE] 让位（{reason}）", flush=True)
         self.active = self.locked = False
+        self._announced = False
         self.confidence = 0.0
 
     def pose_at(self, t: float, features: Features,

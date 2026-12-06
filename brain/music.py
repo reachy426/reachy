@@ -19,6 +19,7 @@ MUSIC_PROMPT = ("用户只要提到「放首歌 / 放音乐 / 跟着这首歌动
 # 意图组合（不是死板子串）：放/播/听 + 0~4 字 + 歌/音乐/曲；跟着 + 节奏类；模式词。
 _ENTER = re.compile(r"(放|播|听).{0,4}(歌|音乐|曲)|跟着.{0,4}(音乐|节奏|节拍|动|晃|摇)|(音乐|听歌)模式")
 _NEGATIVE = re.compile(r"别|不要|停止|停下|退出|关闭|不听")
+_SWITCH = re.compile(r"换(一个|个|种)?(动作|风格|跳法|姿势)")
 SET_MUSIC = {"type": "function", "function": {
     "name": "set_music_mode",
     "description": "开关听歌模式：开启后只跟节拍律动，不回应歌词；关闭后恢复正常对话。",
@@ -84,8 +85,18 @@ class MusicMode:
         if self.wake_word(text):
             self.exit("唤醒词")
             return text
+        if _SWITCH.search(text.replace(" ", "")):
+            self.switch_style()
+            return None
         print(f"[MUSIC] 忽略歌词片段：{text}", flush=True)
         return None
+
+    def switch_style(self) -> str:
+        from music.director import director
+
+        name = director.rotate_preset()
+        print(f"[MUSIC] 手动切换曲风 → {name}", flush=True)
+        return name
 
 
 music = MusicMode(config.music_idle_exit_sec)

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from music.classifier import classify_dsp, classify_genres
 from music.metadata import Playback
-from music.presets import DEFAULT_PRESET
+from music.presets import DEFAULT_PRESET, next_name
 
 PULSE_SEC = 1.2
 PULSE_RISE = 0.25
@@ -52,6 +52,11 @@ class Director:
 
     def unblock(self) -> None:
         self.blocked = False
+
+    def rotate_preset(self) -> str:
+        """手动「换个动作」：轮切下一套曲风，并锁定在当前曲目。"""
+        self._preset = next_name(self._preset)
+        return self._preset
 
     def _pulse(self, now: float) -> float:
         dt = now - self._pulse_at

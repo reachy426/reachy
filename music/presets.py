@@ -29,6 +29,7 @@ PRESETS: dict[str, Preset] = {
     "ambient": Preset(0.18, 2.5, 2.0, 0.0, 0.50, 0.60, 0.30, 2.0, 0.40, 4.0),
 }
 DEFAULT_PRESET = "indie"
+ORDER = ("funk", "edm", "rock", "hiphop", "indie", "ambient")
 
 # 音乐态专用限位（非音乐态仍是 6°/4°/12°/s）
 MUSIC_LIMITS = {"pitch": 20.0, "roll": 20.0, "yaw": 15.0, "rate": 45.0}
@@ -42,6 +43,12 @@ def clamp_neck(head_yaw: float, body_yaw: float) -> tuple[float, float]:
         return head_yaw, body_yaw
     fixed = math.radians(math.copysign(NECK_LIMIT, delta))
     return body_yaw + fixed, body_yaw
+
+
+def next_name(name: str | None) -> str:
+    """funk → edm → rock → hiphop → indie → ambient → funk。"""
+    current = name if name in ORDER else DEFAULT_PRESET
+    return ORDER[(ORDER.index(current) + 1) % len(ORDER)]
 
 
 def get(name: str | None) -> Preset:
