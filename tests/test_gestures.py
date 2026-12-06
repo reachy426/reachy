@@ -143,6 +143,19 @@ class GestureReactionTest(unittest.TestCase):
         fsm.react_gesture("thumbs_up", 6.1)
         self.assertGreater(fsm.affect.valence, before)
 
+    def test_gesture_actions_log_trigger_lines(self):
+        fsm = main.ReachyFSM(FakeMini())
+        fsm._duplex = Mock(spec=FakeDuplex)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            fsm.react_gesture("wave", 0.0)
+            fsm.react_gesture("thumbs_up", 0.1)
+            fsm.state = State.SPEAKING
+            fsm.react_gesture("stop", 0.2)
+        out = buffer.getvalue()
+        for name in ("stop", "wave", "thumbs_up"):
+            self.assertIn(f"[GESTURE] 触发 {name}", out)
+
     def test_gesture_config_flag_exists(self):
         self.assertIsInstance(config.vision_gestures_enabled, bool)
         with patch("robot.eyes.config", replace(config, vision_gestures_enabled=False)):

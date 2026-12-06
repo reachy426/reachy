@@ -20,3 +20,6 @@ env/
 
 # 流式 TTS 验收产物
 bench_out/
+
+# 运行时对话 Markdown 镜像
+logs/

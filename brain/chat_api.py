@@ -130,21 +130,35 @@ class CloudClient:
 
 class LocalClient:
     def __init__(self, base_url: str, model: str) -> None:
+        self.base_url = base_url
         self.model = model
         self.client = AsyncOpenAI(api_key="mlx", base_url=base_url, timeout=60.0)
+
+    async def _model(self) -> str:
+        """LOCAL_LLM_MODEL 留空时从 /v1/models 取第一个（兼容 mlx_vlm.server 纯文本）。"""
+        if self.model:
+            return self.model
+        try:
+            listing = await self.client.models.list()
+            self.model = listing.data[0].id if listing.data else config.llm_model
+        except Exception as exc:  # noqa: BLE001 — 探测失败回退默认模型
+            print(f"[LOCAL] 模型探测失败({type(exc).__name__})，回退 {config.llm_model}", flush=True)
+            self.model = config.llm_model
+        print(f"[LOCAL] model={self.model} ← {self.base_url}/models", flush=True)
+        return self.model
 
     @staticmethod
     def extra() -> dict:
         return {"chat_template_kwargs": {"enable_thinking": False}, "repetition_penalty": 1.1}
 
     async def probe(self) -> None:
-        await self.client.chat.completions.create(model=self.model, stream=False, max_tokens=1,
+        await self.client.chat.completions.create(model=await self._model(), stream=False, max_tokens=1,
                                                   messages=[{"role": "user", "content": "你好"}],
                                                   extra_body=self.extra())
 
     async def stream(self, messages: list[dict]) -> AsyncGenerator[str, None]:
         response = await self.client.chat.completions.create(
-            model=self.model, messages=cast("list[ChatCompletionMessageParam]", messages),
+            model=await self._model(), messages=cast("list[ChatCompletionMessageParam]", messages),
             stream=True, temperature=config.local_temperature,
             presence_penalty=0.6, max_tokens=512, extra_body=self.extra(),
         )
@@ -177,6 +191,6 @@ def make_chat():
               f"tools={[tool['function']['name'] for tool in cloud.tools()]}", flush=True)
     return HybridChat(
         mode=config.llm_mode, cloud=cloud,
-        local=LocalClient(config.llm_base_url, config.llm_model),
+        local=LocalClient(config.local_llm_base_url, config.local_llm_model),
         memory=Memory(Path.home() / ".reachy-mini" / "profile.json"),
     )

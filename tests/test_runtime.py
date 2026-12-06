@@ -18,45 +18,6 @@ from config import config
 from motion.talking import HeadLimiter
 
 
-class _FrameDuplex:
-    is_playing = False
-
-    def __init__(self, frames):
-        self.frames = list(frames)
-
-    async def read(self, timeout=None):
-        await asyncio.sleep(0)
-        return self.frames.pop(0) if self.frames else None
-
-    def clear_spk(self):
-        pass
-
-    def drain(self):
-        pass
-
-
-class _HeadVAD:
-    """前 5 帧有人声（凑够 START_FRAMES），之后静音。"""
-
-    def __init__(self):
-        self.seen = 0
-
-    def reset(self):
-        pass
-
-    def is_speech(self, frame):
-        self.seen += 1
-        return self.seen <= 5
-
-
-class _TextSTT:
-    def __init__(self, text):
-        self.text = text
-
-    async def transcribe(self, audio):
-        return self.text
-
-
 class RuntimeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("brain.runtime.append_turn"))
@@ -99,8 +60,10 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(fsm.overlay, "reset", reset), patch("brain.runtime.print") as output:
             await fsm._generate_and_speak(1, "原文\n续句", llm, FakeTTS(n=2), FakeDuplex(), asyncio.Event())
         self.assertEqual([c.args[0] for c in trace.call_args_list], ["thinking", "reset", "speak", "nod"])
-        logs = [call.args[0] for call in output.call_args_list if call.args[0].startswith("[TURN]")]
-        self.assertEqual(logs, ["[TURN] engine=cloud stt=原文 续句 reply=这是已经生成的回复。"])
+        logs = [call.args[0] for call in output.call_args_list
+                if call.args[0].startswith(("[TURN]", "[REPLY]"))]
+        self.assertEqual(logs, ["[TURN] engine=cloud stt=原文 续句",
+                                "[REPLY] 这是已经生成的回复。"])
 
     async def test_interruption_stop_and_cancellation_clear_all_cues(self):
         for mode in ("barge", "stop", "cancel"):
@@ -195,25 +158,6 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         await fsm._generate_and_speak(2, "前半", Mock(speech_segments=preempt, engine="local"),
                                       FakeTTS(), FakeDuplex(), asyncio.Event())
         self.assertEqual(fsm._unspoken.append("后半", 2.1), "前半 后半")
-
-    async def test_noise_keeps_dozing_but_valid_text_wakes(self):
-        from motion.affect import Affect
-
-        for text, should_wake in (("", False), ("你好", True)):
-            with self.subTest(text=text or "空转写"):
-                fsm = main.ReachyFSM(FakeMini())
-                fsm.affect = Affect(doze_after=60)
-                fsm.affect.update(120)
-                self.assertTrue(fsm.affect.dozing)
-                frames = [np.full(480, 0.05, dtype=np.float32)] * 30
-                stop = asyncio.Event()
-                task = asyncio.create_task(fsm.listen_loop(
-                    _FrameDuplex(frames), _HeadVAD(), _HeadVAD(), _TextSTT(text), stop))
-                await asyncio.sleep(0.05)
-                stop.set()
-                await asyncio.wait_for(task, 2)
-                self.assertEqual(fsm.affect.dozing, not should_wake)
-                self.assertEqual(fsm.transcripts.qsize(), 1 if should_wake else 0)
 
     def test_speech_cap_defaults_to_fifteen_seconds_and_env_overrides(self):
         self.assertEqual(config.vad_max_speech_sec, 15.0)

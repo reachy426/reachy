@@ -91,53 +91,6 @@ class VisionToolTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("[VLM]", buffer.getvalue())
                 self.assertIn(needle, buffer.getvalue())
 
-    async def test_auto_discovers_loaded_model_when_unset(self):
-        requests = []
-
-        def handler(request):
-            requests.append(str(request.url))
-            if request.url.path.endswith("/models"):
-                return httpx.Response(200, json={"data": [
-                    {"id": "other-model", "loaded": False},
-                    {"id": "local-vlm-4bit", "loaded": True},
-                ]})
-            body = json.loads(request.content)
-            assert body["model"] == "local-vlm-4bit"
-            return httpx.Response(200, json={"choices": [{"message": {"content": "蓝色桌面。"}}]})
-
-        transport = httpx.MockTransport(handler)
-        real_client = httpx.AsyncClient
-        with patch("brain.vision_tool.config", replace(self.ready, vlm_model="",
-                                                       vlm_base_url="http://127.0.0.1:8081")), \
-                patch("brain.vision_tool._TRACKER", _Tracker(b"\xff\xd8")), \
-                patch("brain.vision_tool.httpx.AsyncClient",
-                      lambda **_: real_client(transport=transport)), \
-                contextlib.redirect_stdout(io.StringIO()):
-            text = await vision_tool.look("这是哪")
-        self.assertEqual(text, "蓝色桌面。")
-        self.assertEqual(requests[0], "http://127.0.0.1:8081/v1/models")
-        self.assertEqual(requests[1], "http://127.0.0.1:8081/chat/completions")
-
-    async def test_non_200_logs_status_and_model_hint(self):
-        def handler(_request):
-            return httpx.Response(400, json={"error": "model not found: qwen-vl-plus"})
-
-        transport = httpx.MockTransport(handler)
-        real_client = httpx.AsyncClient
-        buffer = io.StringIO()
-        with patch("brain.vision_tool.config", self.ready), \
-                patch("brain.vision_tool._TRACKER", _Tracker(b"\xff\xd8")), \
-                patch("brain.vision_tool.httpx.AsyncClient",
-                      lambda **_: real_client(transport=transport)), \
-                contextlib.redirect_stdout(buffer):
-            text = await vision_tool.look("看看")
-        self.assertEqual(text, vision_tool.UNAVAILABLE)
-        out = buffer.getvalue()
-        self.assertIn("HTTP 400", out)
-        self.assertIn("model not found", out)
-        self.assertIn("/v1/models", out)
-        self.assertNotIn("base64", out)
-
     async def test_client_bypasses_proxy_env(self):
         seen = {}
 

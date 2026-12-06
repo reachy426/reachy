@@ -1,4 +1,5 @@
 import math
+import pathlib
 import tempfile
 import unittest
 from dataclasses import replace
@@ -16,7 +17,20 @@ class DialogueLogTest(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         path = Path(temp.name) / "dialogue.jsonl"
-        self.enterContext(patch("brain.dialogue_log.config", replace(config, dialogue_log=str(path))))
+        self.enterContext(patch("brain.dialogue_log.config", replace(
+            config, dialogue_log=str(path), dialogue_md=str(path.with_suffix(".md")))))
+
+    def test_markdown_log_keeps_full_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = replace(config, dialogue_log=f"{tmp}/d.jsonl", dialogue_md=f"{tmp}/d.md")
+            with patch("brain.dialogue_log.config", settings):
+                append_turn(1, "cloud", "你手里拿的是什么", "是一个马克杯。" * 20, False)
+                append_turn(2, "local", "再说一遍", "好。", True)
+                text = (pathlib.Path(tmp) / "d.md").read_text(encoding="utf-8")
+        self.assertIn("# Reachy 对话记录", text)
+        self.assertIn("**你**：你手里拿的是什么", text)
+        self.assertIn("是一个马克杯。" * 20, text)   # 不截断
+        self.assertIn("（被打断）", text)
 
     async def test_full_reply_reloads_and_interrupted_does_not(self):
         reply = "第一句完整回复。\n第二句也要保留，不能只留四十个字。"

@@ -65,11 +65,13 @@ class ReachyFSM:
     def react_gesture(self, gesture: str | None, now: float) -> None:
         """本地 ANE 手势：停=闭嘴打断，挥手=唤醒+示意，竖拇指=正向反馈+点头。"""
         if gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
-            print("[VISION] 手势：停 → 打断播报", flush=True)
+            print("[GESTURE] 触发 stop → 打断播报", flush=True)
             self.interrupt_turn(self._duplex)
         elif gesture == "wave":
+            print("[GESTURE] 触发 wave → 唤醒+示意", flush=True)
             self.affect.on_speech(now); self.overlay.trigger("perk", now)
         elif gesture == "thumbs_up":
+            print("[GESTURE] 触发 thumbs_up → 正向反馈+点头", flush=True)
             self.affect.on_tag("agree", now); self.overlay.trigger("nod", now)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
         self.vads, self._duplex = (vad_listen, vad_speak), duplex
@@ -84,8 +86,11 @@ class ReachyFSM:
                 frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
+                self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
                 preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
+                if guard:
+                    self._voice_until = time.monotonic() + 0.5  # 播报本身也算人声
                 vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
                 if vad is not prev_vad:
                     vad.reset()
@@ -120,6 +125,7 @@ class ReachyFSM:
                     self.affect.on_speech(time.monotonic())  # 仅有效文本唤醒/重置打盹
                     self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
+        self._tts = tts  # 供主动问候播放固定短句（不经过 LLM）
         while not stop_event.is_set():
             self.transition(State.LISTENING)
             turn, text = await self.transcripts.get()
@@ -163,34 +169,30 @@ class ReachyFSM:
             if stop_event.is_set() and not self._interrupt.is_set():
                 self.interrupt_turn(duplex)
             self._guard_until = time.monotonic() + SPEAK_HANGOVER if self._speech_guard else self._guard_until
-            self._speech_guard = False
-            reply = "".join(self._reply_parts)
+            self._speech_guard, reply = False, "".join(self._reply_parts)
             if not reply and turn == self.turn_id and not self._interrupt.is_set():
                 self._unspoken.clear()
             await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
                                     self._interrupt.is_set())
-            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())} "
-                  f"reply={' '.join(reply.splitlines())[:40]}", flush=True)
+            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())}",
+                  flush=True)
+            print(f"[REPLY] {' '.join(reply.splitlines()) or '（无回复）'}", flush=True)
 
     def _reset_cues(self) -> None:
         self.overlay.reset()
         for detector in self.vads:
             detector.reset()
 
+
     def interrupt_turn(self, duplex, *, keep_unspoken: bool = False) -> None:
         if not keep_unspoken:
             self._unspoken.clear()
-        self._interrupt.set()
-        duplex.clear_spk()
-        self.body.reset()
-        self._reset_cues()
+        self._interrupt.set(); duplex.clear_spk(); self.body.reset(); self._reset_cues()
 
     def _on_speech_start(self) -> None:
         now = time.monotonic()
         self.overlay.trigger("speak", now); self.body.nudge(now, 4); self.affect.on_speech(now)
-        self._unspoken.clear()
-        self.transition(State.SPEAKING)
-        self._speech_guard = True
+        self._unspoken.clear(); self.transition(State.SPEAKING); self._speech_guard = True
 
     def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重
         self._spoken_norm = (self._spoken_norm + norm_text(seg))[-256:]

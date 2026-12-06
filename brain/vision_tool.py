@@ -29,6 +29,7 @@ SEE_CAMERA = {"type": "function", "function": {
 }}
 
 _TRACKER = None
+_MODEL = ""  # 探测成功后缓存，避免每次 see_camera 都打 /v1/models
 
 
 def _say(message: str) -> None:
@@ -113,7 +114,8 @@ async def look(question: str) -> str:
         # trust_env=False：127.0.0.1/localhost 必须绕过系统代理（Clash 等会吞掉本地请求）
         async with asyncio.timeout(config.vlm_timeout), \
                 httpx.AsyncClient(trust_env=False) as client:
-            model = config.vlm_model.strip() or await discover_model(client)
+            model = config.vlm_model.strip() or _MODEL or await discover_model(client)
+            globals()["_MODEL"] = model or _MODEL
             if not model:
                 _say("没有可用 VLM_MODEL：请设 VLM_MODEL 或确认本地服务 /v1/models 可读")
                 return UNAVAILABLE
@@ -121,6 +123,8 @@ async def look(question: str) -> str:
             _say(f"POST {url} model={model} jpeg={len(jpeg)}B")
             response = await client.post(url, json=body,
                                          headers={"Authorization": f"Bearer {config.vlm_api_key}"})
+            if response.status_code in (404, 400):
+                globals()["_MODEL"] = ""  # 模型可能被卸载/换掉，下次重新探测
             if response.status_code != 200:
                 detail = " ".join(response.text.split())[:200]
                 _say(f"HTTP {response.status_code} ← {detail or '(空响应)'}"
@@ -131,6 +135,7 @@ async def look(question: str) -> str:
         _say(f"超时 {config.vlm_timeout:.1f}s：{url}（本地模型首帧可能较慢，可调大 VLM_TIMEOUT）")
         return UNAVAILABLE
     except httpx.ConnectError as exc:
+        globals()["_MODEL"] = ""  # 服务重启后模型列表可能变化
         _say(f"连接失败：{url} ← {type(exc).__name__}: {exc}"
              "｜确认 mlx_vlm.server 已启动且端口一致")
         return UNAVAILABLE

@@ -105,6 +105,15 @@ class Settings:
 
     # --- LLM ---
     dialogue_log: str = _env("DIALOGUE_LOG", os.path.expanduser("~/.reachy-mini/dialogue.jsonl"))
+    dialogue_md: str = _env("DIALOGUE_MD", "logs/dialogue.md")
+    local_llm_base_url: str = _env("LOCAL_LLM_BASE_URL",
+                                   _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
+    local_llm_model: str = _env("LOCAL_LLM_MODEL", _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit"))
+    music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
+    proactive_greet_enabled: bool = _bool("PROACTIVE_GREET_ENABLED", True)
+    proactive_away_sec: float = max(1.0, _float("PROACTIVE_AWAY_SEC", 600.0))
+    proactive_cooldown_sec: float = max(1.0, _float("PROACTIVE_COOLDOWN_SEC", 1800.0))
+    proactive_speak: bool = _bool("PROACTIVE_SPEAK", False)
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")
     llm_mode: str = _env("LLM_MODE", "auto").strip().lower()
