@@ -8,38 +8,33 @@ import time
 import unittest
 from unittest import mock
 
-from music.metadata import (
-    _SCRIPT,
-    AppleScriptSource,
-    FailoverSource,
-    Playback,
-    PlaybackWorker,
-    SpotifySource,
-    parse_applescript,
-)
+from music.applescript import SCRIPT, AppleScriptSource, parse_applescript
+from music.metadata import FailoverSource, Playback, PlaybackWorker, SpotifySource
 from music.spotify import RetryAfter, SpotifyWebApi
 
 
 class AppleScriptParseTest(unittest.TestCase):
     def test_playing_paused_and_invalid(self):
-        playing = parse_applescript("playing|晴天|周杰伦|叶惠美")
+        playing = parse_applescript("playing|晴天|周杰伦|叶惠美|")
         assert playing is not None
         self.assertEqual((playing.name, playing.artist, playing.album, playing.is_playing),
                          ("晴天", "周杰伦", "叶惠美", True))
-        paused = parse_applescript("paused|Song|Artist|Album")
+        self.assertIsNone(playing.volume)
+        paused = parse_applescript("paused|Song|Artist|Album|")
         assert paused is not None
         self.assertFalse(paused.is_playing)
-        stopped = parse_applescript("stopped|Song|Artist|Album")
+        stopped = parse_applescript("stopped|Song|Artist|Album|")
         assert stopped is not None
         self.assertFalse(stopped.is_playing)  # stopped 视为暂停，不丢曲目
         self.assertIsNone(parse_applescript(""))
         self.assertIsNone(parse_applescript("playing|Song"))
+        self.assertIsNone(parse_applescript("playing||Band|Album|"))
 
     def test_album_with_pipe_and_missing_name(self):
-        playback = parse_applescript("playing|Track|Band|Album|Deluxe")
+        playback = parse_applescript("playing|Track|Band|Album|Deluxe|64")
         assert playback is not None
-        self.assertEqual(playback.album, "Album|Deluxe")
-        self.assertIsNone(parse_applescript("playing||Band|Album"))
+        self.assertEqual((playback.album, playback.volume), ("Album|Deluxe", 64))
+
 
 
 @unittest.skipUnless(shutil.which("osacompile"), "需要 macOS osacompile")
@@ -48,7 +43,7 @@ class AppleScriptSyntaxTest(unittest.TestCase):
         for player in ("Spotify", "Music"):
             with self.subTest(player=player), tempfile.TemporaryDirectory() as tmp:
                 source = __import__("pathlib").Path(tmp) / "probe.applescript"
-                source.write_text(_SCRIPT.format(player=player), encoding="utf-8")
+                source.write_text(SCRIPT.format(player=player), encoding="utf-8")
                 proc = subprocess.run(["osacompile", "-o", str(source.with_suffix(".scpt")), str(source)],
                                       capture_output=True, text=True, check=False)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -84,7 +79,7 @@ class AppleScriptFailureTest(unittest.TestCase):
         source = AppleScriptSource()
         proc = subprocess.CompletedProcess([], 1, "", "not authorized")
         buffer = io.StringIO()
-        with mock.patch("music.metadata.subprocess.run", return_value=proc), \
+        with mock.patch("music.applescript.subprocess.run", return_value=proc), \
                 contextlib.redirect_stdout(buffer):
             self.assertIsNone(source.poll())
             self.assertIsNone(source.poll())
@@ -95,8 +90,8 @@ class AppleScriptFailureTest(unittest.TestCase):
 
     def test_success_returns_playback_and_clears_failure(self):
         source = AppleScriptSource()
-        proc = subprocess.CompletedProcess([], 0, "playing|Song|Artist|Album", "")
-        with mock.patch("music.metadata.subprocess.run", return_value=proc):
+        proc = subprocess.CompletedProcess([], 0, "playing|Song|Artist|Album|", "")
+        with mock.patch("music.applescript.subprocess.run", return_value=proc):
             playback = source.poll()
         assert playback is not None
         self.assertEqual((playback.name, playback.is_playing), ("Song", True))

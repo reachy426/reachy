@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 from brain.music import music
 from config import config
 from music.director import director
 from music.metadata import PlaybackWorker, build_source
-from music.presets import PRESETS, get
+from music.presets import PRESETS, get, is_night, volume_gain
 from music.spotify import SpotifyWebApi
 
 STATUS_SEC = 2.5
 ZERO = (0.0, 0.0, 0.0, 0.0)
+
+
+def style_for(name: str, volume: int | None):
+    """深夜档强制 body_yaw=0 且 pitch≤7°；其余按预设原样。"""
+    preset = get(name)
+    if is_night(volume):
+        return replace(preset, body_yaw=0.0, pitch=min(preset.pitch, 7.0))
+    return preset
 
 
 def estimate_bpm(groove) -> float:
@@ -20,14 +29,18 @@ def estimate_bpm(groove) -> float:
     return float(getattr(groove, "bpm", 0.0)) or 95.0
 
 
-def format_status(preset: str, track: str, bpm: float, groove, features) -> str:
-    """状态行永远显示估算 BPM（未锁拍用保底值），便于实机核对电平。"""
+def format_status(preset: str, track: str, bpm: float, groove, features,
+                  *, volume: int | None = None, gain: float = 0.85,
+                  kind: str = "track") -> str:
+    """状态行永远显示估算 BPM、音量倍率与内容类型，便于实机核对。"""
     est = bpm if bpm > 0 else 95.0
     conf = getattr(groove, "confidence", 0.0)
     agc = getattr(features, "tension", 1.0) if features else 1.0
     rms = getattr(features, "level", 0.0) if features else 0.0
-    return (f"[GROOVE] 曲风={preset} 曲目={track or '-'} | est=~{est:.0f} BPM "
-            f"(conf={conf:.2f}, agc={agc:.2f}, rms={rms:.3f})")
+    vol = f"{volume}%" if volume is not None else "--"
+    extra = "" if kind == "track" else f" type={kind}"
+    return (f"[GROOVE] 曲风={preset} 曲目={track or '-'}{extra} | est=~{est:.0f} BPM "
+            f"(vol={vol}×{gain:.2f}, conf={conf:.2f}, agc={agc:.2f}, rms={rms:.3f})")
 
 
 class MusicRuntime:
@@ -83,16 +96,22 @@ class MusicRuntime:
         self._track_meta(playback)
         self._update_mic_music(playback, features, groove, now)
         self.preset_name = decision.preset
-        preset = get(decision.preset)
-        active = music.enabled or self.mic_music
+        volume = playback.volume if playback is not None else None
+        gain = volume_gain(volume)
+        night = is_night(volume)
+        preset = style_for(decision.preset, volume)
+        active = (music.enabled or self.mic_music) and decision.groove
         beat = ZERO
         if features is not None and not features.paused and active:
-            beat = groove.pose_at(t, features, preset)
+            beat = groove.pose_at(t, features, preset, gain=gain * decision.arc,
+                                  pitch_cap=7.0 if night else 20.0)
         bpm = estimate_bpm(groove)  # 用最近一次有效估算，冷启动才回退 95
-        body = math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t) * 0.5
+        body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
+                * 0.5 * gain * decision.arc)
         status = ""
         if now >= self._next_status:
-            status = format_status(decision.preset, decision.track, bpm, groove, features)
+            status = format_status(decision.preset, decision.track, bpm, groove, features,
+                                   volume=volume, gain=gain, kind=decision.kind)
             self._next_status = now + STATUS_SEC
         return beat, body, status
 

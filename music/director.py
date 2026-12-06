@@ -29,6 +29,23 @@ class Decision:
     pulse: float = 0.0
     track: str = ""
     blocked: bool = False
+    kind: str = "track"
+    groove: bool = True     # False=播客/广告：只静音陪伴，不律动
+    arc: float = 1.0        # 前奏渐强 / 尾奏渐收
+
+
+def arc_gain(progress_ms: int, duration_ms: int, intro_ms: int = 12_000,
+             outro_ms: int = 12_000) -> float:
+    """<12s 渐强 0.45→1.0，最后 12s 渐收 1.0→0.5，无时长信息给 1.0。"""
+    if duration_ms <= 0:
+        return 1.0
+    progress = max(0, min(int(progress_ms), int(duration_ms)))
+    if progress < intro_ms:
+        return 0.45 + 0.55 * (progress / intro_ms)
+    remain = duration_ms - progress
+    if remain < outro_ms:
+        return max(0.5, 0.5 + 0.5 * (remain / outro_ms))
+    return 1.0
 
 
 def track_key(playback: Playback) -> str:
@@ -46,6 +63,7 @@ class Director:
         self._preset: str | None = None
         self._pulse_at = -1e9
         self._last_mode: bool | None = None
+        self._kind = ""
 
     def block(self) -> None:
         self.blocked = True
@@ -76,17 +94,30 @@ class Director:
         if key != self._track:  # 新曲：一次脉冲 + 解锁 + 重评曲风
             self._track, self._started = key, now
             self._preset, self.blocked = None, False
+            self._kind = ""
             self._pulse_at = now
             pulse = self._pulse(now)
+        kind = playback.kind or "track"
+        groove = kind == "track"
+        arc = arc_gain(playback.progress_ms, playback.duration_ms) if groove else 1.0
+        if kind != self._kind:
+            self._kind = kind
+            if kind == "episode":
+                print("[META] 播客模式：静音陪伴", flush=True)
+            elif kind == "ad":
+                print("[META] 广告中：暂停律动", flush=True)
         if self.blocked:
             self._last_mode = False
-            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, True)
+            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, True,
+                            kind, groove, arc)
         if not playback.is_playing:
             self._last_mode = False
-            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, False)
+            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, False,
+                            kind, groove, arc)
         self._classify(playback, features, now, bpm, low_ratio)
         self._last_mode = True
-        return Decision(self._preset or DEFAULT_PRESET, True, False, pulse, key, False)
+        return Decision(self._preset or DEFAULT_PRESET, True, False, pulse, key, False,
+                        kind, groove, arc)
 
     def _classify(self, playback: Playback, features, now: float,
                   bpm: float, low_ratio: float) -> None:

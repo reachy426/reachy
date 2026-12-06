@@ -75,6 +75,7 @@ VLM_ENABLED=1
 - **曲风预设**（`music/presets.py`、`music/classifier.py`）：funk/edm/rock/hiphop/indie/ambient 六套基质（sway、offset、三频增益、body_yaw、头部滞后、天线）；分类先按艺人 genres 最长词匹配，无标签/403/分差 <0.2 时等 ≥4s 真实音频（最长 8s）按 BPM+低频占比兜底。
 - **导演**（`music/director.py`）：主线程唯一决策。曲目 ID（缺 ID 用 `name|artist|album`）变化 → 1.2s 换歌上挑脉冲并解锁；每曲只锁一次预设；`is_playing` 映射听歌模式（True→进入并屏蔽歌词插嘴，False→0.8s 淡出并退出）；`snapshot() is None` 视为未知、不伪造暂停；用户口语/竖掌 stop 优先，直到新曲或再次手动开启。
 - **动作与安全**：音乐态 pitch/roll ±20°、yaw 15°、角速度 45°/s，叠加 `|head_yaw - body_yaw| ≤ 60°` 线束保护；非音乐态仍 6°/4°/12°/s、打盹 12°。
+- **载荷扩展**：`GET /me/player` 提供 `kind`（track/episode/ad）、`volume`、`progress_ms`、`duration_ms`、`device_type`；AppleScript 同步读 `sound volume`（失败 None）。播客→静音陪伴（不打断、不律动），广告→暂停律动，结束自动恢复；曲目按进度做前奏 0.45→1.0、尾奏 1.0→0.5 的 `arc_gain`。音量三档：≤25 深夜 ×0.35 且禁 body_yaw、点头 ≤7°；26–65 ×0.75–1.0；66–100 ×1.0–1.2；未知 ×0.85，最终仍走 20°/45°/s 与 60° 颈部保护。状态行补 `vol=70%×1.04` 与 `type=episode`。
 - **诊断与兜底**：启动打印 `[META] 元数据轮询已启动 source=…`；AppleScript 非 0 退出/解析失败首次打印 `[META] AppleScript 失败：…`（同类只打一次）；首次拿到播放中曲目或切歌打印 `[META] 检测到播放：名 - 歌手 (playing/paused)`。曲目脚本按字段独立 `try`，artist/album 缺失用 `""` 兜底；`stopped` 视为暂停。
 - **AppleScript 健壮性**：脚本用非保留变量名（`state_text` 等）并逐字段 try，`osacompile` 真机语法校验进 CI；`SPOTIFY_CLIENT_ID` 已配但缺 token/刷新失败时首次提示 `[META] Spotify Web API 未授权（请先运行 python -m music.spotify），已降级 AppleScript`。自相关所有下标经 `_at()` 钳位，任意缓冲长度不越界。
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。

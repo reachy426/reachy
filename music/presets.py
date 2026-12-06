@@ -18,15 +18,17 @@ class Preset:
     body_yaw: float         # 机身随拍摆幅（度）
     head_lag: float         # 头部相对机身的滞后追随系数 0~1
     antenna: float          # 天线幅度（度）
+    antenna_flip: bool = False  # True=双天线反相（funk 甩头）
 
 
 PRESETS: dict[str, Preset] = {
-    "funk": Preset(0.42, 6.0, 4.0, 1.0, 1.35, 1.00, 0.75, 6.0, 0.60, 12.0),
-    "edm": Preset(0.55, 7.0, 3.0, 0.0, 1.60, 0.70, 0.90, 8.0, 0.45, 14.0),
-    "rock": Preset(0.38, 7.0, 5.0, 1.5, 1.20, 1.10, 1.00, 5.0, 0.70, 10.0),
-    "hiphop": Preset(0.32, 8.0, 2.5, 2.5, 1.70, 0.80, 0.50, 7.0, 0.55, 9.0),
-    "indie": Preset(0.28, 4.5, 3.5, 0.5, 0.90, 1.00, 0.60, 4.0, 0.65, 7.0),
-    "ambient": Preset(0.18, 2.5, 2.0, 0.0, 0.50, 0.60, 0.30, 2.0, 0.40, 4.0),
+    # sway, pitch, roll, offset, low, mid, high, body, lag, antenna, flip
+    "funk": Preset(0.42, 6.5, 8.0, 0.0, 1.35, 1.00, 0.80, 8.0, 0.60, 14.0, True),
+    "edm": Preset(0.55, 9.0, 3.0, 0.0, 1.70, 0.60, 1.10, 6.0, 0.50, 16.0),
+    "rock": Preset(0.36, 7.0, 6.0, -2.0, 1.20, 1.15, 1.00, 5.0, 0.75, 12.0),
+    "hiphop": Preset(0.30, 10.0, 2.0, 3.0, 1.80, 0.70, 0.45, 4.0, 0.35, 8.0),
+    "indie": Preset(0.26, 5.0, 4.5, 0.5, 0.90, 1.10, 0.60, 4.0, 0.65, 7.0),
+    "ambient": Preset(0.16, 2.5, 2.0, 0.0, 0.50, 0.60, 0.30, 1.5, 0.30, 4.0),
 }
 DEFAULT_PRESET = "indie"
 ORDER = ("funk", "edm", "rock", "hiphop", "indie", "ambient")
@@ -43,6 +45,22 @@ def clamp_neck(head_yaw: float, body_yaw: float) -> tuple[float, float]:
         return head_yaw, body_yaw
     fixed = math.radians(math.copysign(NECK_LIMIT, delta))
     return body_yaw + fixed, body_yaw
+
+
+def volume_gain(volume: int | None) -> float:
+    """深夜晚 0.35 / 日常 0.75–1.0 / 高燃 1.0–1.2；未知或 0 → 0.85。"""
+    if volume is None or volume <= 0:
+        return 0.85
+    v = min(100, int(volume))
+    if v <= 25:
+        return 0.35
+    if v <= 65:
+        return 0.75 + 0.25 * (v - 26) / 39.0
+    return 1.0 + 0.2 * (v - 66) / 34.0
+
+
+def is_night(volume: int | None) -> bool:
+    return volume is not None and 1 <= int(volume) <= 25
 
 
 def next_name(name: str | None) -> str:

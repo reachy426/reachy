@@ -124,17 +124,27 @@ class SpotifyWebApi:
             raise SpotifyError(f"HTTP {exc.code}") from exc
 
     def currently_playing(self) -> dict | None:
-        payload = self._get("/me/player/currently-playing")
+        payload = self._get("/me/player")
         item = payload.get("item") or {}
         if not item:
             return None
         artists = item.get("artists") or [{}]
+        kind = str(item.get("type") or "track").lower()
+        if kind not in ("track", "episode"):
+            kind = "track"
+        # Spotify 的广告在 /me/player 里通常 item 为空、is_playing 仍为 True
+        device = payload.get("device") or {}
         return {"is_playing": bool(payload.get("is_playing")),
                 "track_id": item.get("id") or "",
-                "name": item.get("name") or "",
-                "artist": artists[0].get("name") or "",
-                "album": (item.get("album") or {}).get("name") or "",
-                "artist_id": artists[0].get("id") or ""}
+                "name": item.get("name") or item.get("show", {}).get("name", "") or "",
+                "artist": artists[0].get("name") or item.get("show", {}).get("publisher", "") or "",
+                "album": (item.get("album") or {}).get("name") or (item.get("show") or {}).get("name", "") or "",
+                "artist_id": artists[0].get("id") or "",
+                "kind": "ad" if payload.get("currently_playing_type") == "ad" else kind,
+                "volume": payload.get("device", {}).get("volume_percent"),
+                "progress_ms": int(payload.get("progress_ms") or 0),
+                "duration_ms": int(item.get("duration_ms") or 0),
+                "device_type": device.get("type") or ""}
 
     def artist_genres(self, artist_id: str) -> list[str]:
         if not artist_id or artist_id in self.genres_403:

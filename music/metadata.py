@@ -6,15 +6,15 @@ Apple Music，零配置）。任何网络/osascript 都只在 worker 线程执�
 
 from __future__ import annotations
 
-import subprocess
 import threading
 import time
 from dataclasses import dataclass
 
 from config import config
+from music.applescript import AppleScriptSource
 
 RETRY_BACKOFF = 60.0
-_PLAYERS = ("Spotify", "Music")
+
 
 
 @dataclass(frozen=True)
@@ -26,83 +26,11 @@ class Playback:
     track_id: str = ""
     artist_id: str = ""
     genres: tuple[str, ...] = ()
-
-
-_SCRIPT = """
-if application "{player}" is not running then return ""
-tell application "{player}"
-  try
-    set state_text to (player state as text)
-  on error
-    return ""
-  end try
-  try
-    set track_name to (name of current track) as text
-  on error
-    return ""
-  end try
-  set track_artist to ""
-  set track_album to ""
-  try
-    set track_artist to (artist of current track) as text
-  end try
-  try
-    set track_album to (album of current track) as text
-  end try
-  return state_text & "|" & track_name & "|" & track_artist & "|" & track_album
-end tell
-"""
-
-
-def parse_applescript(output: str) -> Playback | None:
-    """解析 `state|name|artist|album`（字段可含 `|`，以首尾为准）。"""
-    text = (output or "").strip()
-    if not text or text.count("|") < 3:
-        return None
-    state, rest = text.split("|", 1)
-    if state == "stopped":
-        state = "paused"
-    if state not in ("playing", "paused"):
-        return None
-    parts = rest.split("|")
-    if len(parts) < 3:
-        return None
-    name, artist, album = parts[0], parts[1], "|".join(parts[2:])
-    if not name.strip():
-        return None
-    return Playback(name=name.strip(), artist=artist.strip(), album=album.strip(),
-                    is_playing=state == "playing")
-
-
-class AppleScriptSource:
-    def __init__(self) -> None:
-        self._seen: set[str] = set()  # 同类失败只打一次
-
-    def poll(self) -> Playback | None:
-        for player in _PLAYERS:
-            try:
-                proc = subprocess.run(
-                    ["osascript", "-e", _SCRIPT.format(player=player)],
-                    capture_output=True, text=True, timeout=3.0, check=False,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                self._report(f"{player}: {type(exc).__name__}: {exc}")
-                continue
-            if proc.returncode != 0:
-                reason = (proc.stderr or "").strip().splitlines()
-                self._report(f"{player}: exit {proc.returncode} {reason[-1] if reason else ''}")
-                continue
-            playback = parse_applescript(proc.stdout)
-            if playback is not None:
-                return playback
-            if proc.stdout.strip():
-                self._report(f"{player}: 无法解析 {proc.stdout.strip()[:60]!r}")
-        return None
-
-    def _report(self, reason: str) -> None:
-        if reason not in self._seen:  # 同类只打一次，不静默吞错
-            self._seen.add(reason)
-            print(f"[META] AppleScript 失败：{reason}", flush=True)
+    kind: str = "track"          # track / episode / ad
+    volume: int | None = None    # 0–100，未知为 None
+    progress_ms: int = 0
+    duration_ms: int = 0
+    device_type: str = ""
 
 
 class SpotifySource:
@@ -125,7 +53,11 @@ class SpotifySource:
         genres = self.api.artist_genres(raw.get("artist_id", ""))
         return Playback(name=raw["name"], artist=raw["artist"], album=raw["album"],
                         is_playing=raw["is_playing"], track_id=raw["track_id"],
-                        artist_id=raw.get("artist_id", ""), genres=tuple(genres))
+                        artist_id=raw.get("artist_id", ""), genres=tuple(genres),
+                        kind=raw.get("kind", "track"), volume=raw.get("volume"),
+                        progress_ms=int(raw.get("progress_ms") or 0),
+                        duration_ms=int(raw.get("duration_ms") or 0),
+                        device_type=raw.get("device_type", ""))
 
 
 class FailoverSource:

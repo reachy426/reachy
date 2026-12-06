@@ -126,8 +126,9 @@ class Groove:
         self._announced = False
         self.confidence = 0.0
 
-    def pose_at(self, t: float, features: Features,
-                preset: Preset | str | None = None) -> tuple[float, float, float, float]:
+    def pose_at(self, t: float, features: Features, preset: Preset | str | None = None,
+                *, gain: float = 1.0,
+                pitch_cap: float = 20.0) -> tuple[float, float, float, float]:
         if not self.active:
             return 0.0, 0.0, 0.0, 0.0
         style = preset if isinstance(preset, Preset) else get(preset)
@@ -135,14 +136,18 @@ class Groove:
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension))
         beat = 2 * math.pi * (bpm / 60.0) * t
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
-        pitch = (style.pitch * amp * math.sin(beat)
-                 + TRANSIENT_PITCH * style.low * transient
-                 + style.offset * amp * 0.5)
-        yaw = AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2)
-        roll = style.roll * amp * math.sin(beat / 4)
-        antenna = (style.antenna * amp * math.sin(beat)
-                   + TRANSIENT_ANTENNA * style.low * transient)
-        return (max(-math.radians(20), min(math.radians(20), pitch)), yaw,
+        level = amp * max(0.0, gain)
+        pitch = (style.pitch * level * math.sin(beat)
+                 + TRANSIENT_PITCH * style.low * transient * gain
+                 + style.offset * level * 0.5)
+        yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2)
+        roll = style.roll * level * math.sin(beat / 4)
+        antenna = (style.antenna * level * math.sin(beat)
+                   + TRANSIENT_ANTENNA * style.low * transient * gain)
+        if style.antenna_flip:
+            antenna = -antenna
+        cap = min(math.radians(20), math.radians(max(1.0, pitch_cap)))
+        return (max(-cap, min(cap, pitch)), yaw,
                 max(-math.radians(20), min(math.radians(20), roll)),
                 max(-math.radians(30), min(math.radians(30), antenna)))
 
