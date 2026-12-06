@@ -17,9 +17,13 @@ from robot.frame import data_url
 UNAVAILABLE = "看不到画面（视觉不可用或未配置）。请说明无法查看，不要编造。"
 
 VISION_PROMPT = ("用户问到你看到了什么、手里拿着什么或桌面上有什么时，可调用 see_camera 抓拍一帧；"
-                 "只在确实需要视觉信息时调用，闲聊不要调用。画面只发送这一次，不要描述无关隐私细节。")
+                 "只在确实需要视觉信息时调用，闲聊不要调用。画面只发送这一次，不要描述无关隐私细节。"
+                 "只要用户问的是当前画面或手里物品，每次都必须调用 see_camera 重新实时抓拍；"
+                 "禁止依据历史对话里「摄像头不可用」「没画面」之类的旧记录直接拒答或沿用旧结论。")
 SEE_CAMERA = {"type": "function", "function": {
-    "name": "see_camera", "description": "抓拍当前相机画面并回答关于画面的问题。",
+    "name": "see_camera",
+    "description": ("抓拍当前相机画面并回答关于画面的问题。用户每次询问当前画面或手中物品时都要"
+                    "重新调用，不要依据历史中「看不到画面/摄像头不可用」的旧结果直接拒答。"),
     "parameters": {"type": "object", "properties": {"question": {"type": "string", "maxLength": 200}},
                    "required": ["question"], "additionalProperties": False},
 }}

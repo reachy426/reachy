@@ -4,6 +4,7 @@ import io
 import json
 import unittest
 from dataclasses import replace
+from typing import cast
 from unittest.mock import patch
 
 import httpx
@@ -36,6 +37,16 @@ class VisionToolTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ready = replace(config, vlm_enabled=True, vlm_api_key="test-key",
                              vlm_model="qwen-vl-plus", vlm_base_url="https://vlm.example/v1")
+
+    def test_static_prompt_and_tool_forbid_stale_camera_failures(self):
+        prompt = vision_tool.VISION_PROMPT
+        description = cast(dict, vision_tool.SEE_CAMERA["function"])["description"]
+        for text in (prompt, description):
+            self.assertIn("每次", text)
+            self.assertIn("see_camera", prompt)
+        self.assertIn("旧记录", prompt)
+        self.assertIn("旧结果", description)
+        self.assertIn("没画面", prompt)
 
     def test_available_requires_key_model_and_tracker(self):
         with patch("brain.vision_tool.config", replace(self.ready, vlm_api_key="")), \

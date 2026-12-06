@@ -2,6 +2,7 @@ import asyncio
 import json
 import unittest
 from dataclasses import replace
+from typing import cast
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -120,6 +121,13 @@ class SearchTest(unittest.IsolatedAsyncioTestCase):
             with patch("brain.chat_api._cloud_session", return_value=client), self.assertLogs("brain.chat") as logs:
                 self.assertEqual([s async for s in chat.stream_sentences("来个离线回答")], ["这是本地离线回答。"])
         self.assertIn("HTTP 503", logs.output[0])
+
+    def test_search_prompt_and_tool_forbid_stale_failures(self):
+        from brain.search import SEARCH_PROMPT, WEB_SEARCH
+
+        self.assertIn("每次涉及实时事实都必须重新搜索", SEARCH_PROMPT)
+        self.assertIn("旧结论", SEARCH_PROMPT)
+        self.assertIn("每次都要实时查询", cast(dict, WEB_SEARCH["function"])["description"])
 
     async def test_search_providers_and_5s_timeout(self):
         from brain.search import SEARCH_TIMEOUT
