@@ -45,27 +45,34 @@ def scale_factor(width: int, height: int, max_side: int) -> float:
 
 
 def cgimage_jpeg(cgimage, max_side: int = 768, quality: float = 0.8) -> bytes:
-    """CGImage → 标准 JPEG（长边 ≤max_side，ImageIO 编码，不经 PIL 解码）。"""
-    import ImageIO  # ty: ignore[import-not-found]
+    """CGImage → 标准 JPEG（长边 ≤max_side）。ImageIO 走 pyobjc 的 Quartz 命名空间。"""
     import Quartz
-    from Foundation import NSMutableData  # ty: ignore[missing-module-member]
 
     width = int(Quartz.CGImageGetWidth(cgimage))  # ty: ignore[missing-attribute]
     height = int(Quartz.CGImageGetHeight(cgimage))  # ty: ignore[missing-attribute]
     scale = scale_factor(width, height, max_side)
+    context = _ci_context()
+    ci = Quartz.CIImage.imageWithCGImage_(cgimage)  # ty: ignore[missing-attribute]
     if scale < 1.0:
-        ci = Quartz.CIImage.imageWithCGImage_(cgimage)  # ty: ignore[missing-attribute]
         transform = Quartz.CGAffineTransformMakeScale(scale, scale)  # ty: ignore[missing-attribute]
         ci = ci.imageByApplyingTransform_(transform)
-        cgimage = _ci_context().createCGImage_fromRect_(ci, ci.extent())
-    data = NSMutableData.data()
-    dest = ImageIO.CGImageDestinationCreateWithData(data, "public.jpeg", 1, None)
-    ImageIO.CGImageDestinationAddImage(
-        dest, cgimage,
-        {ImageIO.kCGImageDestinationLossyCompressionQuality: quality})
-    if not ImageIO.CGImageDestinationFinalize(dest):
-        raise RuntimeError("JPEG 编码失败")
-    return bytes(data)
+        cgimage = context.createCGImage_fromRect_(ci, ci.extent())
+    options = {Quartz.kCGImageDestinationLossyCompressionQuality: quality}  # ty: ignore[missing-attribute]
+    try:
+        from Foundation import NSMutableData  # ty: ignore[missing-module-member]
+
+        data = NSMutableData.data()
+        dest = Quartz.CGImageDestinationCreateWithData(data, "public.jpeg", 1, None)  # ty: ignore[missing-attribute]
+        if dest is None:
+            raise RuntimeError("JPEG destination 创建失败")
+        Quartz.CGImageDestinationAddImage(dest, cgimage, options)  # ty: ignore[missing-attribute]
+        if not Quartz.CGImageDestinationFinalize(dest):  # ty: ignore[missing-attribute]
+            raise RuntimeError("JPEG 编码失败")
+        return bytes(data)
+    except AttributeError:  # 旧 pyobjc 未在 Quartz 导出 ImageIO → 用 CIContext 直接编码
+        space = Quartz.CGColorSpaceCreateDeviceRGB()  # ty: ignore[missing-attribute]
+        blob = context.JPEGRepresentationOfImage_colorSpace_options_(ci, space, options)
+        return bytes(blob)
 
 
 def encode_jpeg(image, max_side: int = 768, quality: int = 80) -> bytes:
