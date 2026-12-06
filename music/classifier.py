@@ -9,7 +9,8 @@ MARGIN = 0.2
 GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
     "funk": ("funk", "disco", "groove", "boogie", "nu-funk"),
     "edm": ("edm", "techno", "trance", "dubstep", "electro", "dance"),
-    "rock": ("rock", "metal", "punk", "grunge", "hardcore", "shoegaze"),
+    "rock": ("hard rock", "classic rock", "heavy metal", "punk rock", "arena rock",
+             "garage rock", "rock", "metal", "punk", "grunge", "hardcore", "shoegaze"),
     "hiphop": ("hip hop", "hip-hop", "rap", "trap", "grime", "drill"),
     "indie": ("indie", "alternative", "lo-fi", "bedroom pop", "jangle"),
     "ambient": ("ambient", "downtempo", "chillout", "drone", "classical", "piano"),
@@ -25,6 +26,7 @@ GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
 def classify_genres(genres: list[str]) -> tuple[str | None, float]:
     """同曲风长词优先、跨曲风最长匹配裁决；返回 (preset, 得分)。"""
     scores: dict[str, float] = {}
+    lengths: dict[str, int] = {}
     for raw in genres or []:
         genre = str(raw).strip().lower()
         if not genre:
@@ -32,13 +34,18 @@ def classify_genres(genres: list[str]) -> tuple[str | None, float]:
         for preset, words in GENRE_KEYWORDS.items():
             for word in words:
                 if word in genre:
-                    scores[preset] = max(scores.get(preset, 0.0), len(word) / max(1, len(genre)))
+                    value = len(word) / max(1, len(genre))
+                    scores[preset] = max(scores.get(preset, 0.0), value)
+                    lengths[preset] = max(lengths.get(preset, 0), len(word))
     if not scores:
         return None, 0.0
     ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
     best, top = ranked[0]
     if len(ranked) > 1 and top - ranked[1][1] < MARGIN:
-        return None, top  # 分差太小 → 交给 DSP 兜底
+        second = ranked[1][0]
+        if lengths.get(best, 0) <= lengths.get(second, 0):
+            return None, top  # 真正模糊 → 交给 DSP 兜底
+        # 命中词明显更具体（如 hard rock 10 > rock 4）→ 采信明确流派，不落 indie
     return best, top
 
 

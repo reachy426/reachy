@@ -75,6 +75,7 @@ VLM_ENABLED=1
 ## 音乐律动 v2：元数据 + 曲风预设
 
 - **后台元数据**（`music/metadata.py`）：daemon 线程 `PlaybackWorker` 每 3s 投影 `Playback` 快照，主线程只读 `snapshot()`，网络/osascript 不进 50Hz 循环。双源 `FailoverSource`：Spotify Web API（`SPOTIFY_CLIENT_ID`，纯 stdlib PKCE，token 0600 原子写，`python -m music.spotify` 一次性登录）失败退避 60s 期间自动走 AppleScript（Spotify/Apple Music，零配置）。
+- **流派补全**：Spotify 偶发不返回 `artist.genres`（如 AC/DC）。后台 `PlaybackWorker` 用 `music/genre_lookup.py` 查 MusicBrainz（合规 User-Agent、3s 超时、≥1.1s 限流、按 artist|track 缓存，空结果也缓存），合并后再交 `classify_genres`，每曲只打一次 `[GENRE] 曲目=… 歌手=… genres=[…] -> 预设=… (src=spotify|lookup|dsp)`。分类器把 `hard rock / classic rock / heavy metal / punk rock` 等显式摇滚标签优先映射到 rock，歧义时按命中词更长者裁决，不再轻易落 indie。
 - **曲风预设**（`music/presets.py`、`music/classifier.py`）：funk/edm/rock/hiphop/indie/ambient/jazz/house/rnb/latin/synthwave/folk 十二套基质（sway、offset、三频增益、body_yaw、头部滞后、天线）；分类先按艺人 genres 最长词匹配，无标签/403/分差 <0.2 时等 ≥4s 真实音频（最长 8s）按 BPM+低频占比兜底。
 - **导演**（`music/director.py`）：主线程唯一决策。曲目 ID（缺 ID 用 `name|artist|album`）变化 → 1.2s 换歌上挑脉冲并解锁；每曲只锁一次预设；`is_playing` 映射听歌模式（True→进入并屏蔽歌词插嘴，False→0.8s 淡出并退出）；`snapshot() is None` 视为未知、不伪造暂停；用户口语/竖掌 stop 优先，直到新曲或再次手动开启。
 - **动作与安全**：音乐态 pitch/roll ±20°、yaw 15°、角速度 45°/s，叠加 `|head_yaw - body_yaw| ≤ 60°` 线束保护；非音乐态仍 6°/4°/12°/s、打盹 12°。

@@ -99,6 +99,16 @@ def build_source(mode: str | None = None, api=None) -> FailoverSource | None:
     return FailoverSource(web, apple)
 
 
+def _attach_genres(playback: Playback, lookup) -> tuple[Playback, str]:
+    """genres 为空时后台补全一次；返回 (playback, 来源)。"""
+    if playback.genres or playback.kind != "track" or not playback.is_playing:
+        return playback, "spotify"
+    tags = lookup(playback.artist, playback.name) if lookup is not None else ()
+    if tags:
+        return replace(playback, genres=tuple(tags)), "lookup"
+    return playback, "dsp"
+
+
 def _attach_prior(playback: Playback | None, lookup) -> Playback | None:
     if playback is None or not playback.is_playing or lookup is None:
         return playback
@@ -114,10 +124,12 @@ class PlaybackWorker:
     """daemon 线程只投影快照；主线程每 tick 读 `snapshot()`，不加锁做 I/O。"""
 
     def __init__(self, source, poll_sec: float | None = None, lookup=None,
-                 interval_fn=None) -> None:
+                 interval_fn=None, genre_lookup=None) -> None:
         self.source = source
         self.interval_fn = interval_fn
         self.lookup = lookup
+        self.genre_lookup = genre_lookup
+        self._genre_logged = ""
         self.poll_sec = max(0.5, poll_sec or config.metadata_poll_sec)
         self._snapshot: Playback | None = None
         self._started = False
@@ -136,6 +148,18 @@ class PlaybackWorker:
     def snapshot(self) -> Playback | None:
         return self._snapshot
 
+    def _log_genre(self, playback: Playback, source_kind: str) -> None:
+        from music.classifier import classify_genres
+
+        key = playback.track_id or f"{playback.name}|{playback.artist}"
+        if key == self._genre_logged:
+            return
+        self._genre_logged = key
+        preset, _score = classify_genres(list(playback.genres))
+        print(f"[GENRE] 曲目={playback.name or '-'} 歌手={playback.artist or '-'} "
+              f"genres={list(playback.genres)} -> 预设={preset or '待定'} "
+              f"(src={source_kind})", flush=True)
+
     def _run(self) -> None:
         while not self._stop.is_set():
             if _REFRESH.wait(self.poll_sec):  # 控制后立即刷新，否则等一个周期
@@ -144,6 +168,9 @@ class PlaybackWorker:
                 return
             try:
                 polled = self.source.poll()
+                if polled is not None:
+                    polled, source_kind = _attach_genres(polled, self.genre_lookup)
+                    self._log_genre(polled, source_kind)
                 self._snapshot = _attach_prior(polled, self.lookup) if polled else polled
                 if self.interval_fn is not None:
                     self.poll_sec = max(0.5, float(self.interval_fn(self._snapshot)))

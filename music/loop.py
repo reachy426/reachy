@@ -11,6 +11,7 @@ from motion.groove import fold_bpm
 from music.bpm_lookup import lookup as deezer_bpm
 from music.delay import FeatureDelay
 from music.director import director
+from music.genre_lookup import lookup as genre_lookup
 from music.metadata import PlaybackWorker, build_source
 from music.presets import PRESETS, get, is_night, volume_gain
 from music.spotify import SpotifyWebApi
@@ -53,7 +54,8 @@ class MusicRuntime:
     def __init__(self) -> None:
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
         self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm,
-                                     interval_fn=self._poll_interval)
+                                     interval_fn=self._poll_interval,
+                                     genre_lookup=genre_lookup)
         self.worker.start()
         self.preset_name = "indie"
         self._next_status = 0.0
