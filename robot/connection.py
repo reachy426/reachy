@@ -46,9 +46,13 @@ class ReachyConnection:
         """安全归位：先取消运动，再平滑回到中立位姿（绝不在运动中硬断电）。"""
         if self.mini is None:
             return
+        media = getattr(self.mini, "media_manager", None)
         try:
-            self.mini.cancel_move()
-        except Exception:
+            if media is not None and getattr(media, "audio", None) is None:
+                self.mini._move_cancelled = True  # no_media：不调 stop_playing
+            else:
+                self.mini.cancel_move()
+        except Exception:  # noqa: BLE001, S110 — 退出取消失败不阻断归位
             pass
         try:
             self.mini.goto_target(
@@ -56,7 +60,7 @@ class ReachyConnection:
                 antennas=INIT_ANTENNAS_JOINT_POSITIONS,
                 duration=HOME_DURATION,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 — 归位失败不阻断断开
             pass
 
     def __enter__(self) -> ReachyMini:

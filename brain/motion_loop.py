@@ -75,7 +75,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         voice = now < getattr(fsm, "_voice_until", 0.0)
         if features is None:
             groove.update(_EMPTY, now, voice=voice, allowed=False)
-            beat = (0.0, 0.0, 0.0, 0.0)
+            beat = (0.0, 0.0, 0.0, 0.0, 0.0)
         else:
             groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
                          and not paused and (music_on or not voice))

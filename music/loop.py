@@ -17,7 +17,7 @@ from music.presets import PRESETS, get, is_night, volume_gain
 from music.spotify import SpotifyWebApi
 
 STATUS_SEC = 2.5
-ZERO = (0.0, 0.0, 0.0, 0.0)
+ZERO = (0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 def style_for(name: str, volume: int | None):

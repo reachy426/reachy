@@ -58,7 +58,7 @@ class HitHold:
         return self._env(now, self._kick_at, HOLD)
 
     def add(self, pose: tuple[float, ...], now: float) -> tuple[float, float, float, float, float]:
-        pitch, yaw, roll, right, left = pose
+        pitch, yaw, roll, right, left = (*pose[:5], 0.0, 0.0, 0.0, 0.0)[:5]
         kick, snare = self._env(now, self._kick_at, HOLD), self._env(now, self._snare_at, HOLD)
         hat = self._env(now, self._hat_at, HAT_HOLD)
         flip = self._flip

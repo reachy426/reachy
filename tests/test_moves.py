@@ -38,6 +38,20 @@ class HitHoldTest(unittest.TestCase):
         released = hold.add((0, 0, 0, 0, 0), 1.0 + HOLD + 0.01)
         self.assertEqual(released[0], 0.0)
 
+    def test_four_tuple_pose_does_not_crash(self):
+        class Feat:
+            paused = False
+            kick = 0.8
+            snare = 0.0
+            hat = 0.0
+
+        hold = HitHold()
+        hold.note(Feat(), 1.0)
+        held = hold.add((0.1, 0.0, 0.0, 0.0), 1.05)
+        self.assertEqual(len(held), 5)
+        self.assertGreater(held[0], 0.1)
+        self.assertEqual(hold.add((0.1, 0.2, 0.3, 0.4), 0.0)[4], 0.0)
+
 
 class _State:
     def __init__(self, name: str) -> None:
