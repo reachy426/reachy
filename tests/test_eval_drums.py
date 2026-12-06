@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
 _spec = importlib.util.spec_from_file_location("eval_drums", ROOT / "scripts/eval_drums.py")
 assert _spec is not None and _spec.loader is not None
 eval_drums = importlib.util.module_from_spec(_spec)

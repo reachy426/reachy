@@ -44,8 +44,9 @@ class DrumEngine:
         self._triggers = self._make_triggers(self.profile)
         self._energy: deque[tuple[float, ...]] = deque(maxlen=HIST)
         # 每件鼓自己的历史峰值能量（只在它点火时更新），作为力度 0–1 参考
-        self._class_ref = {name: 1e-9 for name in DRUMS}
-        self._ref_hits = {name: 0 for name in DRUMS}
+        # 力度参考：每类最近 12 次击打的幅值滑动最大值（只在新峰值时抬升，窗口滑走后自然回落）
+        self._class_peaks = {name: deque(maxlen=12) for name in DRUMS}
+        self.vetoed = {name: 0 for name in DRUMS}   # 诊断用：被零延迟否决的次数
         self._fired_at = {name: -1e9 for name in DRUMS}
         self.last_frame = None
 
@@ -71,8 +72,9 @@ class DrumEngine:
         self.template.reset()
         self._energy.clear()
         self._level_ref = 0.02
-        self._class_ref = {name: 1e-9 for name in DRUMS}
-        self._ref_hits = {name: 0 for name in DRUMS}
+        # 力度参考：每类最近 12 次击打的幅值滑动最大值（只在新峰值时抬升，窗口滑走后自然回落）
+        self._class_peaks = {name: deque(maxlen=12) for name in DRUMS}
+        self.vetoed = {name: 0 for name in DRUMS}   # 诊断用：被零延迟否决的次数
 
     def _class_peak(self, bands: tuple[int, ...]) -> float:
         rows = list(self._energy)[-POST_SPAN[1]:]
@@ -102,7 +104,7 @@ class DrumEngine:
         rows = list(self._energy)
         post = max(max(row[i] for i in bands) for row in rows[-POST_SPAN[1]:])
         pre = self._pre_floor(bands)
-        ref = self._class_ref[self._class_of(bands)]
+        ref = max(self._class_peaks[self._class_of(bands)], default=0.0)
         if post <= 0.0 or ref <= 1e-9:
             return 0.0
         value = math.sqrt(max(0.0, post - pre)) / ref
@@ -139,9 +141,7 @@ class DrumEngine:
             # 参考值 = 该类击打峰值的慢 EMA（≈本歌典型满力度），避免早期 1.0 偏置
             delta = max(0.0, peak - self._pre_floor(VEL_BANDS[name]))
             amp = math.sqrt(delta)  # 能量→幅值，0.3–1.0 梯度在幅值域才线性
-            # 只升不降的满力度参考（切歌重置），配合轻度软压缩，避免全员顶 1.0
-            self._class_ref[name] = max(self._class_ref[name], amp)
-            self._ref_hits[name] += 1
+            self._class_peaks[name].append(amp)
             fired[name] = self._velocity(VEL_BANDS[name])
             stamps[name] = at
         best, best_score = scores.best() if scores else ("", 0.0)

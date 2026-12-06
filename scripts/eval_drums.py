@@ -17,64 +17,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
+from drum_synth import CLASSES, RATE, synth
 
 from motion.drums import DrumEngine
 from motion.safety import soft_knee, stewart_clamp
 from music.budget import BUDGET
 
-RATE, FRAME = 16000, 160  # 10ms hop，与 motion/spectral.py 对齐
+FRAME = 160
 TOL = 0.030
-CLASSES = ("kick", "snare", "tom", "hat")
 TARGET = {"kick": 0.85, "snare": 0.78, "tom": 0.65, "hat": 0.72}
 MAX_FALSE = 0.08
-
-
-def _hit(cls: str, rng, n=FRAME * 4) -> np.ndarray:
-    t = np.arange(n) / RATE
-    if cls == "kick":
-        return (0.7 * np.sin(2 * np.pi * 70 * t) * np.exp(-t * 18)
-                + 0.15 * rng.standard_normal(n) * np.exp(-t * 90)).astype(np.float32)
-    if cls == "snare":
-        return (0.32 * rng.standard_normal(n) * np.exp(-t * 26)
-                + 0.35 * np.sin(2 * np.pi * 200 * t) * np.exp(-t * 30)).astype(np.float32)
-    if cls == "tom":
-        return (0.6 * np.sin(2 * np.pi * 150 * t) * np.exp(-t * 12)
-                + 0.1 * rng.standard_normal(n) * np.exp(-t * 60)).astype(np.float32)
-    return (0.22 * rng.standard_normal(n) * np.exp(-t * 45)).astype(np.float32)
-
-
-def synth(seed: int = 7, seconds: float = 20.0):
-    """四件套：kick 每拍、snare 2/4 拍、hat 八分、tom 加花；力度 0.30–1.00 随机。"""
-    rng = np.random.default_rng(seed)
-    total = int(RATE * seconds)
-    pcm = (0.004 * rng.standard_normal(total)).astype(np.float32)
-    truth: dict[tuple[str, float], float] = {}
-    bpm = float(rng.uniform(90, 140))
-    beat = 60.0 / bpm
-
-    def place(cls: str, at: float) -> None:
-        if at >= seconds - 0.2:
-            return
-        velocity = float(rng.uniform(0.30, 1.0))
-        wave = _hit(cls, rng) * velocity
-        start = int(at * RATE)
-        pcm[start:start + wave.size] += wave
-        truth[(cls, round(at, 3))] = velocity
-
-    bar = 0
-    t = 0.5
-    while t < seconds - 1:
-        place("kick", t)
-        place("hat", t)
-        place("hat", t + beat / 2)
-        if bar % 4 == 3:          # 第 4 拍换成 tom 加花
-            place("tom", t + beat / 2 * 3)
-        else:
-            place("snare", t + beat)
-            place("hat", t + beat)
-        bar += 1
-        t += beat * 2
-    return pcm, truth, bpm
 
 
 def _load_stem_dir(folder: Path):
@@ -111,22 +63,24 @@ def detect(pcm, bpm: float = 120.0):
 
 
 def _match(hits, truth, cls: str):
+    """单类 1-to-1 最优匹配：按时间差全局升序配对（与同类真值独立，互不影响）。"""
     detected = [(t, v) for name, t, v in hits if name == cls]
-    expected = [(name, t) for (name, t) in truth if name == cls]
-    used = set()
+    expected = [t for (name, t) in truth if name == cls]
+    used: set[int] = set()
     tp, latency, pairs = 0, [], []
-    for _name, target in expected:
-        best, at = None, None
-        for j, (found, _v) in enumerate(detected):
-            if j in used or abs(found - target) > TOL:
-                continue
-            if best is None or abs(found - target) < best:
-                best, at = abs(found - target), j
-        if at is not None:
-            used.add(at)
-            tp += 1
-            latency.append(abs(detected[at][0] - target))
-            pairs.append((truth[(cls, target)], detected[at][1]))
+    candidates = sorted(
+        (abs(found - target), i, j)
+        for i, target in enumerate(expected)
+        for j, (found, _v) in enumerate(detected) if abs(found - target) <= TOL)
+    matched_truth: set[int] = set()
+    for _dist, i, j in candidates:
+        if i in matched_truth or j in used:
+            continue
+        matched_truth.add(i)
+        used.add(j)
+        tp += 1
+        latency.append(abs(detected[j][0] - expected[i]))
+        pairs.append((truth[(cls, expected[i])], detected[j][1]))
     fp = len(detected) - len(used)
     fn = len(expected) - tp
     precision = tp / max(1, tp + fp)
@@ -139,9 +93,11 @@ def evaluate(pcm, truth, bpm: float = 120.0) -> dict:
     hits = detect(pcm, bpm)
     report: dict[str, dict] = {}
     pairs: list[tuple[float, float]] = []
+    per_class_pairs: dict[str, list[tuple[float, float]]] = {c: [] for c in CLASSES}
     for cls in CLASSES:
         f1, precision, recall, latency, cls_pairs = _match(hits, truth, cls)
         pairs.extend(cls_pairs)
+        per_class_pairs[cls].extend(cls_pairs)
         report[cls] = {"f1": round(f1, 3), "precision": round(precision, 3),
                        "recall": round(recall, 3),
                        "latency_ms": round(1000 * float(np.median(latency)) if latency else 0.0, 1)}
@@ -153,8 +109,17 @@ def evaluate(pcm, truth, bpm: float = 120.0) -> dict:
         xs, ys = zip(*pairs)
         r = float(np.corrcoef(xs, ys)[0, 1]) if np.std(xs) > 0 and np.std(ys) > 0 else 0.0
     latencies = [v["latency_ms"] for v in report.values() if v["latency_ms"]]
+    def _r(values: list[tuple[float, float]]) -> float:
+        if len(values) < 3:
+            return 0.0
+        xs, ys = zip(*values)
+        if len(set(xs)) < 2 or len(set(ys)) < 2:
+            return 0.0
+        return float(np.corrcoef(xs, ys)[0, 1])
+
     return {"classes": report, "false_rate": round(max(0.0, false_rate), 3),
             "velocity_r": round(r, 3),
+            "velocity_r_by_class": {c: round(_r(per_class_pairs[c]), 3) for c in CLASSES},
             "latency_ms": round(float(np.median(latencies)) if latencies else 0.0, 1),
             "hits": len(hits), "truth": expected}
 
@@ -188,8 +153,11 @@ def main() -> int:
         for cls, row in report["classes"].items():
             print(f"{cls:6s} {row['f1']:6.3f} {row['precision']:6.3f} {row['recall']:6.3f}"
                   f" {row['latency_ms']:8.1f}  {TARGET[cls]:.2f}")
+        by = report["velocity_r_by_class"]
         print(f"误报率 {report['false_rate']:.3f} (<{MAX_FALSE}) | velocity r={report['velocity_r']:.2f}"
-              f" | 延迟 {report['latency_ms']:.1f}ms | Stewart 违例 {report['stewart_violations']}")
+              f"（kick {by['kick']:.2f} / snare {by['snare']:.2f} / tom {by['tom']:.2f}"
+              f" / hat {by['hat']:.2f}）| 延迟 {report['latency_ms']:.1f}ms"
+              f" | Stewart 违例 {report['stewart_violations']}")
     failed = (any(report["classes"][c]["f1"] < TARGET[c] for c in CLASSES)
               or report["false_rate"] > MAX_FALSE or report["stewart_violations"] > 0)
     return 0 if (args.no_gate or not failed) else 1

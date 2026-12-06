@@ -96,65 +96,46 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
              template_bonus: dict[str, float] | None = None,
              sustain: tuple[float, ...] = (), tom_suppress: float = 0.0,
              energy: tuple[float, ...] = ()) -> Scores:
-    """用「组间能量比」判身份：比值与响度无关，天然互斥，多件同拍不互稀释。
-
-    kick:   tom/low 低 且 met/low 低
-    tom:    tom/low 高 且 met/low 极低 且 body/low 中等
-    snare:  met/low 高 且 body/low 高
-    hat:    met/low 高 且 body/low 低
-    另用 L3 起音强度做形状门（无起音不评），模板余弦加分为可选加分。
-    """
-    en = energy if len(energy) == 12 else (0.0,) * 12
+    """按频段 dB 余量（各自慢基线之上）判身份：每件鼓只看自己的频段组，
+    多件同拍互不稀释；响度不参与判定。dB 中位数阈值取自合成 stem 实测。"""
+    db = sustain if len(sustain) == 12 else (0.0,) * 12
     st = strengths
-    sh = share if len(share) == 12 else (0.0,) * 12
-    w_body = profile.kick[1]
-    w_snap = profile.snare[1]
-    w_met, w_air = profile.hh
-
-    frame_total = sum(en) + 1e-12
-
-    def ratio(num: tuple[int, ...], den: tuple[int, ...]) -> float:
-        top = sum(en[i] for i in num)
-        # 分母加帧内总能量的 3%：低频接近零时（off-beat 镲片）比值不会虚高
-        bottom = sum(en[i] for i in den) + 0.03 * frame_total
-        return top / bottom
 
     def ramp(value: float, lo: float, hi: float) -> float:
         if hi <= lo:
             return 1.0 if value >= hi else 0.0
         return max(0.0, min(1.0, (value - lo) / (hi - lo)))
 
-    tom_low = ratio((LTOM, MTOM, HTOM), (SUB, KBODY))
-    body_low = ratio((SBODY,), (SUB, KBODY))
-    met_low = ratio((MET, AIR, SNAP), (SUB, KBODY))
-    met_body = ratio((MET, AIR, SNAP), (SBODY,))
-    kick = ramp(1.0 - tom_low, 0.0, 0.30) * ramp(0.50 - met_low, 0.0, 0.40)
-    tom = (ramp(tom_low, 1.30, 2.20) * ramp(0.35 - met_low, 0.0, 0.30)
-           * ramp(body_low, 0.50, 1.00)
-           * (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress))))
-    # 军鼓：鼓腔能量 + 响弦/沙带噪声，并要求低中频平坦度像噪声（军鼓 .67 / 军鼓底噪）
-    # 军鼓：鼓腔能量高 + 响弦/沙带与高频之比不像纯镲片（hat+kick 的 met/body 会 >2）
-    snare = (ramp(body_low, 1.45, 2.20) * ramp(2.00 - met_body, 0.0, 0.60)
-             * ramp(sfm_low, 0.55, 0.68)
-             * max(0.25, min(1.0, (sfm_hi - 0.12) / 0.18)))
-    hat = (ramp(met_low, 1.10, 2.00) * (1.0 - 0.5 * ramp(body_low, 3.0, 5.0))
-           * (1.0 - 0.40 * max(0.0, min(1.0, (decay_hi - 0.55) / 0.45))))
-    # 起音形状门：只有本件频段此刻有起音才评（Trigger 另管迟滞与死区）
+    low_db = min(db[SUB], db[KBODY])          # 底鼓主体（kick 15 / snare 3 / hat 1）
+    body_db = db[SBODY]                       # 鼓腔（snare 7.5 / tom 13.6 / hat 5.1）
+    met_db = db[MET] + 0.5 * db[AIR]          # 金属（hat 11.7 / snare 12.6 / kick 10.4）
+    tom_db = min(db[LTOM], db[MTOM])           # 通鼓（tom 12.2 / 其它 ≤8）
+    kick_p = ramp(low_db, 8.0, 13.0)
+    # 通鼓：低中频共振强、金属带弱，且不是底鼓
+    tom_p = ramp(tom_db, 8.0, 12.0) * ramp(9.0 - met_db, 0.0, 3.0) * (1.0 - kick_p)
+    # 军鼓：鼓腔 + 响弦金属；鼓腔不足（纯镲）或低频过强（底鼓）都不算
+    snare_p = (ramp(body_db, 5.0, 7.5) * ramp(met_db, 8.0, 11.5)
+               * (1.0 - ramp(low_db, 5.0, 9.0))
+               * (0.6 + 0.4 * max(0.0, min(1.0, (sfm_hi - 0.1) / 0.25))))
+    # 踩镲：金属带强但低频几乎没有（底鼓 kb 15 → 0）；Crash 拖尾软扣分
+    hat_p = (ramp(met_db, 8.0, 11.5) * ramp(4.5 - low_db, 0.0, 3.0)
+             * (1.0 - 0.4 * ramp(decay_hi, 0.9, 1.5)))
+    tom_p *= (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress)))
+    # 起音形状门：本件频段此刻没有起音就不评（迟滞/死区由 Trigger 负责）
     gate = {"kick": min(1.0, max(st[SUB], st[KBODY]) / 0.20),
             "snare": min(1.0, max(st[SBODY], st[SNAP]) / 0.20),
             "tom": min(1.0, max(st[LTOM], st[MTOM]) / 0.20),
             "hat": min(1.0, max(st[MET], st[AIR], st[SNAP]) / 0.20)}
-    # 份额只做同级互斥的轻修正（同一频段组内的相对强弱）
-    kick *= gate["kick"] * (1.0 - 0.20 * min(1.0, sh[LTOM] / max(1e-6, sh[KBODY])))
-    snare *= gate["snare"] * (0.85 + 0.15 * w_snap)
-    tom *= gate["tom"] * (0.85 + 0.15 * w_body)
-    hat *= gate["hat"] * (0.85 + 0.15 * (w_met + w_air))
+    kick = _clip(kick_p * gate["kick"])
+    snare = _clip(snare_p * gate["snare"])
+    tom = _clip(tom_p * gate["tom"])
+    hat = _clip(hat_p * gate["hat"])
     if template_bonus:
         kick = _clip(kick + template_bonus.get("kick", 0.0))
         snare = _clip(snare + template_bonus.get("snare", 0.0))
         tom = _clip(tom + template_bonus.get("tom", 0.0))
         hat = _clip(hat + template_bonus.get("hat", 0.0))
-    return Scores(_clip(kick), _clip(snare), _clip(tom), _clip(hat))
+    return Scores(kick, snare, tom, hat)
 
 
 def tom_side(tom_bias: float) -> float:
