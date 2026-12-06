@@ -24,10 +24,16 @@ BLACKHOLE_BAND = (60.0, 150.0)  # BlackHole 44.1k 独立采音：聚焦底鼓
 MID_BAND = (250.0, 2000.0)
 HIGH_BAND = (2000.0, 6000.0)
 MID_SNARE = (180.0, 2500.0)  # 军鼓主体，公开鼓转录的中频桶
+KICK_BAND = (38.0, 110.0)     # 底鼓基频：排除贝斯/人声低频，减少误触发
 HAT_BAND = (6000.0, 7900.0)  # 16k 下的踩镲
 SNARE_ATTACK, SNARE_RELEASE = 0.55, 0.10
 SNARE_BASELINE = 0.02         # 慢基线时间常数（≈1.5s）
 SNARE_RATIO_BASE = 1.6        # 快/慢超过该倍数才算突刺
+KICK_RATIO_BASE = 1.5         # 底鼓用基频桶，基线更稳，门槛略低
+LOW_SHARE = (0.25, 0.45)      # 低频占比软门限：低于 0.25 不算底鼓，0.45 全开
+HIGH_SHARE = (0.45, 0.60)     # 中高占比软门限：人声 M 占比高，因此不会被当军鼓
+HIT_SPAN = 1.4                # 比值→强度：BASE+SPAN 即满量程
+ENERGY_GATE = 1.2             # 频段能量至少比慢基线高 20%：稳态人声/单帧咔哒被挡
 SILENT_FLOOR = 0.004          # 绝对静音底线（与音箱音量无关的“真静音”）
 PAUSE_SEC = 1.5               # 静音超过该时长视为暂停（不是退出）
 
@@ -53,6 +59,7 @@ _LOW = _band_bins(*LOW_BAND)
 _MID = _band_bins(*MID_BAND)
 _HIGH = _band_bins(*HIGH_BAND)
 _HAT = _band_bins(*HAT_BAND)
+_KICK = _band_bins(*KICK_BAND)
 
 
 class AudioDsp:
@@ -64,9 +71,12 @@ class AudioDsp:
         self._env = 0.0
         self._snare_env = 0.0
         self._snare_base = 0.0
+        self._kick_env = 0.0
         self._kick_base = 0.0
         self._hat_env = 0.0
         self._hat_base = 0.0
+        self._low_eng = self._low_base = 0.0
+        self._high_eng = self._high_base = 0.0
         self._seq = 0
         self._agc: deque[float] = deque(maxlen=AGC_MAX)
         self._last_loud = 0.0
@@ -86,29 +96,48 @@ class AudioDsp:
         high = float(np.maximum(0.0, spectrum[_HIGH[0]:_HIGH[1]] - self._prev[_HIGH[0]:_HIGH[1]]).sum())
         mid = float(np.maximum(0.0, spectrum[_MID[0]:_MID[1]] - self._prev[_MID[0]:_MID[1]]).sum())
         hat_flux = float(np.maximum(0.0, spectrum[_HAT[0]:_HAT[1]] - self._prev[_HAT[0]:_HAT[1]]).sum())
+        kick_flux = float(np.maximum(0.0, spectrum[_KICK[0]:_KICK[1]] - self._prev[_KICK[0]:_KICK[1]]).sum())
         self._prev = spectrum
         alpha = ATTACK if flux > self._env else RELEASE
         self._env += alpha * (flux - self._env)
-        snare_raw = max(high, mid * 0.35)
+        total = flux + mid + high + hat_flux + kick_flux + 1e-9
+        share_low = kick_flux / total
+        share_high = (high + hat_flux) / total
+        # 软门限：把人声（M 主导）与底鼓（L 主导）从对方通道里剔掉
+        low_gate = min(1.0, max(0.0, (share_low - LOW_SHARE[0]) / (LOW_SHARE[1] - LOW_SHARE[0])))
+        high_gate = min(1.0, max(0.0, (share_high - HIGH_SHARE[0]) / (HIGH_SHARE[1] - HIGH_SHARE[0])))
+        snare_raw = math.sqrt(max(0.0, high) * max(0.0, mid + hat_flux)) * high_gate
         snare_alpha = SNARE_ATTACK if snare_raw > self._snare_env else SNARE_RELEASE
         self._snare_env += snare_alpha * (snare_raw - self._snare_env)
         self._snare_base += SNARE_BASELINE * (self._snare_env - self._snare_base)
         ratio = self._snare_env / max(1e-6, self._snare_base)
+        low_eng = float(spectrum[_KICK[0]:_KICK[1]].sum())
+        high_eng = float(spectrum[_HIGH[0]:_HIGH[1]].sum())
+        self._low_eng += ATTACK * (low_eng - self._low_eng)
+        self._high_eng += ATTACK * (high_eng - self._high_eng)
+        self._low_base += SNARE_BASELINE * (self._low_eng - self._low_base)
+        self._high_base += SNARE_BASELINE * (self._high_eng - self._high_base)
+        low_ok = self._low_eng >= ENERGY_GATE * max(1e-6, self._low_base)
+        high_ok = self._high_eng >= ENERGY_GATE * max(1e-6, self._high_base)
         snare = 0.0
-        if level >= SILENT_FLOOR and ratio > SNARE_RATIO_BASE:
-            snare = min(1.0, (ratio - SNARE_RATIO_BASE) / 3.0)
-        self._kick_base += SNARE_BASELINE * (self._env - self._kick_base)
-        kick_ratio = self._env / max(1e-6, self._kick_base)
+        if level >= SILENT_FLOOR and ratio > SNARE_RATIO_BASE and high_ok:
+            snare = min(1.0, (ratio - SNARE_RATIO_BASE) / HIT_SPAN)
+        kick_signal = kick_flux * low_gate
+        kick_alpha = ATTACK if kick_signal > self._kick_env else RELEASE
+        self._kick_env += kick_alpha * (kick_signal - self._kick_env)
+        self._kick_base += SNARE_BASELINE * (self._kick_env - self._kick_base)
+        kick_ratio = self._kick_env / max(1e-6, self._kick_base)
         kick = 0.0
-        if level >= SILENT_FLOOR and kick_ratio > SNARE_RATIO_BASE:
-            kick = min(1.0, (kick_ratio - SNARE_RATIO_BASE) / 3.0)
-        hat_alpha = SNARE_ATTACK if hat_flux > self._hat_env else SNARE_RELEASE
-        self._hat_env += hat_alpha * (hat_flux - self._hat_env)
+        if level >= SILENT_FLOOR and kick_ratio > KICK_RATIO_BASE and low_ok:
+            kick = min(1.0, (kick_ratio - KICK_RATIO_BASE) / HIT_SPAN)
+        hat_signal = hat_flux * high_gate
+        hat_alpha = SNARE_ATTACK if hat_signal > self._hat_env else SNARE_RELEASE
+        self._hat_env += hat_alpha * (hat_signal - self._hat_env)
         self._hat_base += SNARE_BASELINE * (self._hat_env - self._hat_base)
         hat_ratio = self._hat_env / max(1e-6, self._hat_base)
         hat = 0.0
-        if level >= SILENT_FLOOR and hat_ratio > SNARE_RATIO_BASE:
-            hat = min(1.0, (hat_ratio - SNARE_RATIO_BASE) / 3.0)
+        if level >= SILENT_FLOOR and hat_ratio > SNARE_RATIO_BASE and high_ok:
+            hat = min(1.0, (hat_ratio - SNARE_RATIO_BASE) / HIT_SPAN)
         self._agc.append(level)
         reference = float(np.percentile(np.asarray(self._agc), 90)) if self._agc else 0.0
         tension = min(2.0, level / max(SILENT_FLOOR, reference))

@@ -18,6 +18,7 @@ from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
 from motion.player import MovePlayer, catalog_tag
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
+from motion.think import ThinkLayer
 from robot.vision import FaceTracker
 
 
@@ -56,6 +57,7 @@ class ReachyFSM:
                                    config.vision_invert_yaw, config.vision_invert_pitch)
         self.affect = Affect(config.affect_doze_after, config.affect_valence_tau, config.affect_arousal_tau, now=time.monotonic())
         self.moves = MovePlayer()
+        self.think = ThinkLayer()
         self.mixer = MotionMixer(self._idle, self._talking, self.gaze, self.overlay, self.body,
                                  self.head_limit, self.affect, hz=config.mixer_hz)
     def transition(self, new_state: State) -> None:

@@ -9,7 +9,6 @@ from brain.dialogue_log import append_turn
 from brain.music import music
 from brain.runtime import SPEAK_HANGOVER, State
 from brain.speak import stream_speak
-from motion.life_moves import note_waiting
 from motion.player import catalog_tag
 
 
@@ -19,7 +18,9 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
     fsm._interrupt = asyncio.Event()
     fsm._reply_parts = []
     fsm.transition(State.THINKING)
-    note_waiting(fsm, music_on=music.enabled)
+    mode = fsm.think.begin(time.monotonic(), text)  # 0 微晃 / 1 歪头 / 2 缓低头
+    if mode == 2:
+        print("[THINK] 缓低头（本轮不问画面）", flush=True)
 
     def note_segment(segment: str) -> None:
         fsm._reply_parts.append(segment)

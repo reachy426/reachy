@@ -73,7 +73,8 @@ class MotionMixer:
 
     def compose(self, now: float, dt: float, t: float, *, speaking: bool, rms: float,
                 face, gaze_gain: float,
-                groove: tuple[float, ...] | None = None, music_pulse: bool = False):
+                groove: tuple[float, ...] | None = None, music_pulse: bool = False,
+                think: tuple[float, float, float, float] | None = None):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
         music = groove is not None and any(abs(v) > 1e-6 for v in groove)
@@ -90,6 +91,9 @@ class MotionMixer:
                         for a, b in zip(antennas, talk_antennas, strict=True)]
         if face is not None and gaze_gain > 0.0:                # L1
             head = self.gaze.apply(head, face, dt, gaze_gain * self.affect.gaze_gain)
+        if think is not None:                                    # 思考态：歪头/缓低头 + 天线快抖
+            head = head @ create_head_pose(pitch=think[0], roll=think[1], degrees=False)
+            antennas = [clamp_sym(a + b, ANTENNA_LIMIT) for a, b in zip(antennas, think[2:4])]
         yaw, pitch, perk = self.overlay.update(now, dt)         # L2 语义微动作
         head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
         antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT)

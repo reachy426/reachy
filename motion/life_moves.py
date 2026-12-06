@@ -1,4 +1,4 @@
-"""四条无说明录音：深睡、唤醒、思考等待、无人敲门。"""
+"""三条无说明录音：深睡、唤醒、无人敲门。思考态改由 motion/think.py 程序化生成。"""
 from __future__ import annotations
 
 KNOCK_AFTER = 120.0
@@ -20,9 +20,3 @@ def apply(fsm, now: float, *, face, idle: bool, music_on: bool) -> None:
         fsm._knocked = moves.request("emotions", "toc-toc-toc") or fsm._knocked
     if face is not None or fsm.affect.idle < 30:
         fsm._knocked = False
-
-
-def note_waiting(fsm, *, music_on: bool) -> None:
-    moves = getattr(fsm, "moves", None)
-    if moves is not None and not music_on:
-        moves.request("emotions", "waiting")

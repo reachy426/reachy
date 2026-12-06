@@ -115,9 +115,10 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                                 antennas=list(antennas), body_yaw=float(body))
         else:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain
+            think = fsm.think.pose(now) if fsm.state is State.THINKING else None
             head, antennas, body = fsm.mixer.compose(
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
-                face=face, gaze_gain=gain,
+                face=face, gaze_gain=gain, think=think,
                 groove=beat if (idle and (music.enabled or engine.mic_music)) else None,
                 music_pulse=getattr(engine, "pulse", 0.0) > 0.5)
             body = body + (body_extra if (music.enabled or engine.mic_music) else 0.0)

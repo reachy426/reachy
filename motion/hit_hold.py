@@ -16,6 +16,7 @@ KICK_ROLL = math.radians(8.0)
 SNARE_ROLL = math.radians(15.0)
 SNARE_YAW = math.radians(10.0)
 HAT_ANTENNA = math.radians(12.0)
+THRESHOLD = 0.42      # 上升沿 + 低门槛：只认突刺起点，一个鼓点只触发一次
 ANTENNA_KICK = math.radians(10.0)
 
 
@@ -23,6 +24,7 @@ class HitHold:
     def __init__(self) -> None:
         self._kick_at = self._snare_at = self._hat_at = -1e9
         self._flip = 1.0  # 每次击打换边：左右交替，才像晃头
+        self._prev = (0.0, 0.0, 0.0)  # kick/snare/hat 上一帧强度，用于取上升沿
 
     def _env(self, now: float, at: float, hold: float) -> float:
         age = now - at
@@ -36,16 +38,19 @@ class HitHold:
     def note(self, features, now: float) -> None:
         if features is None or features.paused:
             return
-        if features.kick >= 0.5 and now - self._kick_at >= 0.22:
+        hat = getattr(features, "hat", 0.0)
+        kick, snare = features.kick, features.snare
+        prev_kick, prev_snare, prev_hat = self._prev
+        self._prev = (kick, snare, hat)
+        if kick >= THRESHOLD and kick > prev_kick and now - self._kick_at >= 0.18:
             self._kick_at = now
             self._flip = -self._flip
-            print("[BEAT] kick", flush=True)
-        if features.snare >= 0.5 and now - self._snare_at >= 0.22:
+            print(f"[BEAT] kick {kick:.2f}", flush=True)
+        if snare >= THRESHOLD and snare > prev_snare and now - self._snare_at >= 0.18:
             self._snare_at = now
             self._flip = -self._flip
-            print("[BEAT] snare", flush=True)
-        hat = getattr(features, "hat", 0.0)
-        if hat >= 0.5 and now - self._hat_at >= 0.12:
+            print(f"[BEAT] snare {snare:.2f}", flush=True)
+        if hat >= THRESHOLD and hat > prev_hat and now - self._hat_at >= 0.10:
             self._hat_at = now
 
     def add(self, pose: tuple[float, ...], now: float) -> tuple[float, float, float, float, float]:

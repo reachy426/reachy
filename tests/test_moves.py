@@ -5,6 +5,7 @@ import unittest
 from brain.stt_sensevoice import parse_result
 from motion.affect import Affect
 from motion.hit_hold import HOLD, HitHold
+from motion.think import ThinkLayer
 from motion.life_moves import apply
 from motion.player import MovePlayer, catalog_tag
 
@@ -65,3 +66,22 @@ class LifeMoveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThinkTest(unittest.TestCase):
+    def test_vision_questions_never_retract(self):
+        layer = ThinkLayer(seed=1)
+        modes = {layer.begin(0.0, "你看到了什么") for _ in range(40)}
+        self.assertEqual(modes, {0, 1})
+        self.assertEqual({layer.begin(0.0, "摄像头里是谁") for _ in range(20)}, {0, 1})
+
+    def test_three_modes_rotate_and_pose_expires(self):
+        layer = ThinkLayer(seed=2)
+        self.assertEqual({layer.begin(0.0, "讲个笑话") for _ in range(60)}, {0, 1, 2})
+        while True:
+            if layer.begin(0.0, "讲个笑话") == 1:
+                break
+        tilt = layer.pose(1.0)
+        self.assertIsNotNone(tilt)
+        self.assertGreater(abs(tilt[1]), math.radians(4))
+        self.assertIsNone(layer.pose(99.0))
