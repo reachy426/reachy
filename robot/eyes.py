@@ -7,11 +7,10 @@
 
 from __future__ import annotations
 
-import base64
-import io
 import time
 
 from config import config
+from robot.frame import cgimage_jpeg, frame_cgimage, pixel_format
 
 STOP, WAVE, THUMBS_UP = "stop", "wave", "thumbs_up"
 
@@ -93,11 +92,22 @@ class Eyes:
         self.enabled = config.vision_gestures_enabled
         self.gate = GestureGate()
         self._event: tuple[str, float] | None = None
-        self._pixel = None
+        self._cg = None  # 独立 CGImage：已脱离 CVPixelBuffer 生命周期
+        self._fmt_logged = False
+        self._frame_error = ""
 
     # ---- 手势 ----
     def feed(self, Vision, pixel, now: float) -> None:
-        self._pixel = pixel  # 保留最近一帧，供 see_camera 抓拍
+        try:
+            self._cg = frame_cgimage(pixel)  # 立即渲染成独立图像，绝不跨回调持有 buffer
+            if not self._fmt_logged:
+                self._fmt_logged = True
+                print(f"[vision] 帧格式=0x{pixel_format(pixel):08x}，抓拍链路就绪", flush=True)
+        except Exception as exc:  # noqa: BLE001 — 单帧失败不致命
+            if self._frame_error != type(exc).__name__:
+                self._frame_error = type(exc).__name__
+                print(f"[vision] 帧转图失败：{type(exc).__name__}: {exc}", flush=True)
+            return
         if not self.enabled:
             return
         try:
@@ -131,47 +141,15 @@ class Eyes:
     def snapshot_jpeg(self, max_side: int = 768, wait: float = 0.6) -> bytes | None:
         """取最近一帧；缓存为空时同步等最多 wait 秒（相机 5FPS，约 0.2s 一帧）。"""
         deadline = time.monotonic() + max(0.0, wait)
-        while self._pixel is None and time.monotonic() < deadline:
+        while self._cg is None and time.monotonic() < deadline:
             time.sleep(0.02)
-        pixel = self._pixel
-        if pixel is None:
-            print(f"[VLM] 抓帧失败：等待 {wait:.1f}s 仍无相机帧"
-                  f"（VISION_ENABLED=0 或相机未启动）", flush=True)
+        cgimage = self._cg
+        if cgimage is None:
+            print(f"[VLM] 抓帧失败：等待 {wait:.1f}s 仍无可用帧"
+                  f"（VISION_ENABLED=0、相机未启动或帧转图报错 {self._frame_error or '无'}）", flush=True)
             return None
         try:
-            return encode_jpeg(_to_image(pixel), max_side=max_side)
-        except Exception as exc:  # noqa: BLE001 — 无 pyobjc/PIL/像素格式不匹配时降级
+            return cgimage_jpeg(cgimage, max_side=max_side)
+        except Exception as exc:  # noqa: BLE001 — 无 pyobjc/ImageIO 时降级
             print(f"[VLM] 抓帧失败：{type(exc).__name__}: {exc}", flush=True)
             return None
-
-
-def encode_jpeg(image, max_side: int = 768) -> bytes:
-    """长边缩到 ≤max_side 后编码 JPEG（质量 80）。"""
-    width, height = image.size
-    scale = min(1.0, max_side / max(width, height))
-    if scale < 1.0:
-        image = image.resize((max(1, int(width * scale)), max(1, int(height * scale))))
-    buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, format="JPEG", quality=80)
-    return buffer.getvalue()
-
-
-def _to_image(pixel):
-    """CVPixelBuffer(BGRA) → PIL Image。"""
-    import Quartz
-    from PIL import Image
-
-    Quartz.CVPixelBufferLockBaseAddress(pixel, 0)  # ty: ignore[missing-attribute]
-    try:
-        width = Quartz.CVPixelBufferGetWidth(pixel)  # ty: ignore[missing-attribute]
-        height = Quartz.CVPixelBufferGetHeight(pixel)  # ty: ignore[missing-attribute]
-        stride = Quartz.CVPixelBufferGetBytesPerRow(pixel)  # ty: ignore[missing-attribute]
-        base = Quartz.CVPixelBufferGetBaseAddress(pixel)  # ty: ignore[missing-attribute]
-        raw = bytes(base.as_buffer(stride * height))
-        return Image.frombuffer("RGBA", (width, height), raw, "raw", "BGRA", stride, 1).convert("RGB")
-    finally:
-        Quartz.CVPixelBufferUnlockBaseAddress(pixel, 0)  # ty: ignore[missing-attribute]
-
-
-def data_url(jpeg: bytes) -> str:
-    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()

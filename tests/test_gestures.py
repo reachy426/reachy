@@ -13,7 +13,8 @@ import main
 from brain.runtime import State
 from config import config
 from motion.affect import Affect
-from robot.eyes import STOP, THUMBS_UP, WAVE, Eyes, GestureGate, encode_jpeg, hand_shape
+from robot.eyes import STOP, THUMBS_UP, WAVE, Eyes, GestureGate, hand_shape
+from robot.frame import encode_jpeg
 
 
 def _palm(open_palm: bool = True) -> dict:
@@ -63,10 +64,11 @@ class GateTest(unittest.TestCase):
 class SnapshotTest(unittest.TestCase):
     def test_snapshot_waits_for_first_frame(self):
         eyes = Eyes()
-        threading.Timer(0.1, lambda: setattr(eyes, "_pixel", object())).start()
-        with patch("robot.eyes._to_image", return_value=Image.new("RGB", (40, 20))):
+        threading.Timer(0.1, lambda: setattr(eyes, "_cg", object())).start()
+        with patch("robot.eyes.cgimage_jpeg", return_value=b"\xff\xd8fake") as encode:
             data = eyes.snapshot_jpeg(wait=0.8)
         self.assertTrue(data and data.startswith(b"\xff\xd8"))
+        encode.assert_called_once()
 
     def test_snapshot_logs_when_no_frame_or_decode_fails(self):
         eyes = Eyes()
@@ -74,12 +76,42 @@ class SnapshotTest(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             self.assertIsNone(eyes.snapshot_jpeg(wait=0.0))
         self.assertIn("[VLM] 抓帧失败", buffer.getvalue())
-        eyes._pixel = object()
+        eyes._cg = object()
         buffer = io.StringIO()
-        with patch("robot.eyes._to_image", side_effect=RuntimeError("bad buffer")), \
+        with patch("robot.eyes.cgimage_jpeg", side_effect=RuntimeError("bad buffer")), \
                 contextlib.redirect_stdout(buffer):
             self.assertIsNone(eyes.snapshot_jpeg())
         self.assertIn("bad buffer", buffer.getvalue())
+
+    def test_feed_keeps_independent_image_even_when_gestures_off(self):
+        eyes = Eyes()
+        eyes.enabled = False
+        with patch("robot.eyes.frame_cgimage", return_value="CG"), \
+                patch("robot.eyes.pixel_format", return_value=0x42475241), \
+                contextlib.redirect_stdout(io.StringIO()):
+            eyes.feed(object(), object(), 0.0)
+        self.assertEqual(eyes._cg, "CG")
+        self.assertEqual(eyes.poll(0.1), None)
+
+    def test_feed_decode_failure_is_logged_once_and_keeps_cache_empty(self):
+        eyes = Eyes()
+        buffer = io.StringIO()
+        with patch("robot.eyes.frame_cgimage", side_effect=ValueError("cannot decode image data")), \
+                contextlib.redirect_stdout(buffer):
+            eyes.feed(object(), object(), 0.0)
+            eyes.feed(object(), object(), 0.2)
+        text = buffer.getvalue()
+        self.assertIn("帧转图失败", text)
+        self.assertIn("ValueError", text)
+        self.assertEqual(text.count("帧转图失败"), 1)  # 同类错误只报一次，不刷 5FPS
+        self.assertIsNone(eyes._cg)
+
+    def test_scale_factor_caps_long_side(self):
+        from robot.frame import scale_factor
+
+        self.assertEqual(scale_factor(4000, 1000, 768), 768 / 4000)
+        self.assertEqual(scale_factor(640, 480, 768), 1.0)
+        self.assertEqual(scale_factor(0, 0, 768), 1.0)
 
     def test_encode_jpeg_caps_long_side(self):
         data = encode_jpeg(Image.new("RGB", (4000, 1000), "white"))

@@ -12,7 +12,7 @@ import asyncio
 import httpx
 
 from config import config
-from robot.eyes import data_url
+from robot.frame import data_url
 
 UNAVAILABLE = "看不到画面（视觉不可用或未配置）。请说明无法查看，不要编造。"
 
