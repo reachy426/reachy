@@ -1,9 +1,4 @@
-"""motion/groove.py — 音乐律动：8s 自相关 BPM + 低频瞬态直驱 + 保底基底。
-
-输入 `motion.audio_dsp.Features`（含 seq 去重）：高置信（≥0.4）用真实 BPM 正弦，
-低置信用 ~95 BPM 温和基底；低频快攻包络始终直接叠加到点头/天线，保证底鼓
-一响就踩点。输出 (pitch, yaw, roll, antenna)，由 mixer → HeadLimiter 限幅。
-"""
+"""motion/groove.py — BPM 自相关 + 四段鼓组映射。输出经 HeadLimiter 与 60° 颈约束。"""
 
 from __future__ import annotations
 
@@ -23,8 +18,10 @@ MIN_BPM, MAX_BPM, CONF_GATE, FALLBACK_BPM = 65.0, 160.0, 0.4, 95.0
 AMP_YAW, TRANSIENT_PITCH, TRANSIENT_ANTENNA, TRANSIENT_GAIN = (
     math.radians(7.0), math.radians(5.0), math.radians(8.0), 90.0)
 KICK_THRESHOLD, SNARE_THRESHOLD, HIT_REFRACTORY = 0.5, 0.5, 0.22
+SNARE_COOLDOWN = 1.8
 KICK_PITCH, KICK_ANTENNA = math.radians(11.0), math.radians(14.0)
 SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(11.0), math.radians(8.0), math.radians(13.0)
+TOM_ROLL, HAT_MICRO = math.radians(4.0), math.radians(5.0)
 STATUS_INTERVAL = 2.5
 
 
@@ -73,10 +70,10 @@ class Groove:
         while self._samples and now - self._samples[0][0] > WINDOW_SEC:
             self._samples.popleft()
         self.active = True
-        if self.prior_bpm is not None:  # 静态 BPM 已锁定：只做相位微调
+        if self.prior_bpm is not None:
             self._pll(features, now)
             return
-        if now - self._last_estimate < 0.09:  # 约每 3 帧估一次，省 CPU
+        if now - self._last_estimate < 0.09:
             return
         self._last_estimate = now
         self._estimate(now)
@@ -145,45 +142,48 @@ class Groove:
         self.confidence = 0.0
 
     def pose_at(self, t: float, features: Features, preset: Preset | str | None = None,
-                *, gain: float = 1.0,
-                pitch_cap: float = 20.0) -> tuple[float, float, float, float, float]:
+                *, gain: float = 1.0, pitch_cap: float = 20.0,
+                sway: bool = True) -> tuple[float, float, float, float, float]:
         if not self.active:
             return 0.0, 0.0, 0.0, 0.0, 0.0
         style = preset if isinstance(preset, Preset) else get(preset)
         bpm = self.bpm if self.locked else FALLBACK_BPM
-        macro = energy_gain(self.tension)  # 主歌 0.4 → 副歌 1.0
+        macro = energy_gain(self.tension)
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension)) * macro
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
         rad = math.radians
-        hits_on = (config.music_snare_accent_enabled and style.low > 0
-                   and style.accent_beats > 0)
-        kick = features.kick if (hits_on and t - self._kick_at >= HIT_REFRACTORY) else 0.0
+        sine = 1.0 if sway else 0.0
+        hits_on = config.music_snare_accent_enabled and style.low > 0 and style.accent_beats > 0
+        kick = features.kick if hits_on and t - self._kick_at >= HIT_REFRACTORY else 0.0
         if kick >= KICK_THRESHOLD:
-            self._kick_at, self._body_at = t, t
+            self._kick_at = self._body_at = t
         else:
             kick = 0.0
-        snare = features.snare if (hits_on and t - self._snare_at >= HIT_REFRACTORY) else 0.0
+        gap = max(SNARE_COOLDOWN, style.accent_cooldown_sec)
+        snare = features.snare if hits_on and t - self._snare_at >= gap else 0.0
         if snare >= SNARE_THRESHOLD:
             self._snare_at = t
         else:
             snare = 0.0
-        level = amp * max(0.0, gain)
+        tom = features.tom if hits_on and not features.paused else 0.0
+        hat = 0.0 if features.paused else min(1.0, max(0.0, features.hat))
+        level = amp * max(0.0, gain) * sine
         pitch = (rad(style.pitch) * level * math.sin(beat)
-                 + TRANSIENT_PITCH * style.low * transient * gain
-                 + KICK_PITCH * kick + rad(style.pitch_offset) * macro)
-        yaw = (AMP_YAW * level * math.sin(beat / 2 + math.pi / 2)
-               + SNARE_YAW * snare)
-        roll = (rad(style.roll) * level * math.sin(beat / 4)
-                + rad(style.roll_offset) * macro + SNARE_ROLL * snare)
+                 + TRANSIENT_PITCH * style.low * transient * gain * sine
+                 + KICK_PITCH * kick + rad(style.pitch_offset) * macro * sine)
+        yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2) + SNARE_YAW * snare
+        roll = (rad(style.roll) * level * math.sin(beat / 4) + rad(style.roll_offset) * macro * sine
+                + SNARE_ROLL * snare + TOM_ROLL * tom * max(0.0, gain))
         base = rad(style.antenna) * level * math.sin(beat) + rad(ANTENNA_GRAVITY_OFFSET_DEG)
-        shake = (TRANSIENT_ANTENNA * style.low * transient * gain
+        shake = (TRANSIENT_ANTENNA * style.low * transient * gain * sine
                  + KICK_ANTENNA * kick + SNARE_ANTENNA * snare)
+        micro = HAT_MICRO * style.high * hat * max(0.0, gain)
         cap = min(math.radians(20), math.radians(max(1.0, pitch_cap)))
-        right = base + shake
-        left = base + shake if style.antenna_phase else base - shake
-        antenna_cap = math.radians(35)
-        return (max(-cap, min(cap, pitch)), yaw,
+        yaw_cap, antenna_cap = math.radians(15.0), math.radians(35)
+        right = base + shake + micro
+        left = (base + shake if style.antenna_phase else base - shake) - micro
+        return (max(-cap, min(cap, pitch)), max(-yaw_cap, min(yaw_cap, yaw)),
                 max(-math.radians(25), min(math.radians(25), roll)),
                 max(-antenna_cap, min(antenna_cap, right)),
                 max(-antenna_cap, min(antenna_cap, left)))

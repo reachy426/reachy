@@ -16,15 +16,17 @@ KICK_ROLL = math.radians(12.0)
 SNARE_ROLL = math.radians(20.0)
 SNARE_YAW = math.radians(14.0)
 HAT_ANTENNA = math.radians(16.0)
+TOM_ROLL = math.radians(4.0)
 THRESHOLD = 0.42      # 上升沿 + 低门槛：只认突刺起点，一个鼓点只触发一次
+SNARE_GAP = 1.8
 ANTENNA_KICK = math.radians(14.0)
 
 
 class HitHold:
     def __init__(self) -> None:
-        self._kick_at = self._snare_at = self._hat_at = -1e9
+        self._kick_at = self._snare_at = self._hat_at = self._tom_at = -1e9
         self._flip = 1.0  # 每次击打换边：左右交替，才像晃头
-        self._prev = (0.0, 0.0, 0.0)  # kick/snare/hat 上一帧强度，用于取上升沿
+        self._prev = (0.0, 0.0, 0.0, 0.0)  # kick/snare/hat/tom
 
     def _env(self, now: float, at: float, hold: float) -> float:
         age = now - at
@@ -39,19 +41,22 @@ class HitHold:
         if features is None or features.paused:
             return
         hat = getattr(features, "hat", 0.0)
+        tom = getattr(features, "tom", 0.0)
         kick, snare = features.kick, features.snare
-        prev_kick, prev_snare, prev_hat = self._prev
-        self._prev = (kick, snare, hat)
+        prev_kick, prev_snare, prev_hat, prev_tom = self._prev
+        self._prev = (kick, snare, hat, tom)
         if kick >= THRESHOLD and kick > prev_kick and now - self._kick_at >= 0.18:
             self._kick_at = now
             self._flip = -self._flip
             print(f"[BEAT] kick {kick:.2f}", flush=True)
-        if snare >= THRESHOLD and snare > prev_snare and now - self._snare_at >= 0.18:
+        if snare >= THRESHOLD and snare > prev_snare and now - self._snare_at >= SNARE_GAP:
             self._snare_at = now
             self._flip = -self._flip
             print(f"[BEAT] snare {snare:.2f}", flush=True)
         if hat >= THRESHOLD and hat > prev_hat and now - self._hat_at >= 0.10:
             self._hat_at = now
+        if tom >= THRESHOLD and tom > prev_tom and now - self._tom_at >= 0.22:
+            self._tom_at = now
 
     def kick_env(self, now: float) -> float:
         """底鼓包络 0–1：给机身扭动用（BPM 慢摆已关，机身只跟鼓）。"""
@@ -60,12 +65,12 @@ class HitHold:
     def add(self, pose: tuple[float, ...], now: float) -> tuple[float, float, float, float, float]:
         pitch, yaw, roll, right, left = (*pose[:5], 0.0, 0.0, 0.0, 0.0)[:5]
         kick, snare = self._env(now, self._kick_at, HOLD), self._env(now, self._snare_at, HOLD)
-        hat = self._env(now, self._hat_at, HAT_HOLD)
+        hat, tom = self._env(now, self._hat_at, HAT_HOLD), self._env(now, self._tom_at, HOLD)
         flip = self._flip
         return (
             pitch + KICK_PITCH * kick,
             yaw + SNARE_YAW * flip * snare,
-            roll + (KICK_ROLL * kick + SNARE_ROLL * snare) * flip,
+            roll + (KICK_ROLL * kick + SNARE_ROLL * snare) * flip + TOM_ROLL * tom,
             right + HAT_ANTENNA * hat + ANTENNA_KICK * kick,
             left - HAT_ANTENNA * hat + ANTENNA_KICK * kick,
         )

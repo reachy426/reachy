@@ -141,9 +141,10 @@ class MusicRuntime:
         preset = style_for(decision.preset, volume)
         active = (music.enabled or self.mic_music) and decision.groove
         beat = ZERO
-        if features is not None and not features.paused and active and config.music_bpm_sway:
+        if features is not None and not features.paused and active:
             beat = groove.pose_at(t, features, preset, gain=gain * decision.arc,
-                                  pitch_cap=7.0 if night else 20.0)
+                                  pitch_cap=7.0 if night else 20.0,
+                                  sway=config.music_bpm_sway)
         bpm = estimate_bpm(groove)  # 用最近一次有效估算，冷启动才回退 95
         if decision.pulse:
             beat = (beat[0] + math.radians(2.0) * decision.pulse, *beat[1:])
