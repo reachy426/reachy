@@ -1,102 +1,131 @@
 # Mac mini (16GB) 部署适配
 
 目标机：M4 Mac mini 16GB，无内置麦/摄像头，外接 Reachy Mini + USB 相机/麦克风。
-开发机：M5 Pro 24GB。视觉 CPU 运行；本机实测见文末「实测与未测」，验收预算见「自检」。
+开发机：M5 Pro 24GB。视觉 CPU 运行；实测见文末「实测与未测」。
 
 ## 1. 同步
 
 ```bash
-# 从开发机同步代码（排除协作状态/产物/缓存）
 rsync -av --delete \
   --exclude '.deltabox/' --exclude 'bench_out/' --exclude '__pycache__/' \
-  --exclude '*.pyc' --exclude '.git/' \
+  --exclude '*.pyc' --exclude '.git/' --exclude '.env' \
   ~/Documents/ChatGPT/Reachy/ macmini:~/Reachy/
 
-# 同步运行时依赖（一次性，体积大）
-rsync -av ~/reachy-mini-cli/   macmini:~/reachy-mini-cli/     # SDK + 常驻 daemon
+rsync -av ~/reachy-mini-cli/   macmini:~/reachy-mini-cli/     # SDK + 常驻 daemon + 运行时 venv
 rsync -av ~/mlx-audio-venv/    macmini:~/mlx-audio-venv/      # Qwen3-TTS 推理 venv
-rsync -av ~/mlx-venv/          macmini:~/mlx-venv/            # mlx_lm.server（可选，看 LLM 部署方式）
+rsync -av ~/mlx-venv/          macmini:~/mlx-venv/            # mlx_lm.server（本地热备）
 rsync -av ~/reachy-mini-cli/models/ macmini:~/reachy-mini-cli/models/
 ```
 
-模型与 venv 路径若不同，用 `.env` 覆盖（见下），**勿再改代码里的硬编码**。
+路径不同用 `.env` 覆盖（`TTS_MODEL_DIR`、`MLX_AUDIO_VENV_PY`），**勿改代码里的硬编码**。
 
-## 2. 初始化
+## 2. 初始化（无 torch）
 
 ```bash
-# 进入 Reachy 运行时 venv（Python 3.12）
+# 运行时 venv（Python 3.12）：Reachy SDK + 视觉 + STT
 source ~/reachy-mini-cli/.venv/bin/activate
-# 安装 M4 视觉依赖（pyobjc 原生框架，锁定 13.0）
 pip install -r requirements.txt
 
-# Silero VAD v6.2.1（仅 ONNX 权重；不安装 silero-vad Python 包）
+# mlx-whisper：发行元数据强制依赖 torch，必须拆两步，避免把 torch 拖进来
+python -m pip install 'mlx>=0.11' numba numpy tqdm more-itertools tiktoken huggingface_hub scipy
+python -m pip install --no-deps mlx-whisper==0.4.3
+python -c "import mlx_whisper, sys; assert 'torch' not in sys.modules; print('no-torch OK')"
+
+# Silero VAD v6.2.1（仅 ONNX 权重，不装 silero-vad 包）
 mkdir -p ~/reachy-mini-cli/models
 curl -fL https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.1/src/silero_vad/data/silero_vad.onnx \
   -o ~/reachy-mini-cli/models/silero_vad.onnx
-python scripts/selfcheck.py --vad  # 可加 --vad-wav speech.wav 验证语音
+python scripts/selfcheck.py --vad      # 可加 --vad-wav speech.wav
 
-# 配置
-cp .env.example .env
-# 编辑 .env：CAMERA_KEYWORDS 改成外接 USB 相机名、AUDIO_DEVICE_KEYWORD 改成外接声卡名
+cp .env.example .env                   # 设备名用 python scripts/list_devices.py 查
 ```
-
-设备名称用 `python scripts/list_devices.py` 查询后填入 `.env`。
 
 ## 3. macOS 权限
 
-- 系统设置 > 隐私与安全性 > **相机**：允许运行 main.py 的终端/Python。
-- 系统设置 > 隐私与安全性 > **麦克风**：允许（sounddevice 拾音）。
-- 首次运行会弹授权框；未授权时视觉自动降级为 no-op，不崩。
-- 相机/麦克风被占用或拔除 → 视觉/音频自动降级，重插后需重启进程。
+- 系统设置 > 隐私与安全性 > **相机** / **麦克风**：允许运行 main.py 的终端或 Python。
+- 未授权时视觉降级为 no-op，不崩；设备被占用或拔除 → 自动降级，重插后重启进程。
 
 ## 4. 启动
 
 ```bash
-# 先起 LLM 服务（若 LLM 部署在本机 mlx_lm.server）
-~/mlx-venv/bin/mlx_lm.server --model mlx-community/Qwen3.5-2B-4bit --port 8080 &
+# 本地热备 LLM：限制 KV 与 Prompt Cache，避免 16GB 被吃满
+~/mlx-venv/bin/mlx_lm.server --model mlx-community/Qwen3-4B-4bit --port 8080 \
+  --max-tokens 512 \
+  --prompt-cache-size 4 --prompt-cache-bytes 536870912 \
+  --kv-bits 4 --kv-group-size 64 --quantized-kv-start 0 \
+  --prefill-step-size 512
 
-# 再起主程序（串口/设备自适应，读 .env）
-~/reachy-mini-cli/.venv/bin/python main.py
+# 主程序（设备自适应，读 .env）
+~/reachy-mini-cli/.venv/bin/python -u main.py
 ```
 
-LLM 若部署在别的机器，把 `.env` 的 `LLM_BASE_URL` 指向该机 IP（去掉本地环回）。
+- `--kv-bits 4 --kv-group-size 64`：量化 KV，配合 `--quantized-kv-start 0` 从首 token 生效。
+- `--prompt-cache-size/--prompt-cache-bytes`：限制常驻前缀缓存条数与字节（上例 4 条 / 512MB）。
+- `--max-tokens 512`：本地回复长度上限；`Qwen3-4B-4bit` 常驻约 2.4GB，留足 TTS + STT 空间。
+- 不加 `--pipeline`、不做 speculative decoding，串行解码更省内存。
+- LLM 在别的机器时把 `.env` 的 `LLM_BASE_URL` 指向该机 IP。
 
-### 默认 STT 与可选搜索
+## 5. 环境变量
 
-首次使用 `mlx_whisper`，按 [无 torch 安装步骤](docs/ROADMAP.md) 准备运行环境和 q4 权重；
-需要回退时在启动命令前设 `STT_ENGINE=whisper`。`VAD_SILENCE_FRAMES` 默认为 `19`。
-默认 `LLM_MODE=auto`；通过进程环境提供 `DEEPSEEK_API_KEY`，另设 `TAVILY_API_KEY`（优先）或 `BRAVE_API_KEY` 可启用云端搜索。
-没有搜索 Key 或设置 `WEB_SEARCH_ENABLED=0` 时仍可正常对话。不要把 Key 写进文件。
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `LLM_MODE` | `auto` | `auto`/`cloud`/`local`；auto 云失败切本地 |
+| `LLM_BASE_URL` / `LLM_MODEL` | `http://127.0.0.1:8080/v1` / `mlx-community/Qwen3-4B-4bit` | 本地 OpenAI 兼容端点 |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | 云端模型 ID |
+| `DEEPSEEK_API_KEY` | — | 仅进程环境；缺省则纯本地 |
+| `TAVILY_API_KEY` / `BRAVE_API_KEY` | — | 云端联网搜索，Tavily 优先 |
+| `WEB_SEARCH_ENABLED` | `1` | `0` 完全不挂载 `web_search` |
+| `CLOUD_FIRST_TOKEN_TIMEOUT` / `CLOUD_STALL_TIMEOUT` | `3.0` / `4.5` | 首 token 与块间超时（秒） |
+| `CLOUD_RETRY_AFTER` / `CLOUD_RECOVER_AFTER` | `300` / `900` | 粘滞与三次失败后的冷却（秒） |
+| `CLOUD_TEMPERATURE` / `LOCAL_TEMPERATURE` | `0.65` / `0.5` | 采样温度 |
+| `STT_ENGINE` | `mlx_whisper` | `whisper` 回退 CPU INT8 |
+| `STT_MLX_MODEL` | `mlx-community/whisper-large-v3-turbo-q4` | 显式给 `…-q4` 才复用本地 4bit 快照 |
+| `STT_INITIAL_PROMPT` | 空 | 保持空；填指令会被 Whisper 念出来 |
+| `VAD_SILENCE_FRAMES` / `VAD_MAX_SPEECH_SEC` | `19` / `15` | 570ms 收尾；单段硬切上限 |
+| `VAD_MODEL` | `~/reachy-mini-cli/models/silero_vad.onnx` | ONNX 权重路径 |
+| `TTS_MODEL_DIR` / `TTS_MODEL_SIZE` | 0.6B CustomVoice 8bit / `0.6b` | `1.7b` 仅换默认目录 |
+| `TTS_VOICE_MODE` | `preset` | `clone` 需 `*-Base` 权重 |
+| `TTS_REF_AUDIO` / `TTS_REF_TEXT` | 空 | clone 必填，24kHz 参考音频 + 逐字文本 |
+| `TTS_MIXED_LANGUAGE` | `Auto` | 混说段语言，可设 `Chinese` 做 A/B |
+| `TTS_ZH_TEMPERATURE` / `TTS_EN_TEMPERATURE` / `TTS_TOP_P` / `TTS_REPETITION_PENALTY` | `0.55` / `0.5` / `0.85` / `1.15` | 显式采样，避免回退到库默认 |
+| `MOTION_TAGS` | `auto` | `auto` 云开本地关；`1`/`0` 强制 |
+| `DIALOGUE_LOG` | `~/.reachy-mini/dialogue.jsonl` | 完整对话 JSONL（0600） |
+| `MLX_AUDIO_VENV_PY` | `~/mlx-audio-venv/bin/python` | TTS worker 解释器 |
+| `REACHY_HOST` / `REACHY_PORT` / `REACHY_MEDIA_BACKEND` | `reachy-mini.local` / `8000` / `no_media` | 连接参数 |
+| `AUDIO_DEVICE_KEYWORD` / `AUDIO_DEVICE_INDEX` | `Reachy Mini Audio` / — | 声卡匹配 |
+| `CAMERA_KEYWORDS` / `CAMERA_INDEX` | `Reachy Mini Camera` / — | 相机匹配 |
+| `VISION_ENABLED` / `VISION_FPS` / `VISION_LOST_SECONDS` | `true` / `5` / `2.5` | 视觉开关与频率 |
+| `VISION_MAX_YAW_DEG` / `VISION_MAX_PITCH_DEG` / `VISION_RATE_DEG_S` | `6` / `4` / `12` | 注视限幅与限速 |
+| `VISION_DEAD_ZONE` / `VISION_EMA` / `VISION_INVERT_*` | `0.08` / `0.25` / `false` | 死区、平滑、方向 |
 
-## 5. 防休眠
+## 6. 防休眠与自检
 
 ```bash
-# 会话内防休眠（Ctrl-C 退出）
-caffeinate -dimsu ~/reachy-mini-cli/.venv/bin/python main.py
-# 或长期关闭系统睡眠
-sudo pmset -a sleep 0
+caffeinate -dimsu ~/reachy-mini-cli/.venv/bin/python -u main.py
+
+python scripts/selfcheck.py --vision-seconds 5      # 设备/视觉/整机 RSS
+python scripts/selfcheck.py --vad --vad-wav speech.wav
+python scripts/selfcheck.py --full-stack-seconds 600   # 满栈浸泡 + 断网演练
 ```
 
-## 6. 自检
+验收红线：视觉常驻内存增量 < 200MB、CPU 运行、整机 RSS 在 16GB 预算内、转头平滑（EMA+限速+死区）、
+语音打断正常（视觉不阻塞 30Hz 控制循环）、600s 浸泡 Swap 无持续增长。
 
-```bash
-python scripts/selfcheck.py --vision-seconds 5
-# 期望：视觉内存增量 < 200MB、检测 3–5 FPS、有人脸时输出 (dx,dy)
-python scripts/list_devices.py
-```
-
-验收红线：视觉常驻内存增量 < 200MB、CPU 运行（不抢 GPU）、整机总 RSS 在 16GB 预算内、
-转头平滑（EMA+限速+死区）、语音打断正常（视觉不影响 30Hz 控制循环）。
+`--full-stack-seconds` 会真实加载 STT/TTS/LLM 并先做一次预热解码，再每 5s 采样主进程与 TTS 子进程 RSS、CPU；
+结束写 `bench_out/soak_<N>s.json`，含 `rss_peak_main_mb`、`rss_peak_tts_mb`、`swap_before/after/delta`、`vision_fps`、
+`cpu_peak_pct` 与 `drill`（云端 → 模拟断网 → 恢复三段的 engine 判定）。无 `DEEPSEEK_API_KEY` 时 `drill.skipped`。
 
 ## 7. 实测与未测
 
-本机（M5 Pro 24GB）`python scripts/selfcheck.py --vision-seconds 4` 实测（2026-11-19）：
-检测 3.6 FPS、CPU 峰值 13.6%、视觉内存增量 39488 KB（≈39MB）、整机总 RSS 10706 MB。
-相机命中「Reachy Mini Camera」；无人脸时输出超时，有人脸时输出 (dx,dy)。
+本机（M5 Pro 24GB）实测：
+- 视觉：检测 3.6 FPS、CPU 峰值 13.6%、视觉内存增量 ≈39MB、整机总 RSS 10706 MB（2026-11-19）。
+- 语音：云端 `deepseek-chat` 稳态、长期记忆生效、15s 长段录写完整、TTS 首块 0.1–0.3s（2026-11-2x 实麦）。
+- 浸泡：`--full-stack-seconds 25` 冒烟通过——主进程 686MB、TTS worker 148MB、SwapΔ 0MB（预热后）。
 
-未在真机测完 / 未测：
-- M4 Mac mini 16GB 上的视觉内存、CPU、FPS：未实测，不要用开发机数字顶替。
-- 转头平滑（EMA+限速+死区）、开着视觉时的语音打断：未在真机测完。
-- SDK 机械上限相对偏航 65°、机身偏航 160° 是电机行程，不是稳定站立范围；
-  注视已封顶 yaw 6° / pitch 4° / 12°/s（motion/gaze.py + config.py），避免把底座带着转。
-- 猫跟随：没有人脸时才小幅度跟随「正在动的最大猫」，不识别某一只具体猫（robot/vision.py）。
+未测 / 待真机：
+- M4 16GB 上的视觉内存、CPU、FPS 与 600s 浸泡数字：未实测，勿用开发机数字顶替。
+- clone 声纹：本地只有 0.6B CustomVoice（`speaker_encoder=None`），需下载 `…-Base-8bit` 才能验证。
+- 真实 Tavily/Brave 搜索结果质量与 `web_search` 端到端时延。
+- 转头平滑、开着视觉时的语音打断、真实点头幅度：未在真机测完。
+- SDK 机械上限（相对偏航 65°、机身 160°）是电机行程，不是稳定站立范围；注视已封顶 yaw 6° / pitch 4° / 12°/s。
+- 猫跟随：无人脸时才小幅跟随「正在动的最大猫」，不识别个体（robot/vision.py）。

@@ -23,6 +23,11 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(strip_hallucinations("- 你好。"), "你好。")
         self.assertEqual(strip_hallucinations("……"), "")
 
+    def test_yoyo_credit_dropped(self):
+        self.assertEqual(strip_hallucinations("优优独播剧场——YoYo Television Series Exclusive"), "")
+        self.assertEqual(strip_hallucinations("你好。优优独播剧场——YoYo Television。"), "你好。")
+        self.assertEqual(strip_hallucinations("YoYo Television Series Exclusive"), "")
+
     def test_real_speech_kept(self):
         text = "你好。今天天气不错。"
         self.assertEqual(strip_hallucinations(text), text)

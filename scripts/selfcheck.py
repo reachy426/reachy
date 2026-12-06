@@ -1,6 +1,8 @@
 """scripts/selfcheck.py — 部署自检：设备探测、视觉内存增量、整机总 RSS、FPS/CPU。
 
-用法（运行时 venv）：python scripts/selfcheck.py [--vision-seconds 5 | --vad [--vad-wav FILE]]
+用法（运行时 venv）：
+  python scripts/selfcheck.py [--vision-seconds 5 | --vad [--vad-wav FILE]]
+  python scripts/selfcheck.py --full-stack-seconds 600   # M4 满栈浸泡（RSS/Swap/FPS/断网演练）
 """
 
 from __future__ import annotations
@@ -110,7 +112,14 @@ def main() -> None:
     ap.add_argument("--vision-seconds", type=float, default=5.0)
     ap.add_argument("--vad", action="store_true", help="只跑离线 Silero ONNX 自检")
     ap.add_argument("--vad-wav", type=Path, help="16 kHz mono PCM16 WAV，需含语音")
+    ap.add_argument("--full-stack-seconds", type=float, default=0.0,
+                    help="满栈浸泡时长（M4 基线 600s）；报告写入 bench_out/soak_<N>s.json")
+    ap.add_argument("--soak-out", type=Path, default=Path("bench_out"), help="浸泡报告目录")
     args = ap.parse_args()
+    if args.full_stack_seconds > 0:
+        from scripts.soak import run as run_soak
+
+        raise SystemExit(run_soak(args.full_stack_seconds, args.soak_out))
     if args.vad:
         _vad(args.vad_wav)
         return

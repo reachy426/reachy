@@ -1,39 +1,65 @@
 # 混合大脑 v2：实施与验收
 
-## 路线对比
+## 当前架构（P3.5 已实麦验证）
 
-| 路线 | 用途 | 状态 |
+| 层 | 实现 | 状态 |
 | --- | --- | --- |
-| faster-whisper small（CPU INT8） | STT 显式回退、评测对照 | 保留 |
-| MLX Whisper large-v3-turbo q4（Apple GPU） | 中英混说 | 默认；M4 真权重与语料基线待补 |
-| DeepSeek + Qwen3 本地热备 | 深度对话；断网仍可用 | P3 起实施 |
+| STT | `mlx-whisper` large-v3-turbo q4（默认，`STT_ENGINE=mlx_whisper`）；`faster-whisper small` INT8 为显式回退 | 实麦通过；M4 语料基线待补 |
+| VAD | Silero ONNX 帧级（480/512+64 窗口），570ms 默认收尾、15s 硬切 | 实麦通过 |
+| LLM | DeepSeek `deepseek-chat` 主 + `mlx_lm.server` 本地热备；`LLM_MODE=auto\|cloud\|local` | 云端稳态通过 |
+| 联网 | 按需 `web_search`（Tavily 优先，Brave 次选），单轮 3.5s / 3 条 / 800 字 | 代码就绪，M4 质量待测 |
+| TTS | Qwen3-TTS 12Hz 8bit，Serena 单声双语；`TTS_VOICE_MODE=preset\|clone` | 首块 0.1–0.3s；clone 需 Base 权重 |
+| 记忆 | 18 轮窗口 + 6 轮异步滚动摘要 + 空闲 180s 画像 | 长期记忆已生效 |
+| 动作 | `[nod][shake][tilt][perk]` + 思考/确认微动作；最终 yaw 6° / pitch 4° / 12°/s | 通过 |
 
 ## 已否决路线
 
-- SenseVoiceSmall：权重授权存疑，暂不采用。上游模型卡链接 FunASR 自定义许可，与 ModelScope 的 Apache-2.0 标注不一致。P1 不下载权重、不引入 sherpa-onnx。
-- ChatTTS / Ultralytics：分别不满足商用许可约束、依赖许可约束。
+- **SenseVoiceSmall**：上游模型卡走 FunASR 自定义许可，与 ModelScope 的 Apache-2.0 标注冲突。改用纯 MIT 链路的 `mlx-whisper`，不引入 `sherpa-onnx`、`torch`、`funasr`。
+- **ChatTTS / Ultralytics**：前者不满足商用许可约束，后者依赖许可约束；见根目录 `ChatTTS-Plan.md`（已作废）。
+- **DashScope Live（`scripts/voice_live.py`）**：仅保留显式 opt-in 的对照基线，非生产路径。
 
-## 商用合规
+## 商用合规清单
 
-- 分查框架、模型原始权重、量化产物及参考声权授权；不把仓库许可证当作所有产物的许可证。OpenAI Whisper 上游权重标 MIT；发布前核对选用的 MLX 转换版本和来源。
-- `mlx-whisper==0.4.3` 的推理入口不导入 PyTorch，发行元数据却强制依赖它；Apple Silicon Python 3.12 下先装推理依赖，再跳过该包的依赖解析。勿直接 `pip install mlx-whisper`。先激活运行时 venv：
+| 组件 | 许可证 | 结论 |
+| --- | --- | --- |
+| 仓库自身代码 | MIT | 可商用 |
+| OpenAI Whisper 上游权重 | MIT | 可商用；需核对所用 MLX 转换版本来源 |
+| `mlx` / `mlx-whisper` | MIT | 可商用（`mlx-whisper` 元数据强依赖 `torch`，按下方免 torch 方式安装） |
+| Silero VAD v6.2.1 | MIT | 可商用（仅取 ONNX 权重） |
+| Qwen3-TTS 12Hz 8bit | Apache-2.0 | 可商用；`clone` 模式必须确认参考音频的声纹授权 |
+| DeepSeek API | 商业 API 条款 | 按服务条款使用，Key 只走进程环境 |
+| Tavily / Brave Search API | 商业 API 条款 | 按量计费，结果视为不可信数据 |
+| `numba` / `scipy` | BSD-3-Clause | 已放行 |
+| BSD-4-Clause / GPL / AGPL / CC-BY-NC | — | 一律拦截 |
 
-  ```sh
-  python -m pip install 'mlx>=0.11' numba numpy tqdm more-itertools tiktoken huggingface_hub scipy
-  python -m pip install --no-deps mlx-whisper==0.4.3
-  STT_ENGINE=mlx_whisper python main.py
-  ```
+分查框架、模型原始权重、量化产物与参考声纹授权；不把仓库许可证当作所有产物的许可证。API Key 只经进程环境输入，不写入任何文件。
 
-- BSD-3-Clause 已放行（含 `numba`、`scipy`）；仍拦截 BSD-4-Clause、GPL/AGPL 等不合规许可证。独立无 torch 环境已验证 GPU 音频特征，尚未完成真权重识别。
-- 可设 `STT_MLX_MODEL` 指向审查通过的本地权重目录或 Hugging Face repo；自动优先有权重且声明 4-bit 的 `~/reachy-mini-cli/models/whisper-large-v3-turbo`，否则由 Hugging Face 下载并缓存 `mlx-community/whisper-large-v3-turbo-q4`。生产证据仍需实麦验证。API Key 只经进程环境输入，不写入文件。
-- P3a 云端默认 `DEEPSEEK_MODEL=deepseek-chat`；实 API 联调确认可用 ID 后可通过环境变量覆盖。用 `httpx[http2]` 复用连接。路由配置：`LLM_MODE=auto|cloud|local`、`CLOUD_FIRST_TOKEN_TIMEOUT=1.5`、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`，时间单位秒。P3c 已接入 `main.py`；`CLOUD_TEMPERATURE=0.65` / `LOCAL_TEMPERATURE=0.5`。缺 `h2` 时降级 HTTP/1.1。`WEB_SEARCH_ENABLED=1` 时仅 `deepseek-chat` 可调用一次搜索（Tavily 优先、无 Key 时不挂载）；3.5 秒、3 条、800 字。
-- 停顿补话：只保留未播原始转写片段（最多 3 段，各自保留 8 秒），拼好后交给新 `turn_id`；进入 `SPEAKING` 或主动打断清空。`VAD_SILENCE_FRAMES=19`（570ms），便于实麦 A/B。
+## 关键运行参数
 
-- P3b：最近 18 轮 + 淘汰轮次的异步滚动摘要 + 空闲 180 秒后更新画像（`~/.reachy-mini/profile.json`，下次启动才加载进固定 System Prompt）。云关闭/冷却 → 跳过后台推理，不占用本地 MLX。`MOTION_TAGS=auto` 默认云开、本地关；`1`／`0` 强制开／关。标签动作绑定音频设备回调的首帧；仅标签或标点不合成，直接触发。P3c 已接线；头部最终合成目标硬限 yaw 6°／pitch 4°／12°/s。三句 A/B 可运行 `for lang in Auto Chinese; do TTS_MIXED_LANGUAGE=$lang python -m scripts.tts_ab; done`，输出到系统临时目录。
+- 路由：`LLM_MODE=auto|cloud|local`；`CLOUD_FIRST_TOKEN_TIMEOUT=3.0`（`tool_calls` delta 也算进度）、`CLOUD_STALL_TIMEOUT=4.5`、`CLOUD_RETRY_AFTER=300`、`CLOUD_RECOVER_AFTER=900`；`CLOUD_TEMPERATURE=0.65`、`LOCAL_TEMPERATURE=0.5`。
+- 失败语义：云失败 + 本地成功 → 粘滞 300s；本地连接失败（`APIConnectionError` 等）→ 不粘滞、不计入冷却、下一轮重试云端；无回复的失败轮清空未播缓冲。
+- 语音：`STT_INITIAL_PROMPT=`（空即不注入，避免指令泄漏）、`VAD_SILENCE_FRAMES=19`、`VAD_MAX_SPEECH_SEC=15`。
+- TTS：`TTS_MODEL_SIZE=0.6b|1.7b`、`TTS_VOICE_MODE=preset|clone`、`TTS_REF_AUDIO`/`TTS_REF_TEXT`（clone 必填）、`TTS_MIXED_LANGUAGE=Auto|Chinese`、`TTS_ZH_TEMPERATURE=0.55`/`TTS_EN_TEMPERATURE=0.5`/`TTS_TOP_P=0.85`/`TTS_REPETITION_PENALTY=1.15`。每轮播完回空闲态调 `mx.clear_cache()`。
+- 停顿补话：只保留未播原始转写片段（≤3 段、各 8s 过期），拼好后交给新 `turn_id`；进入 `SPEAKING` 或主动打断清空。
+- 幻觉过滤：字幕署名（含 `优优独播剧场` / `YoYo Television`）、句首字幕横杠、纯标点整段丢弃。
 
-## M4 16GB 待补基线
+## 端到端基线工具
 
-1. **STT**（语音链路收口后统一上 M4，默认 `mlx_whisper`）：自备 16 kHz 单声道 PCM16 WAV，至少 8 中 / 6 英 / 6 中英混说或混合短口语；JSONL 每行示例 `{"wav":"clips/001.wav","lang":"mixed","text":"帮我 check 一下"}`。路径相对于清单。运行 `python -m scripts.bench_stt corpus.jsonl --engine both`。输出预热后 `t_p50/t_p95`（ms）、CER、英文词 WER（纯中文为 `null`）、语言过滤误杀率（不含普通空转写）。不强制语言提示，按语种分组。
-2. **VAD**：`python scripts/selfcheck.py --vad [--vad-wav speech.wav]` 测离线 ONNX；自定义路径设 `VAD_MODEL`。本机 330ms 实麦偏早；现为 570ms，待复测自然停顿、播报时 12 帧打断及起音完整性。
-3. **对话/语音**：云端和本地分别测 TTFT P50/P95、端到端首声及双语同音色；验证断网切换、恢复和首句后不重说。
-4. **稳态及冷启动**：M4 满栈 600s，记录进程 RSS、整机内存趋势及 Swap 增量；独立无 PyTorch 虚拟环境可启动完整栈。
+```bash
+# 双脑对比（各 3 次；产出 bench_out/probe_cloud.json / probe_local.json）
+python scripts/bench_voice.py --mode local --llm-mode cloud --runs 3 --audio clips/ask_16k.wav
+python scripts/bench_voice.py --mode local --llm-mode local --runs 3 --audio clips/ask_16k.wav
+
+# 满栈浸泡（RSS/Swap/FPS/CPU + 断网切本地再回云）
+python scripts/selfcheck.py --full-stack-seconds 600
+```
+
+`probe_*.json` 记录每次的 `stt_ms`、`ttft_ms`、`e2e_first_sound_ms` 及三者 P50/P95；`soak_600s.json` 记录主进程与 TTS 子进程 RSS 峰值、`sysctl vm.swapusage` 前后差值、视觉 FPS、CPU 峰值与断网演练结果。
+
+## M4 16GB 待补基线（真机空白槽位）
+
+1. **STT 语料**：自备 16 kHz 单声道 PCM16 WAV，≥8 中 / 6 英 / 6 中英混说；JSONL 每行 `{"wav":"clips/001.wav","lang":"mixed","text":"帮我 check 一下"}`，路径相对清单。运行 `python -m scripts.bench_stt corpus.jsonl --engine both`，记录预热后 `t_p50/t_p95`、CER、英文 WER、语言过滤误杀率。
+2. **VAD**：`python scripts/selfcheck.py --vad [--vad-wav speech.wav]`；复测自然停顿、播报期 12 帧打断、起音完整性。
+3. **双脑**：上表 `bench_voice` 两条命令各跑一遍，记录 cloud/local 的 TTFT 与端到端首声 P50/P95，确认断网切换与恢复不重说。
+4. **稳态**：`selfcheck.py --full-stack-seconds 600`，确认无 Swap 持续增长、TTS 子进程 RSS 无爬升、视觉 FPS 与 CPU 达标。
+5. **声纹**：clone 需下载 `Qwen3-TTS-12Hz-*-Base-8bit` 并设 `TTS_MODEL_DIR`；用自录双语音频做 A/B 试听与授权确认。
