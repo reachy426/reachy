@@ -29,24 +29,53 @@ TARGET = {"kick": 0.85, "snare": 0.78, "tom": 0.65, "hat": 0.72}
 MAX_FALSE = 0.08
 
 
+def _read_wav(path: Path) -> np.ndarray:
+    with wave.open(str(path), "rb") as handle:
+        frames = handle.readframes(handle.getnframes())
+        channels, width = handle.getnchannels(), handle.getsampwidth()
+        rate = handle.getframerate()
+    if width != 2:
+        raise SystemExit(f"{path.name} 需要 16-bit PCM")
+    data = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    if channels > 1:
+        data = data.reshape(-1, channels).mean(axis=1)
+    if rate != RATE:  # 线性重采样到 16k，保持与 DSP 一致的 10ms 帧
+        n_out = max(1, int(data.size * RATE / rate))
+        data = np.interp(np.arange(n_out), np.arange(data.size) * rate / RATE, data)
+    return data.astype(np.float32)
+
+
 def _load_stem_dir(folder: Path):
-    """真实分轨：<鼓件>.wav + <鼓件>.txt（每行一个起音秒数，或 "t velocity"）。"""
-    pcm, truth, bpm = None, {}, 120.0
-    for cls in CLASSES:
-        wav, txt = folder / f"{cls}.wav", folder / f"{cls}.txt"
-        if not wav.exists():
-            continue
-        with wave.open(str(wav), "rb") as handle:
-            data = np.frombuffer(handle.readframes(handle.getnframes()), dtype="<i2")
-            pcm = data.astype(np.float32) / 32768.0 if pcm is None else pcm
-        if txt.exists():
+    """真实分轨：<鼓件>.wav 混音 + 可选 backing.wav 干扰 + 可选 drums.mid 真值。
+
+    真值优先级：drums.mid（GM 映射，精确）> <鼓件>.txt（手工标注）。
+    backing.wav 没有对应 .txt，只参与混音，用来验收真实贝司/吉他/人声下的误报率。
+    """
+    tracks = [_read_wav(folder / f"{cls}.wav") for cls in CLASSES if (folder / f"{cls}.wav").exists()]
+    if not tracks:
+        raise SystemExit(f"{folder} 里没有找到 <鼓件>.wav")
+    backing = folder / "backing.wav"
+    if backing.exists():
+        tracks.append(_read_wav(backing) * 1.0)   # 干扰轨：与鼓同响度进入 DSP
+    size = max(track.size for track in tracks)
+    pcm = np.zeros(size, dtype=np.float32)
+    for track in tracks:
+        pcm[:track.size] += track
+    truth: dict[tuple[str, float], float] = {}
+    midi = folder / "drums.mid"
+    if midi.exists():
+        import drum_midi
+        truth = drum_midi.to_truth(drum_midi.parse(midi))
+    else:
+        for cls in CLASSES:
+            txt = folder / f"{cls}.txt"
+            if not txt.exists():
+                continue
             for line in txt.read_text().splitlines():
                 parts = line.split()
                 if parts:
                     truth[(cls, round(float(parts[0]), 3))] = float(parts[1]) if len(parts) > 1 else 1.0
-    if pcm is None:
-        raise SystemExit(f"{folder} 里没有找到 <鼓件>.wav")
-    return pcm, truth, bpm
+    return pcm, truth, 120.0
 
 
 def detect(pcm, bpm: float = 120.0):

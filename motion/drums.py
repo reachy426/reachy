@@ -77,7 +77,7 @@ class DrumEngine:
         self.vetoed = {name: 0 for name in DRUMS}   # 诊断用：被零延迟否决的次数
 
     def _class_peak(self, bands: tuple[int, ...]) -> float:
-        rows = list(self._energy)[-POST_SPAN[1]:]
+        rows = self._frames()[-POST_SPAN[1]:]
         return max((max(row[i] for i in bands) for row in rows), default=0.0)
 
     def _frames(self) -> list[tuple[float, ...]]:
@@ -101,17 +101,17 @@ class DrumEngine:
         """起音后峰值 / 起音前局部基线 → 幅度比 → 0–1，不做归一也不跨频段。"""
         if len(self._energy) < HIST - 1:
             return 0.0
-        rows = list(self._energy)
-        post = max(max(row[i] for i in bands) for row in rows[-POST_SPAN[1]:])
+        post = self._class_peak(bands)
         pre = self._pre_floor(bands)
-        ref = max(self._class_peaks[self._class_of(bands)], default=0.0)
+        history = list(self._class_peaks[self._class_of(bands)])
+        ref = 1.6 * (sorted(history)[len(history) // 2] if history else 0.0)
         if post <= 0.0 or ref <= 1e-9:
             return 0.0
+        # 幅度比对「该类历史中位数」：中位数不随最大击打漂移，0.3–1.0 全程有方差
         value = math.sqrt(max(0.0, post - pre)) / ref
-        if value <= 0.8:            # 线性保留弱击打差别
+        if value <= 0.85:
             return max(0.0, min(1.0, value))
-        # 软压缩：0.8 以上缓慢逼近 1.0，不再硬顶
-        return min(1.0, 0.8 + 0.2 * math.tanh((value - 0.8) / 0.2))
+        return min(1.0, 0.85 + 0.15 * math.tanh((value - 0.85) / 0.15))
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1

@@ -47,6 +47,18 @@ def _hits(wave, genre):
     return out
 
 
+class PriorityTest(unittest.TestCase):
+    def test_tie_break_follows_spec_specificity(self):
+        from motion.drum_profiles import PRIORITY, mother_class
+
+        self.assertEqual(PRIORITY[0], "metal")
+        self.assertEqual(PRIORITY[-1], "pop")
+        # 同票时按 metal > edm > hiphop > funk > rnb > rock > acoustic > pop
+        self.assertEqual(mother_class(["rock", "funk"]), "funk")
+        self.assertEqual(mother_class(["soul", "rock"]), "rnb")   # 同长度 4 → rnb 优先
+        self.assertEqual(mother_class(["edm", "rap"]), "edm")     # 同长度 3 → edm 优先
+
+
 class MotherClassTest(unittest.TestCase):
     def test_spotify_micro_genres_collapse_to_eight_classes(self):
         cases = (

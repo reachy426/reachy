@@ -13,7 +13,7 @@ from pathlib import Path
 
 PATH = Path(os.path.expanduser(
     os.getenv("ARTIST_GENRE_CACHE", "~/.reachy-mini/artist_genres_cache.json")))
-TTL = 14 * 86400.0
+TTL = 30 * 86400.0          # Spotify 歌单风格变化慢，30 天足够
 _LOADED: dict[str, dict] | None = None
 
 

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 CHANNELS = ("kick", "kick_click", "tom", "snare_body", "snare_snap", "hihat")
 DEFAULT = "pop"
+# 同票时的特异性顺序（spec §6.4）：越靠前越具体，平票时优先
+PRIORITY = ("metal", "edm", "hiphop", "funk", "rnb", "rock", "acoustic", "pop")
 
 
 @dataclass(frozen=True)
@@ -102,7 +104,7 @@ PRESET_CLASS: dict[str, str] = {
 
 
 def mother_class(genres) -> str:
-    """微流派列表 → 8 大母类；最长关键词命中优先，全不中给 pop。"""
+    """微流派列表 → 8 大母类；最长关键词优先，同票按 metal>edm>hiphop>…>pop。"""
     votes: dict[str, int] = {}
     for raw in genres or ():
         genre = str(raw).strip().lower()
@@ -112,7 +114,9 @@ def mother_class(genres) -> str:
                 best, size = name, len(word)
         if best:
             votes[best] = votes.get(best, 0) + size
-    return max(votes, key=lambda k: votes[k]) if votes else DEFAULT
+    if not votes:
+        return DEFAULT
+    return max(votes, key=lambda key: (votes[key], -PRIORITY.index(key)))
 
 
 def profile_for(genre: str | None) -> Profile:
