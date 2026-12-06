@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
+
+from motion.mood_pool import pick_heard
 
 _ROOT = Path(__file__).parent
 EMOTIONS = {row["name"]: row for row in json.loads((_ROOT / "emotions.json").read_text())}
@@ -16,10 +19,9 @@ TAG_MOVE = {
     "surprise": "surprised1", "think": "thoughtful1", "shy": "shy1",
     "curious": "curious1", "doze": "tired1", "perk": "enthusiastic1", "tilt": "attentive1",
 }
-HEARD_MOVE = {
-    "happy": "cheerful1", "sad": "sad1", "angry": "rage1", "fearful": "fear1",
-    "disgusted": "disgusted1", "surprised": "surprised1",
-}
+# SenseVoice 情绪 → 候选池（随机取，规则见 motion/mood_pool.py）
+HEARD_MOVE = {emotion: True for emotion in
+              ("happy", "sad", "angry", "fearful", "disgusted", "surprised", "neutral")}
 
 
 def catalog_tag(text: str) -> tuple[str, str] | None:
@@ -40,6 +42,8 @@ class MovePlayer:
     def __init__(self) -> None:
         self._want: tuple[str, str] | None = None
         self._active = None
+        self._rng = random.Random(11)
+        self._heard_last: str | None = None
         self._cache: dict[tuple[str, str], object] = {}
 
     def request(self, kind: str, name: str, *, replace: bool = False) -> bool:
@@ -60,8 +64,14 @@ class MovePlayer:
         self._want = self._active = None
 
     def request_heard(self, emotion: str | None) -> bool:
-        name = HEARD_MOVE.get(emotion or "")
-        return bool(name) and self.request("emotions", name)
+        """听到的情绪：同类候选里随机挑一条，避开上次那条。"""
+        if (emotion or "") not in HEARD_MOVE:
+            return False
+        name = pick_heard(emotion, self._rng, self._heard_last)
+        if not name or not self.request("emotions", name):
+            return False
+        self._heard_last = name
+        return True
 
     def _load(self, kind: str, name: str):
         key = (kind, name)
