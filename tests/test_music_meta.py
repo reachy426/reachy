@@ -97,6 +97,25 @@ class AppleScriptFailureTest(unittest.TestCase):
         self.assertEqual((playback.name, playback.is_playing), ("Song", True))
 
 
+class SpotifyConnectedLogTest(unittest.TestCase):
+    def test_connected_line_printed_once_with_volume(self):
+        raw = {"is_playing": True, "volume": 42, "name": "Song", "artist": "Artist",
+               "album": "Album", "track_id": "t1", "kind": "track"}
+        api = mock.Mock()
+        api.currently_playing.return_value = raw
+        api.artist_genres.return_value = ["funk"]
+        from music.metadata import SpotifySource
+
+        source = SpotifySource(api)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            source.poll()
+            source.poll()
+        text = buffer.getvalue()
+        self.assertEqual(text.count("[META] Spotify Web API 已连接"), 1)
+        self.assertIn("vol=42%", text)
+
+
 class _Web:
     def __init__(self, fail=True):
         self.fail = fail

@@ -1,8 +1,4 @@
-"""music/director.py — 主线程唯一决策点（纯逻辑，无 I/O）。
-
-曲目身份 → 每曲锁定一次曲风 → 播放/暂停映射音乐模式 → 换歌脉冲。
-用户 stop（口语/手势）优先级最高：block 后不再自动进入，直到新曲或手动开启。
-"""
+"""music/director.py — 主线程唯一决策：曲目身份、曲风、播放态（纯逻辑）。"""
 
 from __future__ import annotations
 
@@ -11,7 +7,7 @@ from dataclasses import dataclass
 
 from music.classifier import classify_dsp, classify_genres
 from music.metadata import Playback
-from music.presets import DEFAULT_PRESET, next_name
+from music.presets import DEFAULT_PRESET
 
 PULSE_SEC = 1.2
 PULSE_RISE = 0.25
@@ -30,8 +26,8 @@ class Decision:
     track: str = ""
     blocked: bool = False
     kind: str = "track"
-    groove: bool = True     # False=播客/广告：只静音陪伴，不律动
-    arc: float = 1.0        # 前奏渐强 / 尾奏渐收
+    groove: bool = True
+    arc: float = 1.0
 
 
 def arc_gain(progress_ms: int, duration_ms: int, intro_ms: int = 12_000,
@@ -57,7 +53,6 @@ class Director:
                  classify_max: float = CLASSIFY_MAX) -> None:
         self.classify_wait = classify_wait
         self.classify_max = classify_max
-        self._user_stopped = False
         self._track = ""
         self._started = 0.0
         self._preset: str | None = None
@@ -67,19 +62,17 @@ class Director:
 
     @property
     def blocked(self) -> bool:
-        return self._user_stopped
+        return False
 
     def block(self) -> None:
-        """用户 stop（口语/手势）：锁定退出，直到明确要求或停止后重新播放。"""
-        self._user_stopped = True
-
-    user_stop = block
+        return None
 
     def unblock(self) -> None:
-        self._user_stopped = False
+        return None
 
     def rotate_preset(self) -> str:
-        """手动「换个动作」：轮切下一套曲风，并锁定在当前曲目。"""
+        from music.presets import next_name
+
         self._preset = next_name(self._preset)
         return self._preset
 
@@ -96,10 +89,9 @@ class Director:
         pulse = self._pulse(now)
         if playback is None:  # 未知：不伪造暂停，交给麦克风两级逻辑
             return Decision(self._preset or DEFAULT_PRESET, None,
-                            bool(features and features.paused), pulse, self._track,
-                            self._user_stopped)
+                            bool(features and features.paused), pulse, self._track, False)
         key = track_key(playback)
-        if key != self._track:  # 新曲：一次脉冲 + 解锁 + 重评曲风
+        if key != self._track:  # 新曲：一次脉冲 + 重评曲风
             self._track, self._started = key, now
             self._preset = None
             self._kind = ""
@@ -114,13 +106,9 @@ class Director:
                 print("[META] 播客模式：静音陪伴", flush=True)
             elif kind == "ad":
                 print("[META] 广告中：暂停律动", flush=True)
-        if not playback.is_playing:
-            self._user_stopped = False  # 停止后重新播放视为新会话
-        if self._user_stopped:
-            self._last_mode = False
-            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, True,
-                            kind, groove, arc)
-        if not playback.is_playing:
+        # 只要没暂停、音量不为 0，就默认音乐模式
+        playing = playback.is_playing and (playback.volume is None or playback.volume > 0)
+        if not playing:
             self._last_mode = False
             return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, False,
                             kind, groove, arc)

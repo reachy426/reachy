@@ -22,6 +22,9 @@ WINDOW_SEC, MIN_SEC, GRID = 8.0, 4.0, 0.03
 MIN_BPM, MAX_BPM, CONF_GATE, FALLBACK_BPM = 65.0, 160.0, 0.4, 95.0
 AMP_YAW, TRANSIENT_PITCH, TRANSIENT_ANTENNA, TRANSIENT_GAIN = (
     math.radians(4.0), math.radians(3.5), math.radians(5.0), 90.0)
+KICK_THRESHOLD, SNARE_THRESHOLD, HIT_REFRACTORY = 0.5, 0.5, 0.22
+KICK_PITCH, KICK_ANTENNA = math.radians(7.0), math.radians(9.0)
+SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(7.0), math.radians(5.0), math.radians(8.0)
 STATUS_INTERVAL = 2.5
 
 
@@ -43,7 +46,9 @@ class Groove:
         self.prior_bpm: float | None = None
         self._accent_at = -1e9
         self._accent_beat = -10**6
-        self._snare_at = -1e9  # 首次不受“跨 4 拍”限制
+        self._kick_at = -1e9
+        self._snare_at = -1e9
+        self._body_at = -1e9  # 首次不受“跨 4 拍”限制
         self._phase = 0.0
         self._last_peak = -1e9
         self._active_since = 0.0
@@ -150,50 +155,45 @@ class Groove:
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension)) * macro
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
-        accent_scale = self._accent_scale(t, bpm, style, transient, macro, features.snare)
-        boost = max(0.0, accent_scale - 0.2) * transient  # 重拍额外摆幅
         rad = math.radians
+        hits_on = (config.music_snare_accent_enabled and style.low > 0
+                   and style.accent_beats > 0)
+        kick = features.kick if (hits_on and t - self._kick_at >= HIT_REFRACTORY) else 0.0
+        if kick >= KICK_THRESHOLD:
+            self._kick_at, self._body_at = t, t
+        else:
+            kick = 0.0
+        snare = features.snare if (hits_on and t - self._snare_at >= HIT_REFRACTORY) else 0.0
+        if snare >= SNARE_THRESHOLD:
+            self._snare_at = t
+        else:
+            snare = 0.0
         level = amp * max(0.0, gain)
         pitch = (rad(style.pitch) * level * math.sin(beat)
-                 + TRANSIENT_PITCH * style.low * transient * gain * accent_scale
-                 + rad(style.pitch_offset) * macro)
-        yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2) + rad(3.0) * boost
-        roll = (rad(style.roll) * level * math.sin(beat / 4) + rad(style.roll_offset) * macro
-                + rad(3.0) * boost)
+                 + TRANSIENT_PITCH * style.low * transient * gain
+                 + KICK_PITCH * kick + rad(style.pitch_offset) * macro)
+        yaw = (AMP_YAW * level * math.sin(beat / 2 + math.pi / 2)
+               + SNARE_YAW * snare)
+        roll = (rad(style.roll) * level * math.sin(beat / 4)
+                + rad(style.roll_offset) * macro + SNARE_ROLL * snare)
         base = rad(style.antenna) * level * math.sin(beat) + rad(ANTENNA_GRAVITY_OFFSET_DEG)
-        shake = TRANSIENT_ANTENNA * style.low * transient * gain * accent_scale
-        cap = min(math.radians(13), math.radians(max(1.0, pitch_cap)))
+        shake = (TRANSIENT_ANTENNA * style.low * transient * gain
+                 + KICK_ANTENNA * kick + SNARE_ANTENNA * snare)
+        cap = min(math.radians(20), math.radians(max(1.0, pitch_cap)))
         right = base + shake
         left = base + shake if style.antenna_phase else base - shake
-        antenna_cap = math.radians(30)
+        antenna_cap = math.radians(35)
         return (max(-cap, min(cap, pitch)), yaw,
-                max(-math.radians(9), min(math.radians(9), roll)),
+                max(-math.radians(15), min(math.radians(15), roll)),
                 max(-antenna_cap, min(antenna_cap, right)),
                 max(-antenna_cap, min(antenna_cap, left)))
 
-    def _accent_scale(self, t: float, bpm: float, style: Preset,
-                      transient: float, macro: float, snare: float = 0.0) -> float:
-        """4/4 小节重拍（第 1/3 拍）+ 冷却（≥1.8s 且跨 4 拍）才放大一次。"""
-        if style.accent_beats <= 0 or style.low <= 0 or style.accent_gain <= 0:
-            return 0.0  # ambient 等：禁用瞬态
-        if transient <= 0:
-            return 0.2
-        beat_index = int((t + self._phase) * bpm / 60.0)
-        on_bar = (beat_index % max(1, style.accent_beats)) in style.accent_bar_beats
-        cooled = (t - self._accent_at) >= max(1.8, style.accent_cooldown_sec)
-        if (cooled and on_bar and macro >= style.accent_min_energy
-                and beat_index - self._accent_beat >= 4):
-            self._accent_at, self._accent_beat = t, beat_index
-            return style.accent_gain
-        # 军鼓：独立突刺，共用冷却/上限，避免 2/4 拍连发
-        snare_ok = (config.music_snare_accent_enabled and snare >= 0.5
-                    and style.low > 0 and style.accent_beats > 0
-                    and t - self._accent_at >= max(1.8, style.accent_cooldown_sec)
-                    and t - self._snare_at >= config.music_snare_cooldown_sec)
-        if snare_ok:
-            self._snare_at = self._accent_at = t
-            return style.accent_gain
-        return 0.2
+    def body_offset(self, t: float, style: Preset | str | None = None) -> float:
+        """底鼓重拍带动机身扭动，指数衰减回正（军鼓不扭机身）。"""
+        rad = math.radians
+        preset = style if isinstance(style, Preset) else get(style)
+        energy = math.exp(-(t - self._body_at) / 0.35) if t >= self._body_at else 0.0
+        return rad(preset.body_yaw * 1.8) * energy * math.sin(2 * math.pi * 0.5 * t)
 
     def status_line(self, features: Features) -> str:
         label = f"锁拍 ~{self.bpm:.0f} BPM" if self.locked else "瞬态/保底"

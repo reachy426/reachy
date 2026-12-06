@@ -44,6 +44,7 @@ class SpotifySource:
     def __init__(self, api) -> None:
         self.api = api
         self._warned = False
+        self._connected = False
 
     def poll(self) -> Playback | None:
         try:
@@ -57,6 +58,11 @@ class SpotifySource:
             raise
         if raw is None:
             return None
+        if not self._connected:
+            self._connected = True
+            print(f"[META] Spotify Web API 已连接：{raw.get('name') or '-'} "
+                  f"({'playing' if raw.get('is_playing') else 'paused'}, "
+                  f"vol={raw.get('volume') if raw.get('volume') is not None else '?'}%)", flush=True)
         genres = self.api.artist_genres(raw.get("artist_id", ""))
         return Playback(name=raw["name"], artist=raw["artist"], album=raw["album"],
                         is_playing=raw["is_playing"], track_id=raw["track_id"],

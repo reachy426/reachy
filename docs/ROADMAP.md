@@ -85,7 +85,8 @@ VLM_ENABLED=1
 - **AppleScript 健壮性**：脚本用非保留变量名（`state_text` 等）并逐字段 try，`osacompile` 真机语法校验进 CI；`SPOTIFY_CLIENT_ID` 已配但缺 token/刷新失败时首次提示 `[META] Spotify Web API 未授权（请先运行 python -m music.spotify），已降级 AppleScript`。自相关所有下标经 `_at()` 钳位，任意缓冲长度不越界。
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。
 - **顺滑轮询**：`PlaybackWorker` 按 `is_playing` 动态间隔——暂停/停止退避到 `METADATA_PAUSED_POLL_SEC`（默认 8s），检测到播放或 `request_refresh()`（搜歌/切歌/调音量后）立即回到 `METADATA_POLL_SEC`（3s）；Web API 超时/SSL 异常按 15s 短退避并降级 AppleScript，不打断交互。
-- **类 Siri 降音**：用户开口且正在播放时按 `MUSIC_DUCK_ON_SPEECH`（默认开）执行 `MUSIC_SPEECH_ACTION`（`duck` 降到 `MUSIC_DUCK_RATIO` 或 `pause`）；本轮若执行了切歌/暂停/调音量等控制则尊重新状态，否则在 `turn` 结束后恢复原音量/继续播放。全部走后台线程，不阻塞 VAD/TTS。
+- **开口降音已移除**：实测反复压低/静音，已删除 ducking 链路；改为听歌模式内直接执行切歌/暂停/继续/音量的本地词汇库（见下）。
+- **听歌控制词汇库**（本地直执，不等 LLM）：`下一首/下一曲/换一首/切歌/跳过`、`上一首/前一首/回上一首`、`暂停/停一下/安静一下`、`继续/接着放/恢复播放`、`大点声/小声点`（±20%）、`音量N`、`停止音乐/别放了/关掉音乐`（退出并暂停）、`退出听歌/别动了`（仅退出）；其余判为歌词丢弃，问句/唤醒词退出后交 LLM。
 - **播放控制工具**：`next_track`、`previous_track`、`pause_playback`、`resume_playback`、`set_volume` 与 `play_spotify_track` 并列；Web API 优先（401 刷新、404 选设备重试一次，`user-modify-playback-state` scope），无 token/设备时 AppleScript 兜底并如实报错，不编造成功。
 - **语音点播**：Tool `play_spotify_track(query, artist?)` 走 Web API `/search`（track limit 1，带 artist 优先精确匹配，搜不到退回宽搜）→ `PUT /me/player/play`；404 无活跃设备时读 `/me/player/devices` 选设备重试一次；401 复用 token 刷新重试；结果字符串交给 LLM 播报（不编造播放）。无 `SPOTIFY_CLIENT_ID`/token 时用 AppleScript 打开 `spotify:search:` 并明确提示需授权，绝不假成功。工具在 `asyncio.to_thread` 执行，不阻塞 50Hz 循环；播放后由 3s 元数据轮询联动进入听歌模式。需重新授权以获取 `user-modify-playback-state`。
 - **手势诊断**：`robot/eyes.py` 启动打印 `[GESTURE] 手势检测已启用/未启用（VISION_GESTURES_ENABLED=0）`；相机不可用时 main 打印 `[GESTURE] 相机不可用，手势链路未生效`；每次真实触发打 `[GESTURE] 触发 stop/wave/thumbs_up`。

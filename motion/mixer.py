@@ -28,11 +28,11 @@ _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
 _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
 # 音乐态放开到自然舒展的幅度（仍低于硬件物理上限，颈部线束另有 60° 约束）
-_MUSIC_PITCH_CAP = math.radians(18.0)
-_MUSIC_PULSE_PITCH_CAP = math.radians(20.0)  # 4/4 重拍可短时触及物理上限
+_MUSIC_PITCH_CAP = math.radians(20.0)  # 音乐态放开到物理上限
+_MUSIC_PULSE_PITCH_CAP = math.radians(20.0)
 _MUSIC_ROLL_CAP = math.radians(15.0)
 _MUSIC_YAW_CAP = math.radians(15.0)
-_MUSIC_RATE = math.radians(40.0)       # 非音乐态仍 12°/s
+_MUSIC_RATE = math.radians(45.0)       # 非音乐态仍 12°/s
 
 
 class MotionMixer:

@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from config import config
 from music import player_api, player_control
 
 
@@ -124,4 +123,3 @@ class ToolDispatchTest(unittest.IsolatedAsyncioTestCase):
 class RefreshWiringTest(unittest.TestCase):
     def test_play_track_uses_api_module(self):
         self.assertTrue(callable(player_api.search))
-        self.assertEqual(config.music_speech_action in ("duck", "pause"), True)

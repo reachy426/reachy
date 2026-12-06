@@ -53,6 +53,9 @@ class MusicRuntime:
 
     def __init__(self) -> None:
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
+        if api is None:
+            print("[META] 未配置 SPOTIFY_CLIENT_ID：Spotify 控制降级 AppleScript；"
+                  "听歌模式仍按本机播放状态自动进入", flush=True)
         self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm,
                                      interval_fn=self._poll_interval,
                                      genre_lookup=genre_lookup)
@@ -100,8 +103,11 @@ class MusicRuntime:
             return config.metadata_paused_poll_sec
         return config.metadata_poll_sec
 
-    def _apply_mode(self, decision, now: float) -> None:
+    def _apply_mode(self, decision, now: float, playback=None) -> None:
         if decision.music_mode is True and not music.enabled:
+            volume = getattr(playback, "volume", None)
+            print(f"[MUSIC] 播放器在播放（音量={volume if volume is not None else '未知'}%），"
+                  "自动进入音乐模式", flush=True)
             music.enter(now)
         elif decision.music_mode is False and music.enabled:
             music.exit("播放器暂停" if decision.paused else "播放器停止")
@@ -123,7 +129,7 @@ class MusicRuntime:
         decision = director.tick(playback, features, now, bpm=groove.bpm,
                                  low_ratio=min(1.0, float(features.low_flux) * 20.0) if features else 0.0)
         self.pulse = decision.pulse
-        self._apply_mode(decision, now)
+        self._apply_mode(decision, now, playback)
         self._track_meta(playback)
         self._update_mic_music(playback, features, groove, now)
         if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
@@ -143,6 +149,8 @@ class MusicRuntime:
             beat = (beat[0] + math.radians(2.0) * decision.pulse, *beat[1:])
         body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
                 * 0.5 * gain * decision.arc)
+        if active and groove.active:
+            body += groove.body_offset(t, preset) * gain
         status = ""
         if now >= self._next_status:
             status = format_status(decision.preset, decision.track, bpm, groove, features,

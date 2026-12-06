@@ -158,7 +158,7 @@ class GrooveMixTest(unittest.TestCase):
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
             self.assertLessEqual(abs(yaw), 15.0 + 1e-6)
             self.assertLessEqual(abs(pitch), 20.0 + 1e-6)
-            self.assertLessEqual(math.dist(last, (yaw, pitch)), 40.0 * dt + 1e-6)
+            self.assertLessEqual(math.dist(last, (yaw, pitch)), 45.0 * dt + 1e-6)
             last = (yaw, pitch)
         self.assertGreater(last[1], 4.0)
 

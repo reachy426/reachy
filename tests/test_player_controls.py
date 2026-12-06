@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from music import duck, player_api, player_control
+from music import player_api, player_control
 
 
 class _Api:
@@ -41,12 +41,11 @@ class ControlMessageTest(unittest.TestCase):
         }
         for name, (fn, expected) in cases.items():
             with self.subTest(action=name):
-                duck.reset()
                 with patch("music.player_api.api", return_value=_Api([(204, {})])), \
                         patch("music.player_control.request_refresh"):
                     result = player_control._run(expected.split("成功")[0], fn)
                 self.assertEqual(result, expected)
-                self.assertTrue(duck.snapshot()["controlled"])
+                self.assertTrue(result.endswith("成功。"))
 
     def test_set_volume_clamps_and_validates(self):
         api = _Api([(204, {})])

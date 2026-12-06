@@ -13,8 +13,9 @@ from music.metadata import Playback
 from music.presets import NECK_LIMIT, ORDER, PRESETS, clamp_neck
 
 
-def _play(name="Song", playing=True, track_id="t1", genres=()):
-    return Playback(name, "Artist", "Album", playing, track_id=track_id, genres=tuple(genres))
+def _play(name="Song", playing=True, track_id="t1", genres=(), volume=60):
+    return Playback(name, "Artist", "Album", playing, track_id=track_id,
+                    genres=tuple(genres), volume=volume)
 
 
 class PresetTest(unittest.TestCase):
@@ -105,19 +106,12 @@ class DirectorTest(unittest.TestCase):
         self.assertTrue(unknown_paused.paused)
         self.assertIsNone(unknown_paused.music_mode)
 
-    def test_user_stop_blocks_across_tracks_until_explicit_enter(self):
+    def test_playing_defaults_to_music_mode_with_volume_zero_guard(self):
         director = Director()
-        director.tick(_play(), None, 0.0)
-        director.user_stop()
-        blocked = director.tick(_play(), None, 1.0)
-        self.assertFalse(blocked.music_mode)
-        self.assertTrue(blocked.blocked)
-        nxt = director.tick(_play(track_id="t9"), None, 3.0)
-        self.assertFalse(nxt.music_mode)  # 换歌也不回拉
-        paused = director.tick(_play(playing=False), None, 4.0)
-        self.assertFalse(paused.blocked)  # 停止后锁解除
-        resumed = director.tick(_play(track_id="t9"), None, 5.0)
-        self.assertTrue(resumed.music_mode)  # 重新播放视为新会话
+        self.assertTrue(director.tick(_play(track_id="v1"), None, 0.0).music_mode)
+        self.assertFalse(director.tick(_play(playing=False), None, 1.0).music_mode)
+        self.assertFalse(director.tick(_play(volume=0), None, 2.0).music_mode)
+        self.assertTrue(director.tick(_play(volume=0), None, 2.5).music_mode is False)
 
     def test_dsp_classification_after_wait(self):
         director = Director(classify_wait=0.5, classify_max=0.8)

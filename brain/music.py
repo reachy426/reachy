@@ -21,6 +21,15 @@ _ENTER = re.compile(r"(放|播|听).{0,4}(歌|音乐|曲)|跟着.{0,4}(音乐|�
 _NEGATIVE = re.compile(r"别|不要|停止|停下|退出|关闭|不听")
 _SWITCH = re.compile(r"换(一个|个|种)?(动作|风格|跳法|姿势)")
 _STOP = re.compile(r"停止音乐|停止播放|别放了|关掉音乐|关音乐|停止唱歌|关掉歌")
+ACTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("next", re.compile(r"下一首|下一曲|换一首|切歌|跳过|next")),
+    ("previous", re.compile(r"上一首|前一首|回上一首|previous")),
+    ("pause", re.compile(r"暂停|先停一下|停一下|安静一下")),
+    ("resume", re.compile(r"继续|接着放|恢复播放|继续播放")),
+    ("volume_up", re.compile(r"大点声|大声点|音量大|音量加|声音大")),
+    ("volume_down", re.compile(r"小点声|小声点|音量小|音量减|声音小")),
+)
+_VOLUME_SET = re.compile(r"音量(?:调到|设到|到)?\s*(\d{1,3})")
 _CONTROL = re.compile(r"暂停|继续|下一首|上一首|切歌|音量|声音|大点声|小点声|"
                       r"退出|关闭音乐|别唱|聊天|聊聊天|聊会天")
 _QUESTION = re.compile(r"[？?]|吗|呢|什么|怎么|为什么|哪|谁|几点|多少|能不能|可以帮")
@@ -57,19 +66,21 @@ class MusicMode:
         print(f"[MUSIC] 退出听歌模式（{reason}）", flush=True)
 
     def exit_by_user(self, reason: str) -> None:
-        """用户主动退出：同时锁住 director，避免下一秒被元数据拉回听歌模式。"""
-        from music.director import director
-
-        director.user_stop()
         self.exit(reason)
 
     def classify(self, text: str) -> str:
-        """听歌模式下的文本判决：lyrics / switch / stop / exit / pass。"""
+        """听歌模式判决：lyrics / switch / stop / exit / next / previous /
+        pause / resume / volume_up / volume_down / volume_set:<n>。"""
         folded = text.casefold().replace(" ", "")
         if _SWITCH.search(folded):
             return "switch"
+        if match := _VOLUME_SET.search(folded):
+            return f"volume_set:{max(0, min(100, int(match.group(1))))}"
         if _STOP.search(folded):
             return "stop"
+        for action, pattern in ACTIONS:
+            if pattern.search(folded):
+                return action
         if self.wake_word(text) or _CONTROL.search(folded) or _QUESTION.search(folded):
             return "exit"
         return "lyrics"

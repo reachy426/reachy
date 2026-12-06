@@ -8,7 +8,6 @@ import time
 from brain.dialogue_log import append_turn
 from brain.runtime import SPEAK_HANGOVER, State
 from brain.speak import stream_speak
-from music import duck
 
 
 async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> None:
@@ -53,4 +52,3 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
         print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())}",
               flush=True)
         print(f"[REPLY] {' '.join(reply.splitlines()) or '（无回复）'}", flush=True)
-        await asyncio.to_thread(duck.restore_after_turn)  # 普通问答后恢复开口前音量

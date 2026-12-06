@@ -1,11 +1,11 @@
-"""music/player_control.py — 语音点播/播放控制工具 + 开口降音恢复逻辑。"""
+"""music/player_control.py — 语音点播与播放控制工具（无开口降音）。"""
 
 from __future__ import annotations
 
 import subprocess
 import urllib.parse
 
-from music import duck, player_api
+from music import player_api
 from music.metadata import request_refresh
 from music.spotify import SpotifyError
 
@@ -17,11 +17,14 @@ PLAY_TRACK = {"type": "function", "function": {
                                   "artist": {"type": "string", "maxLength": 80}},
                    "required": ["query"], "additionalProperties": False},
 }}
+
+
 def _tool(name: str, description: str, properties: dict | None = None, required=()) -> dict:
     return {"type": "function", "function": {
         "name": name, "description": description,
         "parameters": {"type": "object", "properties": properties or {},
-                       "required": list(required), "additionalProperties": False}}}
+                       "required": list(required), "additionalProperties": False},
+    }}
 
 
 NEXT_TRACK = _tool("next_track", "切到下一首。")
@@ -35,6 +38,7 @@ CONTROL_PROMPT = ("用户要切歌/暂停/继续/调音量时分别调用 next_t
                   "pause_playback、resume_playback、set_volume；结果以工具返回为准，不要编造。")
 PLAY_PROMPT = ("用户想听某首歌或某位歌手时调用 play_spotify_track（query=歌名，artist 可选）；"
                "播放结果以工具返回为准，不要编造已播放。")
+
 
 def _no_api_message(action: str) -> str:
     return (f"未配置 Spotify Web API 授权，无法{action}；请配置 SPOTIFY_CLIENT_ID 并运行 "
@@ -59,7 +63,6 @@ def _run(action: str, fn) -> str:
         return f"{action}失败：{exc}"
     if status not in (200, 202, 204):
         return _status_message(status, action)
-    duck.control_mark()
     request_refresh()
     return f"{action}成功。"
 
@@ -88,7 +91,6 @@ def set_volume(volume: int) -> str:
     api = player_api.api()
     if api is None:
         if player_api.applescript_volume(percent):
-            duck.control_mark()
             request_refresh()
             return f"音量已设为 {percent}%。"
         return _no_api_message("调整音量")
@@ -98,9 +100,15 @@ def set_volume(volume: int) -> str:
         return f"调整音量失败：{exc}"
     if status not in (200, 202, 204):
         return _status_message(status, "调整音量")
-    duck.control_mark()
     request_refresh()
     return f"音量已设为 {percent}%。"
+
+
+def adjust_volume(delta: int) -> str:
+    """相对调音量：读当前音量后 ±delta，用于「大点声/小点声」。"""
+    now = player_api.now_playing(player_api.api())
+    current = int(now["volume"]) if now and now.get("volume") is not None else 50
+    return set_volume(max(0, min(100, current + int(delta))))
 
 
 def play_track(query: str, artist: str | None = None) -> str:
@@ -127,11 +135,5 @@ def play_track(query: str, artist: str | None = None) -> str:
             return _status_message(status, "播放")
     except (SpotifyError, PermissionError) as exc:
         return f"Spotify 暂时不可用：{exc}"
-    duck.control_mark()
     request_refresh()
     return f"已开始播放《{found['name']}》 - {found['artist']}"
-
-
-# 兼容旧 import：实际状态在 music.duck
-duck_on_speech = duck.duck_on_speech
-restore_after_turn = duck.restore_after_turn

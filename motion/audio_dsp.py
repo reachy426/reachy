@@ -38,6 +38,7 @@ class Features:
     tension: float
     paused: bool
     snare: float = 0.0          # 军鼓瞬态强度 0–1（高频突刺 vs 慢基线）
+    kick: float = 0.0           # 底鼓瞬态强度 0–1（低频突刺 vs 慢基线）
 
 
 def _band_bins(lo: float, hi: float) -> tuple[int, int]:
@@ -59,6 +60,7 @@ class AudioDsp:
         self._env = 0.0
         self._snare_env = 0.0
         self._snare_base = 0.0
+        self._kick_base = 0.0
         self._seq = 0
         self._agc: deque[float] = deque(maxlen=AGC_MAX)
         self._last_loud = 0.0
@@ -86,13 +88,18 @@ class AudioDsp:
         snare = 0.0
         if level >= SILENT_FLOOR and ratio > SNARE_RATIO_BASE:
             snare = min(1.0, (ratio - SNARE_RATIO_BASE) / 3.0)
+        self._kick_base += SNARE_BASELINE * (self._env - self._kick_base)
+        kick_ratio = self._env / max(1e-6, self._kick_base)
+        kick = 0.0
+        if level >= SILENT_FLOOR and kick_ratio > SNARE_RATIO_BASE:
+            kick = min(1.0, (kick_ratio - SNARE_RATIO_BASE) / 3.0)
         self._agc.append(level)
         reference = float(np.percentile(np.asarray(self._agc), 90)) if self._agc else 0.0
         tension = min(2.0, level / max(SILENT_FLOOR, reference))
         if level >= SILENT_FLOOR:
             self._last_loud = now
         self._last = Features(self._seq, level, self._env, tension,
-                              (now - self._last_loud) >= PAUSE_SEC, snare)
+                              (now - self._last_loud) >= PAUSE_SEC, snare, kick)
         return self._last
 
     def configure(self, low_band: tuple[float, float]) -> None:
