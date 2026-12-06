@@ -1,4 +1,4 @@
-"""scripts/eval_drums.py — 离线鼓件评测：F1@±30ms、FP、逐类 velocity r、延迟、Stewart。
+"""scripts/eval_drums.py — 离线鼓件评测：F1@±30ms、真实未匹配 FP、逐类 velocity r、延迟。
 
   python scripts/eval_drums.py --stems DIR --genre edm [--no-backing] [--json]
 """
@@ -20,11 +20,9 @@ from motion.drums import DrumEngine
 from motion.safety import soft_knee, stewart_clamp
 from music.budget import BUDGET
 
-FRAME = 160
-TOL = 0.030
+FRAME, TOL = 160, 0.030
 TARGET = {"kick": 0.85, "snare": 0.78, "tom": 0.65, "hat": 0.72}
-MAX_FALSE = 0.08
-
+MAX_FALSE = 0.08  # 真实未匹配误报上限
 
 def _read_wav(path: Path) -> np.ndarray:
     with wave.open(str(path), "rb") as handle:
@@ -91,7 +89,7 @@ def detect(pcm, bpm: float = 120.0, genre: str = "pop"):
     return hits
 
 def _match(hits, truth, cls: str):
-    """单类 1-to-1 最优匹配：按时间差全局升序配对（与同类真值独立，互不影响）。"""
+    """单类 1-to-1 最优匹配：按时间差全局升序配对，返回未匹配检出数供 FP 统计。"""
     detected = [(t, v) for name, t, v in hits if name == cls]
     expected = [t for (name, t) in truth if name == cls]
     used: set[int] = set()
@@ -109,12 +107,12 @@ def _match(hits, truth, cls: str):
         tp += 1
         latency.append(abs(detected[j][0] - expected[i]))
         pairs.append((truth[(cls, expected[i])], detected[j][1]))
-    fp = len(detected) - len(used)
+    fp = len(detected) - len(used)     # 该类真实未命中真值的误报
     fn = len(expected) - tp
     precision = tp / max(1, tp + fp)
     recall = tp / max(1, tp + fn)
     f1 = 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
-    return f1, precision, recall, latency, pairs
+    return f1, precision, recall, latency, pairs, fp
 
 
 def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
@@ -122,16 +120,18 @@ def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
     report: dict[str, dict] = {}
     pairs: list[tuple[float, float]] = []
     per_class_pairs: dict[str, list[tuple[float, float]]] = {c: [] for c in CLASSES}
+    unmatched = 0
     for cls in CLASSES:
-        f1, precision, recall, latency, cls_pairs = _match(hits, truth, cls)
+        f1, precision, recall, latency, cls_pairs, cls_fp = _match(hits, truth, cls)
+        unmatched += cls_fp
         pairs.extend(cls_pairs)
         per_class_pairs[cls].extend(cls_pairs)
         report[cls] = {"f1": round(f1, 3), "precision": round(precision, 3),
                        "recall": round(recall, 3),
                        "latency_ms": round(1000 * float(np.median(latency)) if latency else 0.0, 1)}
     expected = len(truth)
-    false_rate = (len(hits) - sum(1 for name, _t in truth if name in CLASSES)) / max(1, expected) \
-        if expected else 0.0
+    # 真实误报率：4 类未匹配任何真值的检出总数 / 真值总数（不再截断相减）
+    false_rate = unmatched / max(1, expected)
     r = 0.0
     if len(pairs) >= 3:
         xs, ys = zip(*pairs)
@@ -153,7 +153,7 @@ def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
 
 
 def stewart_violations() -> int:
-    """满幅打击经过软膝 + Stewart 联合包络后是否仍越界（应为 0）。"""
+    """满幅打击经软膝 + Stewart 联合包络后是否仍越界（应为 0）。"""
     bad = 0
     for hit_gain, _hh, sway, hit in BUDGET.values():
         pitch = soft_knee(14.0 * hit * hit_gain, 18.0)
@@ -167,10 +167,10 @@ def stewart_violations() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stems", type=Path, help="真实分轨目录（<鼓件>.wav + .txt）")
+    parser.add_argument("--stems", type=Path, help="分轨目录（<鼓件>.wav + drums.mid）")
     parser.add_argument("--no-gate", action="store_true", help="不按验收线返回非零")
-    parser.add_argument("--genre", default="pop", help="混音母类（edm/rock/…），默认 pop")
-    parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav 干扰轨")
+    parser.add_argument("--genre", default="pop", help="混音母类，默认 pop")
+    parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if args.stems:
