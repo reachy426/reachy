@@ -22,7 +22,7 @@ from motion.drums import DrumEngine
 from motion.safety import soft_knee, stewart_clamp
 from music.budget import BUDGET
 
-RATE, FRAME = 16000, 480
+RATE, FRAME = 16000, 160  # 10ms hop，与 motion/spectral.py 对齐
 TOL = 0.030
 CLASSES = ("kick", "snare", "tom", "hat")
 TARGET = {"kick": 0.85, "snare": 0.78, "tom": 0.65, "hat": 0.72}
@@ -56,7 +56,7 @@ def synth(seed: int = 7, seconds: float = 20.0):
         for cls, chance in (("kick", 1.0), ("snare", 0.7), ("hat", 0.85), ("tom", 0.25)):
             if rng.random() > chance:
                 continue
-            velocity = float(rng.uniform(0.45, 1.0))
+            velocity = float(rng.uniform(0.30, 1.0))  # 真实强弱梯度
             wave = _hit(cls, rng) * velocity
             start = int(t * RATE)
             pcm[start:start + wave.size] += wave
@@ -99,13 +99,13 @@ def detect(pcm, bpm: float = 120.0):
 
 
 def _match(hits, truth, cls: str):
-    detected = [t for name, t, _v in hits if name == cls]
-    expected = [t for (name, t) in truth if name == cls]
+    detected = [(t, v) for name, t, v in hits if name == cls]
+    expected = [(name, t) for (name, t) in truth if name == cls]
     used = set()
-    tp, latency = 0, []
-    for target in expected:
+    tp, latency, pairs = 0, [], []
+    for _name, target in expected:
         best, at = None, None
-        for j, found in enumerate(detected):
+        for j, (found, _v) in enumerate(detected):
             if j in used or abs(found - target) > TOL:
                 continue
             if best is None or abs(found - target) < best:
@@ -113,28 +113,29 @@ def _match(hits, truth, cls: str):
         if at is not None:
             used.add(at)
             tp += 1
-            latency.append(abs(detected[at] - target))
+            latency.append(abs(detected[at][0] - target))
+            pairs.append((truth[(cls, target)], detected[at][1]))
     fp = len(detected) - len(used)
     fn = len(expected) - tp
     precision = tp / max(1, tp + fp)
     recall = tp / max(1, tp + fn)
     f1 = 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
-    return f1, precision, recall, latency
+    return f1, precision, recall, latency, pairs
 
 
 def evaluate(pcm, truth, bpm: float = 120.0) -> dict:
     hits = detect(pcm, bpm)
     report: dict[str, dict] = {}
+    pairs: list[tuple[float, float]] = []
     for cls in CLASSES:
-        f1, precision, recall, latency = _match(hits, truth, cls)
+        f1, precision, recall, latency, cls_pairs = _match(hits, truth, cls)
+        pairs.extend(cls_pairs)
         report[cls] = {"f1": round(f1, 3), "precision": round(precision, 3),
                        "recall": round(recall, 3),
                        "latency_ms": round(1000 * float(np.median(latency)) if latency else 0.0, 1)}
     expected = len(truth)
     false_rate = (len(hits) - sum(1 for name, _t in truth if name in CLASSES)) / max(1, expected) \
         if expected else 0.0
-    detected = {round(t, 2): v for _n, t, v in hits}
-    pairs = [(detected[round(t, 2)], v) for (n, t), v in truth.items() if (n, round(t, 2)) in detected]
     r = 0.0
     if len(pairs) >= 3:
         xs, ys = zip(*pairs)

@@ -59,6 +59,8 @@ def sensitivity(weights: Weights) -> tuple[float, ...]:
     return (kk, kk, kt, kt, kt, ks, ks, ks, kk, ks, kh, kh)
 
 SUB, KBODY, LTOM, MTOM, HTOM, SBODY, RES, ATK, KCLICK, SNAP, MET, AIR = range(12)
+GATE_NEED = 0.25
+DB_NEED = 4.0
 
 
 @dataclass(frozen=True)
@@ -93,46 +95,55 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
              sfm_hi: float, decay_hi: float, profile: Weights,
              template_bonus: dict[str, float] | None = None,
              sustain: tuple[float, ...] = ()) -> Scores:
-    """strengths = 12 维逐频段起音强度；share = 同帧 PSD 能量占比。
-
-    share 决定「是谁」（低频份额=底鼓、鼓腔份额=军鼓、通鼓份额=tom、金属份额=hihat），
-    strengths 决定「此刻响没响」。稳态超出量（dB）只做长音/拖尾软扣分。
-    系数是合成 stem 上标定的起点，Phase C 用真实分轨回归。
-    """
-    sh = share or (0.0,) * 12
-    w_sub, w_body, w_click = profile.kick
-    w_sbody, w_snap, w_flat = profile.snare
-    w_met, w_air = profile.hh   # w_air 在 16k 下并入 metallic（见 spectral）
+    """L3 起音强度负责「何时/多响」，各组能量份额负责「是哪件」，绝对电平负责噪声门。"""
+    st = strengths
+    sh = share if len(share) == 12 else (0.0,) * 12
+    w_body = profile.kick[1]
+    w_snap, w_flat = profile.snare[1], profile.snare[2]
+    w_met, w_air = profile.hh
     a_bass, a_wall = profile.alpha
-    low = min(1.0, (sh[SUB] + sh[KBODY]) / 0.50)
-    body = min(1.0, sh[SBODY] / 0.30)
-    res = min(1.0, (sh[RES] + sh[SNAP] + sh[MET] + sh[AIR]) / 0.15)
-    high = min(1.0, (sh[SNAP] + sh[MET] + sh[AIR]) / 0.20)
-    tom_low = min(1.0, (sh[LTOM] + sh[MTOM]) / 0.50)
     noisy = min(1.0, max(0.0, (sfm_hi - 0.12) / 0.18))
-    crushed = _clip((decay_hi - 0.55) / 0.45)
+    # 五个互斥频段组（份额）：底鼓主体 / 军鼓鼓腔 / 响弦金属 / 通鼓 / 击槌起音
+    low = sh[SUB] + sh[KBODY]
+    body = sh[SBODY]
+    snap = sh[SNAP] + sh[MET] + sh[AIR]
+    drum = sh[LTOM] + sh[MTOM] + sh[HTOM]
+    click = sh[KCLICK] + sh[ATK]
+    total = low + body + snap + drum + click + 1e-9
+    rel = {"kick": low / total, "snare": body / total, "hat": snap / total,
+           "tom": drum / total}
+    dom_tom = min(1.0, (sh[LTOM] + sh[MTOM]) / max(1e-9, 1.2 * sh[KBODY]))
+    # 军鼓必须同时有鼓腔与响弦，只有鼓腔（通鼓/底鼓泄漏）不算
+    snare_body_p = min(1.0, rel["snare"] / 0.08)
+    snare_snap_p = min(1.0, rel["hat"] / 0.10)
+    presence = {"kick": min(1.0, rel["kick"] / 0.30),
+                "snare": min(snare_body_p, snare_snap_p),
+                "hat": min(1.0, rel["hat"] / 0.12),
+                "tom": min(1.0, rel["tom"] / 0.10)}
+    gate = {"kick": min(1.0, max(st[SUB], st[KBODY], st[KCLICK]) / 0.20),
+            "snare": min(1.0, max(st[SBODY], st[SNAP], st[ATK]) / 0.20),
+            "tom": min(1.0, max(st[LTOM], st[MTOM]) / 0.15),
+            "hat": min(1.0, max(st[MET], st[AIR], st[SNAP]) / 0.20)}
+    # 稳态长音软扣分：持续 808 / 人声墙 / 拖尾镲片不该反复点火
     steady = (min(1.0, max(0.0, (sustain[SUB] + sustain[KBODY]) / 24.0))
               + min(1.0, max(0.0, (sustain[RES] + sustain[ATK]) / 24.0))) * 0.5 \
         if sustain else 0.0
-    met_gate = min(1.0, (sh[MET] + sh[AIR]) / 0.10)
-    snap_free = 1.0 - min(1.0, (sh[SNAP] + sh[MET] + sh[AIR]) / 0.15)
-    hh = _clip((w_met * high + w_air * min(1.0, (sh[AIR]) / 0.10) * 0.5
-                + 0.25 * noisy - 0.5 * low - 0.25 * crushed)
-               / max(1e-9, w_met + w_air) * met_gate)
-    snare = _clip((w_sbody * body + w_snap * res + w_flat * noisy) * noisy
-                  - 0.5 * low - 0.4 * hh - a_wall * steady)
-    kick = _clip((w_sub * min(1.0, sh[SUB] / 0.10) + w_body * min(1.0, sh[KBODY] / 0.35)
-                  + w_click * res) / max(1e-9, w_sub + w_body)
-                 - 0.45 * min(1.0, (sh[SNAP] + sh[MET]) / 0.15)
-                 - 0.3 * hh - a_bass * steady)
-    tom = _clip(tom_low * (0.55 + 0.45 * res) * snap_free * noisy
-                - 0.8 * kick - 0.5 * snare - 0.8 * hh)
+    crushed = max(0.0, min(1.0, (decay_hi - 0.55) / 0.45))
+    kick = (presence["kick"] * gate["kick"]
+            * (1.0 - a_bass * steady) * (1.0 - 0.3 * crushed))
+    snare = (presence["snare"] * gate["snare"] * max(0.25, noisy)
+             * (1.0 - a_wall * steady) * (1.0 - 0.35 * presence["hat"])
+             * (0.35 + 0.65 * w_body + 0.35 * w_snap + 0.3 * w_flat))
+    tom = (presence["tom"] * gate["tom"] * dom_tom
+           * (1.0 - 0.4 * presence["snare"]) * (1.0 - 0.35 * presence["kick"]))
+    hat = (presence["hat"] * gate["hat"] * (1.0 - 0.4 * crushed)
+           * (0.4 + 0.6 * (w_met + w_air)))
     if template_bonus:
         kick = _clip(kick + template_bonus.get("kick", 0.0))
         snare = _clip(snare + template_bonus.get("snare", 0.0))
         tom = _clip(tom + template_bonus.get("tom", 0.0))
-        hh = _clip(hh + template_bonus.get("hat", 0.0))
-    return Scores(kick, snare, tom, hh)
+        hat = _clip(hat + template_bonus.get("hat", 0.0))
+    return Scores(_clip(kick), _clip(snare), _clip(tom), _clip(hat))
 
 
 def tom_side(tom_bias: float) -> float:

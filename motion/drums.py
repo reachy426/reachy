@@ -23,6 +23,7 @@ class DrumEngine:
         self.onsets = BandOnsets(N_BANDS)
         self._seq = 0
         self._flux = 0.0
+        self._peak = 0.0        # 未归一电平峰值（快攻慢放），用于 velocity
         self._last_loud = 0.0
         self._last = Features(0, 0.0, 0.0, 1.0, True)
         self._level_ref = 0.02
@@ -61,12 +62,29 @@ class DrumEngine:
                               decay_hi=par.decay_hi, profile=self.profile,
                               sustain=par.sustain)
         # 起音强度调制：份额回答「是什么」，强度回答「此刻响没响」，两者相乘才有点火形状
+        # 起音强度调制：份额回答「是什么」，强度回答「此刻响没响」；多件同拍互不抢
         loudest = max(strengths) if strengths else 0.0
+        # 每件鼓用自己频段的瞬态峰值（dB 余量）当 velocity，保留强弱梯度
+        from motion.drum_classify import (
+            AIR,
+            ATK,
+            KBODY,
+            KCLICK,
+            LTOM,
+            MET,
+            MTOM,
+            SBODY,
+            SNAP,
+            SUB,
+        )
+        band_map = {"kick": (SUB, KBODY, KCLICK), "snare": (SBODY, SNAP, ATK),
+                    "tom": (LTOM, MTOM), "hat": (MET, AIR, SNAP)}
         fired: dict[str, float] = {}
         for name in DRUMS:
             gated = getattr(scores, name) * loudest
-            velocity = self._triggers[name].update(gated, now, self.bpm)
-            fired[name] = velocity
+            hit_at = self._triggers[name].update(gated, now, self.bpm)
+            peak_db = max((par.sustain[i] for i in band_map[name]), default=0.0)
+            fired[name] = min(1.0, peak_db / 12.0) if hit_at > 0.0 else 0.0
         self._flux += FLUX_A * (par.flux[clf.KBODY] - self._flux) if par.flux[clf.KBODY] > self._flux \
             else 0.12 * (par.flux[clf.KBODY] - self._flux)
         if par.level >= SILENT_FLOOR:
@@ -74,7 +92,7 @@ class DrumEngine:
             self._level_ref += 0.01 * (par.level - self._level_ref)
         tension = min(2.0, par.level / max(SILENT_FLOOR, self._level_ref))
         events = tuple(DrumEvent(now, name, value, value)
-                       for name, value in fired.items() if value > 0.0)
+                       for name, value in fired.items() if value >= 0.12)
         self._last = Features(
             self._seq, par.level, self._flux, tension,
             (now - self._last_loud) >= PAUSE_SEC,

@@ -69,7 +69,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertGreater(scores.hat, scores.tom)
 
     def test_crash_tail_and_harmonic_voice_are_penalised(self):
-        share = _share(snare_body=0.4, mid_tom=0.4)
+        share = _share(snare_body=0.35, snare_snap=0.25, mid_tom=0.15)
         tonal = classify((1.0,) * 12, share, sfm_hi=0.05, decay_hi=0.9,
                          profile=weights_for("pop"), sustain=(12.0,) * 12)
         noisy = classify((1.0,) * 12, share, sfm_hi=0.9, decay_hi=0.3,
