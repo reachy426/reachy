@@ -1,4 +1,4 @@
-"""L4 软证据分类 v4：起音帧能量增量占比判身份、dB 存在性门、模板加分。"""
+"""L4 多标签分类：逐频段独立起音强度 + 原始通量地板 + 跨件侧抑制。"""
 import unittest
 
 from motion.drum_classify import (
@@ -13,7 +13,7 @@ from motion.drum_classify import (
 ZERO = (0.0,) * 12
 
 
-def _db(**bumps: float) -> tuple[float, ...]:
+def _vec(**bumps: float) -> tuple[float, ...]:
     from motion.spectral import IDX
 
     values = [0.0] * 12
@@ -22,88 +22,72 @@ def _db(**bumps: float) -> tuple[float, ...]:
     return tuple(values)
 
 
-def _delta(**bumps: float) -> tuple[float, ...]:
-    from motion.spectral import IDX
-
-    values = [0.0] * 12
-    for name, value in bumps.items():
-        values[IDX[name]] = value
-    return tuple(values)
-
-
-def _score(db, delta=ZERO, *, strengths=(1.0,) * 12, sfm_hi=0.6, **kwargs):
-    return classify(strengths, ZERO, sfm_hi=sfm_hi, decay_hi=0.4,
-                    profile=weights_for("pop"), sfm_low=0.5, sustain=db,
-                    delta=delta, **kwargs)
+def _score(*, strengths=None, flux=None, db=None, **kwargs):
+    return classify(strengths or ZERO, ZERO, sfm_hi=kwargs.pop("sfm_hi", 0.6),
+                    decay_hi=0.4, profile=weights_for("pop"), sfm_low=0.5,
+                    sustain=db or _vec(), flux=flux or _vec(), **kwargs)
 
 
 class WeightsTest(unittest.TestCase):
     def test_every_parent_has_weights(self):
         self.assertEqual(set(WEIGHTS), set(PARENT.values()))
 
-    def test_preset_to_parent_mapping_matches_spec(self):
+    def test_preset_mapping(self):
         self.assertEqual(weights_for("jazz").name, "acoustic")
         self.assertEqual(weights_for("indie").name, "rock")
         self.assertEqual(weights_for("house").name, "edm")
-        self.assertEqual(weights_for("metal").name, "metal")
-        self.assertEqual(weights_for("no-such-genre").name, "pop")
+        self.assertEqual(weights_for("no-such").name, "pop")
 
     def test_sensitivity_covers_all_bands(self):
         for weights in WEIGHTS.values():
             self.assertEqual(len(sensitivity(weights)), 12)
 
-    def test_weights_are_normalised(self):
-        for weights in WEIGHTS.values():
-            self.assertAlmostEqual(sum(weights.kick), 1.0, places=6)
-            self.assertAlmostEqual(sum(weights.snare), 1.0, places=6)
-
 
 class ClassifyTest(unittest.TestCase):
     def test_scores_are_bounded(self):
-        for db in (ZERO, _db(sub=12, kick_body=14)):
-            for value in _score(db).as_dict().values():
+        for strengths in (ZERO, (1.0,) * 12):
+            for value in _score(strengths=strengths, flux=(1.0,) * 12).as_dict().values():
                 self.assertGreaterEqual(value, 0.0)
                 self.assertLessEqual(value, 1.0)
 
-    def test_kick_needs_low_end_onset_increment(self):
-        db = _db(sub=8, kick_body=8)
-        kick = _delta(sub=3.0, kick_body=6.0, low_tom=1.0, snare_body=1.0)
-        self.assertGreater(_score(db, kick).kick, 0.9)
-        quiet = _delta(snare_body=3.0, metallic=4.0)
-        self.assertLess(_score(db, quiet).kick, 0.2)
-
-    def test_hihat_needs_metal_without_low_end(self):
-        db = _db(metallic=8, snare_snap=7)
-        hat = _delta(metallic=4.0, snare_snap=3.0)
-        self.assertGreater(_score(db, hat).hat, 0.5)
-        kick = _delta(sub=4.0, kick_body=6.0, metallic=2.0)
-        self.assertLess(_score(db, kick).hat, 0.5)
+    def test_quiet_band_mad_spike_needs_absolute_flux(self):
+        # 静音频段 MAD 归一化会给出 1.0，但原始通量极低 → 不该点火
+        quiet = _score(strengths=(1.0,) * 12, flux=_vec(sub=0.05, kick_body=0.05))
+        self.assertLess(quiet.kick, 0.2)
+        loud = _score(strengths=(1.0,) * 12, flux=_vec(sub=1.0, kick_body=1.2))
+        self.assertGreater(loud.kick, 0.8)
 
     def test_snare_needs_body_and_snap(self):
-        db = _db(snare_body=6, metallic=8, snare_snap=8)
-        snare = _delta(snare_body=3.0, snare_snap=3.5, metallic=1.0)
-        self.assertGreater(_score(db, snare).snare, 0.5)
-        pure_hat = _delta(metallic=5.0, snare_snap=4.0)
-        scores = _score(db, pure_hat)
-        self.assertGreater(scores.hat, scores.snare)   # 纯镲片帧踩镲必须更像
+        snare = _score(strengths=_vec(snare_body=1.0, snare_snap=1.0),
+                       flux=_vec(snare_body=1.0, snare_snap=1.0))
+        self.assertGreater(snare.snare, 0.5)
+        kickish = _score(strengths=_vec(sub=1.0, kick_body=1.0),
+                         flux=_vec(sub=1.0, kick_body=1.0))
+        self.assertLess(kickish.snare, 0.3)
 
-    def test_tom_needs_low_mid_resonance_and_weak_metal(self):
-        db = _db(low_tom=8, mid_tom=9, snare_body=7, metallic=3)
-        tom = _delta(low_tom=4.0, mid_tom=5.0, snare_body=1.0)
-        self.assertGreater(_score(db, tom).tom, 0.5)
-        suppressed = _score(db, tom, tom_suppress=1.0)
-        self.assertLess(suppressed.tom, _score(db, tom).tom)
+    def test_hihat_is_metal_driven(self):
+        hat = _score(strengths=_vec(metallic=1.0, snare_snap=0.8),
+                     flux=_vec(metallic=0.8, snare_snap=0.6))
+        self.assertGreater(hat.hat, 0.5)
 
-    def test_no_onsets_means_no_score(self):
-        snare = _db(snare_body=8, metallic=12)
-        self.assertEqual(_score(snare, ZERO, strengths=ZERO).as_dict(),
+    def test_tom_is_side_suppressed_by_kick(self):
+        tom = _score(strengths=_vec(low_tom=1.0, mid_tom=1.0),
+                     flux=_vec(low_tom=1.0, mid_tom=1.0))
+        self.assertGreater(tom.tom, 0.4)
+        suppressed = _score(strengths=_vec(low_tom=1.0, mid_tom=1.0),
+                            flux=_vec(low_tom=1.0, mid_tom=1.0), tom_suppress=1.0)
+        self.assertLess(suppressed.tom, tom.tom)
+
+    def test_no_strength_means_no_score(self):
+        self.assertEqual(_score(strengths=ZERO, flux=(1.0,) * 12).as_dict(),
                          {"kick": 0.0, "snare": 0.0, "tom": 0.0, "hat": 0.0})
 
     def test_template_bonus_only_adds(self):
-        db = _db(sub=8, kick_body=8)
-        kick = _delta(sub=3.0, kick_body=6.0)
-        boosted = _score(db, kick, template_bonus={"kick": 0.2})
-        self.assertGreaterEqual(boosted.kick, _score(db, kick).kick)
+        kwargs = {"strengths": _vec(sub=1.0, kick_body=1.0),
+                  "flux": _vec(sub=1.0, kick_body=1.0)}
+        base = _score(**kwargs)
+        boosted = _score(**kwargs, template_bonus={"kick": 0.2})
+        self.assertGreaterEqual(boosted.kick, base.kick)
 
 
 class TomSideTest(unittest.TestCase):

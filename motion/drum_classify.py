@@ -26,7 +26,7 @@ class Weights:
 
 WEIGHTS: dict[str, Weights] = {
     "edm": Weights("edm", (0.38, 0.42, 0.20), (0.22, 0.53, 0.25), (0.72, 0.28),
-                   (0.20, 0.30), (2.0, 2.0, 2.2, 1.7), (55, 50, 55, 35)),
+                   (0.20, 0.30), (2.0, 2.0, 2.2, 1.7), (200, 180, 200, 90)),
     "hiphop": Weights("hiphop", (0.45, 0.40, 0.15), (0.28, 0.47, 0.25), (0.80, 0.20),
                       (0.42, 0.28), (2.1, 2.0, 2.3, 1.6), (65, 55, 60, 32)),
     "rock": Weights("rock", (0.15, 0.55, 0.30), (0.40, 0.38, 0.22), (0.78, 0.22),
@@ -95,59 +95,53 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
              sfm_hi: float, decay_hi: float, profile: Weights, sfm_low: float = 0.3,
              template_bonus: dict[str, float] | None = None,
              sustain: tuple[float, ...] = (), tom_suppress: float = 0.0,
-             energy: tuple[float, ...] = (), delta: tuple[float, ...] = ()) -> Scores:
-    """按频段 dB 余量（各自慢基线之上）判身份：每件鼓只看自己的频段组，
-    多件同拍互不稀释；响度不参与判定。dB 中位数阈值取自合成 stem 实测。"""
-    db = sustain if len(sustain) == 12 else (0.0,) * 12
+             energy: tuple[float, ...] = (), flux: tuple[float, ...] = ()) -> Scores:
+    """四类判定只用「逐频段独立起音强度」+ 局部特征，禁止跨频段份额互相比拼。
+
+    12 个频段各自有 Median+MAD 门限（onsets.py），强度互不影响；这里只做组合：
+    kick 看 sub/kick_body 独立强度，snare 看 body+snap 的线性融合 + 平坦度，
+    tom 看通鼓三带并扣掉强 kick/snare 的同帧泄漏，hihat 看金属带。
+    强度是「该频段自己有多异常」，强底鼓不会把踩镲的强度分母拉高。
+    """
     st = strengths
+    w_body = profile.kick[1]
+    w_snap = profile.snare[1]
+    w_met, w_air = profile.hh
 
     def ramp(value: float, lo: float, hi: float) -> float:
         if hi <= lo:
             return 1.0 if value >= hi else 0.0
         return max(0.0, min(1.0, (value - lo) / (hi - lo)))
 
-    # 主证据：起音帧的能量增量占比（稳态底鼓/贝司/铺底在差分里抵消，密集混音不被吞）
-    d = delta if len(delta) == 12 else (0.0,) * 12
-    low_d = d[SUB] + d[KBODY]
-    body_d = d[SBODY]
-    met_d = d[SNAP] + d[MET] + d[AIR]
-    tom_d = d[LTOM] + d[MTOM] + d[HTOM]
-    click_d = d[KCLICK] + d[ATK]
-    total_d = low_d + body_d + met_d + tom_d + click_d + 1e-12
-    low_r = low_d / total_d
-    body_r = body_d / total_d
-    met_r = met_d / total_d
-    tom_r = tom_d / total_d
-    # dB 只做「确实有明显能量」的存在性检查，避免稳态底噪被当成击打
-    low_db = min(db[SUB], db[KBODY])
-    body_db = db[SBODY]
-    met_db = db[MET] + 0.5 * db[AIR]
-    tom_db = min(db[LTOM], db[MTOM])
-    loud = ramp(max(low_db, body_db, met_db, tom_db), 1.0, 4.0)
-    kick_p = ramp(low_r, 0.30, 0.60) * loud
-    tom_p = (ramp(tom_r, 0.20, 0.45) * (1.0 - ramp(met_r, 0.25, 0.50))
-             * (1.0 - 0.8 * ramp(low_r, 0.30, 0.55)) * loud)
-    snare_p = (ramp(body_r + 0.35 * met_r, 0.20, 0.45)
-               * (1.0 - ramp(low_r, 0.45, 0.70))
-               * (0.6 + 0.4 * max(0.0, min(1.0, (sfm_hi - 0.1) / 0.25))) * loud)
-    hat_p = (ramp(met_r, 0.25, 0.50) * (1.0 - ramp(low_r, 0.25, 0.50))
-             * (1.0 - 0.4 * ramp(decay_hi, 0.9, 1.5)) * loud)
-    tom_p *= (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress)))
-    # 起音形状门：本件频段此刻没有起音就不评（迟滞/死区由 Trigger 负责）
-    gate = {"kick": min(1.0, max(st[SUB], st[KBODY]) / 0.20),
-            "snare": min(1.0, max(st[SBODY], st[SNAP]) / 0.20),
-            "tom": min(1.0, max(st[LTOM], st[MTOM]) / 0.20),
-            "hat": min(1.0, max(st[MET], st[AIR], st[SNAP]) / 0.20)}
-    kick = _clip(kick_p * gate["kick"])
-    snare = _clip(snare_p * gate["snare"])
-    tom = _clip(tom_p * gate["tom"])
-    hat = _clip(hat_p * gate["hat"])
+    noisy = max(0.0, min(1.0, (sfm_hi - 0.10) / 0.25))
+    low = max(st[SUB], st[KBODY])
+    body, snap = st[SBODY], max(st[SNAP], st[ATK] * 0.7)
+    metal = max(st[MET], st[AIR])
+    tom = max(st[LTOM], st[MTOM], st[HTOM] * 0.7)
+    # 存在性门：静音频段的 MAD 归一化会虚高（微小抖动也 1.0），
+    # 所以每个鼓件还要求自己主频段的**原始正半波通量**超过绝对地板。
+    fl = flux if len(flux) == 12 else (0.0,) * 12
+    low_ok = ramp(max(fl[SUB], fl[KBODY]), 0.35, 0.75)
+    body_ok = ramp(max(fl[SBODY], fl[SNAP]), 0.30, 0.65)
+    metal_ok = ramp(max(fl[MET], fl[AIR]), 0.25, 0.55)
+    tom_ok = ramp(max(fl[LTOM], fl[MTOM]), 0.35, 0.75)
+    kick = low * low_ok * (1.0 - 0.45 * metal * low_ok * 0.0)
+    snare = (0.60 * body + 0.40 * snap + 0.20 * min(body, snap)) * body_ok \
+        * (0.6 + 0.4 * noisy) * (0.85 + 0.15 * w_snap)
+    hat = metal * metal_ok * (0.85 + 0.15 * (w_met + w_air)) \
+        * (1.0 - 0.5 * ramp(st[KBODY], 0.6, 1.0)) \
+        * (1.0 - 0.4 * max(0.0, min(1.0, (decay_hi - 0.9) / 0.6)))
+    tom = tom * tom_ok * (0.85 + 0.15 * w_body) \
+        * (1.0 - 0.9 * min(1.0, low * low_ok)) \
+        * (1.0 - 0.9 * min(1.0, snare)) \
+        * (1.0 - 0.9 * min(1.0, hat * 0.6)) \
+        * (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress)))
     if template_bonus:
         kick = _clip(kick + template_bonus.get("kick", 0.0))
         snare = _clip(snare + template_bonus.get("snare", 0.0))
         tom = _clip(tom + template_bonus.get("tom", 0.0))
         hat = _clip(hat + template_bonus.get("hat", 0.0))
-    return Scores(kick, snare, tom, hat)
+    return Scores(_clip(kick), _clip(snare), _clip(tom), _clip(hat))
 
 
 def tom_side(tom_bias: float) -> float:
