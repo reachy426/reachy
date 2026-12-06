@@ -17,16 +17,11 @@ from motion.beat_math import at as _at
 from motion.beat_math import energy_gain, fold_bpm
 from music.presets import ANTENNA_GRAVITY_OFFSET_DEG, Preset, get
 
-WINDOW_SEC = 8.0
-MIN_SEC = 4.0
+WINDOW_SEC, MIN_SEC, GRID = 8.0, 4.0, 0.03
 MIN_BPM, MAX_BPM = 65.0, 160.0
-CONF_GATE = 0.4
-FALLBACK_BPM = 95.0
-GRID = 0.03
-AMP_YAW = math.radians(4.0)
-TRANSIENT_PITCH = math.radians(3.5)
-TRANSIENT_ANTENNA = math.radians(5.0)
-TRANSIENT_GAIN = 90.0
+CONF_GATE, FALLBACK_BPM = 0.4, 95.0
+AMP_YAW, TRANSIENT_PITCH = math.radians(4.0), math.radians(3.5)
+TRANSIENT_ANTENNA, TRANSIENT_GAIN = math.radians(5.0), 90.0
 STATUS_INTERVAL = 2.5
 
 
@@ -47,7 +42,7 @@ class Groove:
         self._printed_at = -1e9
         self.prior_bpm: float | None = None
         self._accent_at = -1e9
-        self._accent_beat = -1
+        self._accent_beat = -10**6  # 首次不受“跨 4 拍”限制
         self._phase = 0.0
         self._last_peak = -1e9
         self._active_since = 0.0
@@ -72,8 +67,8 @@ class Groove:
         while self._samples and now - self._samples[0][0] > WINDOW_SEC:
             self._samples.popleft()
         self.active = True
-        if self.prior_bpm is not None:
-            self._pll(features, now)  # 静态 BPM 已锁定：只做相位微调
+        if self.prior_bpm is not None:  # 静态 BPM 已锁定：只做相位微调
+            self._pll(features, now)
             return
         if now - self._last_estimate < 0.09:  # 约每 3 帧估一次，省 CPU
             return
@@ -158,13 +153,15 @@ class Groove:
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
         accent_scale = self._accent_scale(t, bpm, style, transient, macro)
+        boost = max(0.0, accent_scale - 0.2) * transient  # 重拍额外摆幅
         rad = math.radians
         level = amp * max(0.0, gain)
         pitch = (rad(style.pitch) * level * math.sin(beat)
                  + TRANSIENT_PITCH * style.low * transient * gain * accent_scale
                  + rad(style.pitch_offset) * macro)
-        yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2)
-        roll = rad(style.roll) * level * math.sin(beat / 4) + rad(style.roll_offset) * macro
+        yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2) + rad(3.0) * boost
+        roll = (rad(style.roll) * level * math.sin(beat / 4) + rad(style.roll_offset) * macro
+                + rad(3.0) * boost)
         base = rad(style.antenna) * level * math.sin(beat) + rad(ANTENNA_GRAVITY_OFFSET_DEG)
         shake = TRANSIENT_ANTENNA * style.low * transient * gain * accent_scale
         cap = min(math.radians(13), math.radians(max(1.0, pitch_cap)))
@@ -178,16 +175,19 @@ class Groove:
 
     def _accent_scale(self, t: float, bpm: float, style: Preset,
                       transient: float, macro: float) -> float:
-        """低频瞬态门控：只在重拍 + 冷却结束后放行，否则压到 0.2×。"""
-        if style.accent_beats <= 0 or style.low <= 0 or transient <= 0:
-            return 0.0 if style.accent_beats <= 0 else 0.2
+        """4/4 小节重拍（第 1/3 拍）+ 冷却（≥1.8s 且跨 4 拍）才放大一次。"""
+        if style.accent_beats <= 0 or style.low <= 0 or style.accent_gain <= 0:
+            return 0.0  # ambient 等：禁用瞬态
+        if transient <= 0:
+            return 0.2
+        bars = max(1, style.accent_beats)
         beat_index = int((t + self._phase) * bpm / 60.0)
-        cooled = (t - self._accent_at) >= style.accent_cooldown_sec
-        on_beat = beat_index % style.accent_beats == 0
-        loud = macro >= style.accent_min_energy
-        if cooled and on_beat and loud and beat_index != self._accent_beat:
-            self._accent_beat, self._accent_at = beat_index, t
-            return 1.0
+        on_bar = (beat_index % bars) in style.accent_bar_beats
+        cooled = (t - self._accent_at) >= max(1.8, style.accent_cooldown_sec)
+        if (cooled and on_bar and macro >= style.accent_min_energy
+                and beat_index - self._accent_beat >= 4):
+            self._accent_at, self._accent_beat = t, beat_index
+            return style.accent_gain
         return 0.2
 
     def status_line(self, features: Features) -> str:
