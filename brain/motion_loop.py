@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from brain.music import music
 from brain.proactive import Greeter
 from config import config
 from motion.groove import Groove
@@ -38,14 +39,23 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         now = time.monotonic()
         dt, last = min(now - last, 0.1), now
         t = now - t0
-        busy = fsm.state in (State.THINKING, State.SPEAKING)
-        fsm.affect.update(now, active=busy)  # 忙态冻结空闲计时：长搜索/长回复不打盹
+        music_on = music.enabled
+        busy = music_on or fsm.state in (State.THINKING, State.SPEAKING)
+        fsm.affect.update(now, active=busy)  # 忙态/听歌冻结空闲计时：不打盹
         eyes = getattr(vision, "_eyes", None) if vision is not None else None
         if eyes is not None:
             fsm.react_gesture(eyes.poll(now), now)
         idle = fsm.state in (State.IDLE, State.LISTENING)
-        groove.update(getattr(fsm, "mic_rms", 0.0), now,
-                      voice=now < getattr(fsm, "_voice_until", 0.0), allowed=idle)
+        voice = now < getattr(fsm, "_voice_until", 0.0)
+        groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
+                     and (music_on or not voice))  # 听歌时歌词算音乐，不算人声
+        groove.update(getattr(fsm, "mic_rms", 0.0), now, voice=voice and not music_on,
+                      allowed=groove_ok)
+        if music_on:
+            if groove.active:
+                music.note_beat(now)
+            if music.expired(now):
+                music.exit("音乐停止，恢复对话")
         face = vision.latest() if vision is not None else None
         greeting = greeter.update(now, face is not None, idle)
         if greeting:

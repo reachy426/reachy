@@ -110,6 +110,7 @@ class Settings:
                                    _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
     local_llm_model: str = _env("LOCAL_LLM_MODEL", _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit"))
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
+    music_idle_exit_sec: float = max(1.0, _float("MUSIC_IDLE_EXIT_SEC", 20.0))
     proactive_greet_enabled: bool = _bool("PROACTIVE_GREET_ENABLED", True)
     proactive_away_sec: float = max(1.0, _float("PROACTIVE_AWAY_SEC", 600.0))
     proactive_cooldown_sec: float = max(1.0, _float("PROACTIVE_COOLDOWN_SEC", 1800.0))

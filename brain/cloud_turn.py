@@ -6,6 +6,7 @@ import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 
+from brain import music as music_mode
 from brain import tags, vision_tool
 from brain.chat_api import CloudClient, CloudStreamError
 from brain.search import SEARCH_UNAVAILABLE
@@ -25,10 +26,18 @@ def _accumulate(calls: dict[int, dict], deltas: list[dict]) -> None:
             raise CloudStreamError("oversized tool call")
 
 
+def _flag(call: dict) -> bool:
+    try:
+        parsed = json.loads(call["function"]["arguments"])
+    except ValueError:
+        return False
+    return bool(parsed.get("enabled")) if isinstance(parsed, dict) else False
+
+
 def _query(call: dict) -> str:
     """取工具的第一个字符串参数（web_search.query / see_camera.question）。"""
     name = call["function"]["name"]
-    field = {"web_search": "query", "see_camera": "question"}.get(name)
+    field = {"web_search": "query", "see_camera": "question"}.get(name)  # set_music_mode 用 _flag
     if field is None:
         return ""
     try:
@@ -104,7 +113,10 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
         raise CloudStreamError("incomplete tool call")
     query = _query(ordered[0])
     print(f"[TOOL] 调用 {ordered[0]['function']['name']} {query[:40] or '(空参数)'}", flush=True)
-    if ordered[0]["function"]["name"] == "see_camera":
+    if ordered[0]["function"]["name"] == "set_music_mode":
+        print(f"[TOOL] 调用 set_music_mode enabled={_flag(ordered[0])}", flush=True)
+        result = music_mode.music.set(_flag(ordered[0]))
+    elif ordered[0]["function"]["name"] == "see_camera":
         result = await vision_tool.look(query)
     else:
         result = await search.lookup(query) if query and search is not None else SEARCH_UNAVAILABLE

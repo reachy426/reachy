@@ -90,7 +90,8 @@ class SearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("马克杯", "".join(text))
         look.assert_awaited_once_with("桌上有什么")
         first, follow = requests
-        self.assertEqual([t["function"]["name"] for t in first["tools"]], ["see_camera"])
+        self.assertEqual([t["function"]["name"] for t in first["tools"]],
+                         ["see_camera", "set_music_mode"])
         self.assertIn("see_camera", first["messages"][0]["content"])
         self.assertEqual(follow["tool_choice"], "none")
         self.assertEqual(follow["messages"][-1], {"role": "tool", "tool_call_id": "call_v",

@@ -64,6 +64,42 @@ class GrooveTest(unittest.TestCase):
         self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
 
 
+def _spikes(groove, times, duration=5.0, step=0.02):
+    t, idx, active = 0.0, 0, []
+    while t < duration:
+        hit = idx < len(times) and abs(t - times[idx]) < step / 2
+        if hit:
+            idx += 1
+        groove.update(0.2 if hit else 0.01, t, voice=False, allowed=True)
+        active.append(groove.active)
+        t += step
+    return active
+
+
+class GrooveTuningTest(unittest.TestCase):
+    def test_bpm_bounds_are_65_to_160(self):
+        for bpm in (65.0, 120.0, 160.0):
+            groove = Groove()
+            with contextlib.redirect_stdout(io.StringIO()):
+                _drive(groove, bpm=bpm, seconds=8.0)
+            self.assertTrue(groove.active, f"{bpm} BPM 应被接受")
+            self.assertAlmostEqual(groove.bpm, bpm, delta=8.0)
+        for bpm in (60.0, 170.0, 175.0, 200.0):
+            groove = Groove()
+            with contextlib.redirect_stdout(io.StringIO()):
+                _drive(groove, bpm=bpm, seconds=8.0)
+            self.assertFalse(groove.active, f"{bpm} BPM 应被拒绝")
+
+    def test_irregular_speech_onsets_are_rejected(self):
+        groove = Groove()
+        # 说话顿挫：间隔忽长忽短，变异系数远超阈值
+        times = [0.30, 0.85, 1.10, 1.75, 2.00, 2.70, 3.00, 3.80, 4.10, 5.00]
+        with contextlib.redirect_stdout(io.StringIO()):
+            _spikes(groove, times)
+        self.assertFalse(groove.active)
+        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
+
+
 class GrooveMixTest(unittest.TestCase):
     def test_music_layer_stays_inside_hard_caps(self):
         mixer = MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),

@@ -14,6 +14,7 @@ import httpx
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
+from brain.music import MUSIC_PROMPT, SET_MUSIC
 from brain.search import SEARCH_PROMPT, WEB_SEARCH, Search
 from brain.vision_tool import SEE_CAMERA, VISION_PROMPT
 from brain.vision_tool import available as vision_available
@@ -72,11 +73,12 @@ class CloudClient:
         if self.model != "deepseek-chat":
             return []
         return ([WEB_SEARCH] if self.search is not None else []) + \
-            ([SEE_CAMERA] if vision_available() else [])
+            ([SEE_CAMERA] if vision_available() else []) + [SET_MUSIC]
 
     @property
     def tool_prompt(self) -> str:
-        hints = ((SEARCH_PROMPT, self.search is not None), (VISION_PROMPT, vision_available()))
+        hints = ((SEARCH_PROMPT, self.search is not None), (VISION_PROMPT, vision_available()),
+                 (MUSIC_PROMPT, True))
         return "\n".join(text for text, enabled in hints if enabled)
 
     def _body(self, messages: list[dict], *, stream: bool) -> dict:

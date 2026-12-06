@@ -1,0 +1,54 @@
+"""brain/turn.py — 单轮生成+播报（从 runtime 拆出以守住 200 行）。"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+from brain.dialogue_log import append_turn
+from brain.runtime import SPEAK_HANGOVER, State
+from brain.speak import stream_speak
+
+
+async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> None:
+    if turn != fsm.turn_id:
+        return
+    fsm._interrupt = asyncio.Event()
+    fsm._reply_parts = []
+    fsm.transition(State.THINKING)
+
+    def note_segment(segment: str) -> None:
+        fsm._reply_parts.append(segment)
+        fsm._note_spoken(segment)
+
+    def thinking() -> None:
+        if fsm.state is State.THINKING:
+            fsm.overlay.trigger("thinking", time.monotonic())
+
+    def on_action(action: str) -> None:
+        fsm.overlay.trigger(action, time.monotonic())
+        fsm.affect.on_tag(action, time.monotonic())
+
+    try:
+        await stream_speak(turn, text, llm, tts, duplex, stop_event,
+                           lambda: turn == fsm.turn_id, fsm._on_speech_start, fsm._set_rms,
+                           on_segment=note_segment, on_tag=on_action,
+                           on_visible=fsm._reset_cues, on_thinking=thinking,
+                           interrupt=fsm._interrupt)
+    except asyncio.CancelledError:
+        if not fsm._interrupt.is_set():
+            fsm.interrupt_turn(duplex)
+        raise
+    finally:
+        if stop_event.is_set() and not fsm._interrupt.is_set():
+            fsm.interrupt_turn(duplex)
+        fsm._guard_until = (time.monotonic() + SPEAK_HANGOVER
+                            if fsm._speech_guard else fsm._guard_until)
+        fsm._speech_guard, reply = False, "".join(fsm._reply_parts)
+        if not reply and turn == fsm.turn_id and not fsm._interrupt.is_set():
+            fsm._unspoken.clear()
+        await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
+                                fsm._interrupt.is_set())
+        print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())}",
+              flush=True)
+        print(f"[REPLY] {' '.join(reply.splitlines()) or '（无回复）'}", flush=True)

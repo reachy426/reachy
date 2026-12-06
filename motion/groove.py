@@ -15,6 +15,8 @@ import numpy as np
 WINDOW = 200              # ~6s @30ms 帧
 MIN_STABLE = 2.5          # 连续稳定节拍秒数
 ONSET_RATIO = 1.6         # 当前能量 / 滑动均值 ≥ 该倍数算鼓点
+MIN_BPM, MAX_BPM = 65.0, 160.0  # 有效节拍范围（人声顿挫常见 175–233，直接排除）
+CV_LIMIT = 0.18           # 间隔变异系数上限：越低越像稳定节拍
 MIN_ENERGY = 0.004        # 静音门限（RMS）
 AMP_PITCH = math.radians(2.0)
 AMP_YAW = math.radians(1.2)
@@ -50,11 +52,14 @@ class Groove:
         recent = [t for t in self._onsets if now - t <= 4.0]
         if len(recent) < 4:
             return
-        period = float(np.median(np.diff(recent)))
-        if not 0.25 <= period <= 1.2:  # 50–240 BPM
+        gaps = np.diff(recent)
+        period = float(np.median(gaps))
+        bpm = 60.0 / period if period > 0 else 0.0
+        spread = float(np.std(gaps) / max(1e-6, float(np.mean(gaps))))
+        if not MIN_BPM <= bpm <= MAX_BPM or spread > CV_LIMIT:  # 人声顿挫不规则 → 不算节拍
             self._stable_since = 0.0
             return
-        self.bpm = 60.0 / period
+        self.bpm = bpm
         if self.active:
             return
         if self._stable_since == 0.0:

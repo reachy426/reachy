@@ -5,9 +5,8 @@ from enum import Enum, auto
 
 import numpy as np
 
-from brain.dialogue_log import append_turn
 from brain.hallucination import is_echo, norm_text
-from brain.speak import stream_speak
+from brain.music import music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
@@ -64,7 +63,10 @@ class ReachyFSM:
 
     def react_gesture(self, gesture: str | None, now: float) -> None:
         """本地 ANE 手势：停=闭嘴打断，挥手=唤醒+示意，竖拇指=正向反馈+点头。"""
-        if gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
+        if gesture == "stop" and music.enabled:
+            print("[GESTURE] 触发 stop → 退出听歌模式", flush=True)
+            music.exit("手势 stop")
+        elif gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
             print("[GESTURE] 触发 stop → 打断播报", flush=True)
             self.interrupt_turn(self._duplex)
         elif gesture == "wave":
@@ -122,6 +124,9 @@ class ReachyFSM:
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
+                    text = music.filter_text(text)  # 听歌模式：歌词丢弃，唤醒词放行
+                    if text is None:
+                        continue
                     self.affect.on_speech(time.monotonic())  # 仅有效文本唤醒/重置打盹
                     self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
@@ -139,44 +144,9 @@ class ReachyFSM:
                 continue
             await self._generate_and_speak(turn, text, llm, tts, duplex, stop_event)
     async def _generate_and_speak(self, turn, text, llm, tts, duplex, stop_event) -> None:
-        if turn != self.turn_id:
-            return
-        self._interrupt = asyncio.Event()
-        self._reply_parts = []
-        self.transition(State.THINKING)
+        from brain.turn import generate_and_speak
 
-        def note_segment(segment: str) -> None:
-            self._reply_parts.append(segment)
-            self._note_spoken(segment)
-
-        def thinking() -> None:
-            if self.state is State.THINKING:
-                self.overlay.trigger("thinking", time.monotonic())
-
-        def on_action(action: str) -> None:
-            self.overlay.trigger(action, time.monotonic()); self.affect.on_tag(action, time.monotonic())
-
-        try:
-            await stream_speak(turn, text, llm, tts, duplex, stop_event,
-                               lambda: turn == self.turn_id, self._on_speech_start, self._set_rms,
-                               on_segment=note_segment, on_tag=on_action,
-                               on_visible=self._reset_cues, on_thinking=thinking, interrupt=self._interrupt)
-        except asyncio.CancelledError:
-            if not self._interrupt.is_set():
-                self.interrupt_turn(duplex)
-            raise
-        finally:
-            if stop_event.is_set() and not self._interrupt.is_set():
-                self.interrupt_turn(duplex)
-            self._guard_until = time.monotonic() + SPEAK_HANGOVER if self._speech_guard else self._guard_until
-            self._speech_guard, reply = False, "".join(self._reply_parts)
-            if not reply and turn == self.turn_id and not self._interrupt.is_set():
-                self._unspoken.clear()
-            await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
-                                    self._interrupt.is_set())
-            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())}",
-                  flush=True)
-            print(f"[REPLY] {' '.join(reply.splitlines()) or '（无回复）'}", flush=True)
+        await generate_and_speak(self, turn, text, llm, tts, duplex, stop_event)
 
     def _reset_cues(self) -> None:
         self.overlay.reset()
