@@ -26,7 +26,7 @@ class Weights:
 
 WEIGHTS: dict[str, Weights] = {
     "edm": Weights("edm", (0.38, 0.42, 0.20), (0.22, 0.53, 0.25), (0.72, 0.28),
-                   (0.20, 0.30), (2.0, 2.0, 2.2, 1.7), (200, 180, 200, 90)),
+                   (0.20, 0.30), (2.0, 2.0, 2.2, 1.7), (260, 240, 280, 120)),
     "hiphop": Weights("hiphop", (0.45, 0.40, 0.15), (0.28, 0.47, 0.25), (0.80, 0.20),
                       (0.42, 0.28), (2.1, 2.0, 2.3, 1.6), (65, 55, 60, 32)),
     "rock": Weights("rock", (0.15, 0.55, 0.30), (0.40, 0.38, 0.22), (0.78, 0.22),
@@ -95,7 +95,8 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
              sfm_hi: float, decay_hi: float, profile: Weights, sfm_low: float = 0.3,
              template_bonus: dict[str, float] | None = None,
              sustain: tuple[float, ...] = (), tom_suppress: float = 0.0,
-             energy: tuple[float, ...] = (), flux: tuple[float, ...] = ()) -> Scores:
+             energy: tuple[float, ...] = (), flux: tuple[float, ...] = (),
+             floors: tuple[float, ...] = ()) -> Scores:
     """四类判定只用「逐频段独立起音强度」+ 局部特征，禁止跨频段份额互相比拼。
 
     12 个频段各自有 Median+MAD 门限（onsets.py），强度互不影响；这里只做组合：
@@ -121,20 +122,28 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
     # 存在性门：静音频段的 MAD 归一化会虚高（微小抖动也 1.0），
     # 所以每个鼓件还要求自己主频段的**原始正半波通量**超过绝对地板。
     fl = flux if len(flux) == 12 else (0.0,) * 12
-    low_ok = ramp(max(fl[SUB], fl[KBODY]), 0.35, 0.75)
-    body_ok = ramp(max(fl[SBODY], fl[SNAP]), 0.30, 0.65)
-    metal_ok = ramp(max(fl[MET], fl[AIR]), 0.25, 0.55)
-    tom_ok = ramp(max(fl[LTOM], fl[MTOM]), 0.35, 0.75)
+    f0 = floors if len(floors) == 12 else (0.35,) * 12
+
+    def gate(bands: tuple[int, ...], raw: float, lo: float = 0.9,
+             hi: float = 1.8) -> float:
+        """地板由本曲底噪自校准：超过 lo×地板起判，hi× 地板满量程。"""
+        base = max(f0[i] for i in bands)
+        return ramp(raw, lo * base, hi * base)
+
+    low_ok = gate((SUB, KBODY), max(fl[SUB], fl[KBODY]))
+    body_ok = gate((SBODY, SNAP), max(fl[SBODY], fl[SNAP]))
+    metal_ok = gate((MET, AIR), max(fl[MET], fl[AIR]))
+    tom_ok = gate((LTOM, MTOM), max(fl[LTOM], fl[MTOM]), lo=1.3, hi=2.6)
     kick = low * low_ok * (1.0 - 0.45 * metal * low_ok * 0.0)
     snare = (0.60 * body + 0.40 * snap + 0.20 * min(body, snap)) * body_ok \
         * (0.6 + 0.4 * noisy) * (0.85 + 0.15 * w_snap)
     hat = metal * metal_ok * (0.85 + 0.15 * (w_met + w_air)) \
-        * (1.0 - 0.5 * ramp(st[KBODY], 0.6, 1.0)) \
+        * (1.0 - 0.25 * ramp(st[KBODY], 0.6, 1.0)) \
         * (1.0 - 0.4 * max(0.0, min(1.0, (decay_hi - 0.9) / 0.6)))
     tom = tom * tom_ok * (0.85 + 0.15 * w_body) \
-        * (1.0 - 0.9 * min(1.0, low * low_ok)) \
-        * (1.0 - 0.9 * min(1.0, snare)) \
-        * (1.0 - 0.9 * min(1.0, hat * 0.6)) \
+        * (1.0 - 0.75 * min(1.0, low * low_ok)) \
+        * (1.0 - 0.70 * min(1.0, snare)) \
+        * (1.0 - 0.60 * min(1.0, hat * 0.6)) \
         * (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress)))
     if template_bonus:
         kick = _clip(kick + template_bonus.get("kick", 0.0))

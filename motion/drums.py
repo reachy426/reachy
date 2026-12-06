@@ -1,7 +1,6 @@
-"""motion/drums.py — L1–L5 编排：12 维特征 → 自适应门限 → 软证据分类 → DrumEvent。
+"""motion/drums.py — L1–L5 编排：12 维特征 → 自适应门限 → 分类 → DrumEvent。
 
-velocity 用「本件主特征频段在起音前后的绝对能量净增量」算，不延迟发事件；
-tom 与 kick/snare 共用低频带，靠形态比 + 20ms 内跨件侧抑制 + 歌曲模板区分。
+力度用本件主频段峰值帧的原始通量（不延迟发事件），地板按本曲底噪自校准。
 """
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ import numpy as np
 from motion import drum_classify as clf
 from motion.drum_classify import Weights, sensitivity, weights_for
 from motion.drum_events import DRUMS, DrumEvent, Features
+from motion.noise_floor import FluxFloor
 from motion.onsets import BandOnsets, Trigger
 from motion.song_template import SongTemplate
 from motion.spectral import N_BANDS, SpectralBank
@@ -35,6 +35,7 @@ class DrumEngine:
         self.bank = SpectralBank(rate)
         self.onsets = BandOnsets(N_BANDS)
         self.template = SongTemplate()
+        self.noise_floor = FluxFloor()
         self._seq = 0
         self._flux = 0.0
         self._last_loud = 0.0
@@ -75,6 +76,7 @@ class DrumEngine:
         self.onsets.reset()
         self.bank.reset()
         self.template.reset()
+        self.noise_floor.reset()
         self._energy.clear()
         self._level_ref = 0.02
         # 力度参考：每类最近 12 次击打的幅值滑动最大值（只在新峰值时抬升，窗口滑走后自然回落）
@@ -85,14 +87,6 @@ class DrumEngine:
     def _class_peak(self, bands: tuple[int, ...]) -> float:
         rows = self._frames()[-POST_SPAN[1]:]
         return max((max(row[i] for i in bands) for row in rows), default=0.0)
-
-    def _delta(self, energy: tuple[float, ...]) -> tuple[float, ...]:
-        """起音帧相对上一帧的能量增量：稳态成分（连续底鼓/贝司/铺底）自动抵消。"""
-        rows = self._frames()
-        if len(rows) < 2:      # 当前帧已在队列里：上一帧是 [-2]
-            return (0.0,) * len(energy)
-        prev = rows[-2]
-        return tuple(max(0.0, energy[i] - prev[i]) for i in range(len(energy)))
 
     def _frames(self) -> list[tuple[float, ...]]:
         return [row[1:] for row in self._energy]
@@ -151,12 +145,14 @@ class DrumEngine:
         self._energy.append((now, *par.energy))
         self._flux_hist.append((now, *par.flux))
         strengths = self.onsets.strengths(par.flux, sensitivity(self.profile))
+        self.noise_floor.update(par.flux, par.level, max(strengths) if strengths else 0.0)
         side = min(1.0, max(0.0, 1.0 - min(
             now - self._fired_at["kick"], now - self._fired_at["snare"]) / SIDE_WINDOW))
         scores = clf.classify(strengths, par.share, sfm_hi=par.sfm_hi,
                               decay_hi=par.decay_hi, profile=self.profile,
                               sustain=par.sustain, sfm_low=par.sfm_low,
                               energy=par.energy, flux=par.flux,
+                              floors=self.noise_floor.floors,
                               template_bonus=self.template.bonus(par.share),
                               tom_suppress=side)
         loudest = max(strengths) if strengths else 0.0
