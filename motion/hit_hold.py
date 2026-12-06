@@ -51,11 +51,9 @@ class HitHold:
         if kick >= THRESHOLD and kick > prev_kick and now - self._kick_at >= 0.18:
             self._kick_at = now
             self._flip = -self._flip
-            print(f"[BEAT] kick {kick:.2f}", flush=True)
         if snare >= THRESHOLD and snare > prev_snare and now - self._snare_at >= SNARE_GAP:
             self._snare_at = now
             self._flip = -self._flip
-            print(f"[BEAT] snare {snare:.2f}", flush=True)
         if hat >= THRESHOLD and hat > prev_hat and now - self._hat_at >= 0.10:
             self._hat_at = now
         if tom >= THRESHOLD and tom > prev_tom and now - self._tom_at >= 0.22:

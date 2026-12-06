@@ -14,6 +14,7 @@ def _runtime() -> MusicRuntime:
     runtime._mic_since = None
     runtime._last_meta = ""
     runtime.preset_name = "indie"
+    runtime._next_beat = 0.0
     return runtime
 
 
@@ -22,6 +23,29 @@ class _Groove:
         self.locked = locked
         self.confidence = confidence
         self.bpm = 0.0
+
+
+class BeatLogTest(unittest.TestCase):
+    def _beat(self, runtime, features, now):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            runtime._beat_log(features, now)
+        return [line for line in buf.getvalue().splitlines() if line.startswith("[BEAT]")]
+
+    def test_prints_all_triggered_channels(self):
+        feat = Features(1, 0.2, 0.0, 1.2, False, 0.80, 0.55, 0.42, 0.61)
+        self.assertEqual(self._beat(_runtime(), feat, 1.0),
+                         ["[BEAT] kick 0.55 tom 0.61 snare 0.80 hihat 0.42"])
+
+    def test_throttles_and_skips_weak_or_paused(self):
+        runtime = _runtime()
+        quiet = Features(1, 0.2, 0.0, 1.2, False, 0.10, 0.10, 0.10, 0.10)
+        loud = Features(2, 0.2, 0.0, 1.2, False, 0.9, 0.9, 0.9, 0.9)
+        paused = Features(3, 0.0, 0.0, 1.0, True, 0.9, 0.9, 0.9, 0.9)
+        self.assertEqual(self._beat(runtime, quiet, 1.0), [])
+        self.assertEqual(self._beat(runtime, paused, 1.0), [])
+        self.assertEqual(len(self._beat(runtime, loud, 1.0)), 1)
+        self.assertEqual(self._beat(runtime, loud, 1.05), [])   # 150ms 节流
 
 
 class MicMusicTest(unittest.TestCase):

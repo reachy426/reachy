@@ -56,7 +56,7 @@ def _run(wave, preroll=10):
 KICK = _tone_hit([(90, 0.5, 25), (2500, 0.25, 90)])
 TOM = _tone_hit([(220, 0.5, 22), (1300, 0.12, 180)])
 SNARE = (_band_noise(2200, 4800) + _tone_hit([(200, 0.22, 25)], n=FRAME * 10)).astype(np.float32)
-HIHAT = _band_noise(5000, 7800, decay=110, seed=9)
+HIHAT = _band_noise(4800, 7800, decay=110, seed=9)
 BASS = _tone_hit([(80, 0.5, 0.4)], n=FRAME * 30)
 VOICE = _tone_hit([(220, 0.3, 0.3), (440, 0.25, 0.3), (880, 0.2, 0.3),
                    (1320, 0.2, 0.3), (3000, 0.15, 0.3)], n=FRAME * 30)
@@ -81,6 +81,44 @@ class IgniteTest(unittest.TestCase):
                 for _frame, vals in _run(wave):
                     self.assertNotIn("kick", vals, name)
                     self.assertNotIn("snare", vals, name)
+
+
+class IndependentChannelTest(unittest.TestCase):
+    def test_same_frame_kick_snare_hihat_all_fire(self):
+        mix = _tone_hit([(90, 0.5, 25), (2500, 0.25, 90)], n=FRAME * 10)
+        mix = mix + _tone_hit([(200, 0.22, 25)], n=FRAME * 10)   # 鼓腔
+        mix = mix + _band_noise(2200, 4500, seed=5)              # 响弦
+        mix = (mix + _band_noise(4800, 7800, decay=110, seed=9)).astype(np.float32)
+        vals = [h[1] for h in _run(mix)]
+        self.assertTrue(vals, "同拍应至少有一条脉冲")
+        fired = vals[0]
+        for name in ("kick", "snare", "hat"):
+            self.assertIn(name, fired, f"{name} 被抹零")
+            self.assertGreater(fired[name], 0.3, name)
+
+    def test_edm_tom_and_hihat_reach_pulse(self):
+        mix = (_tone_hit([(90, 0.5, 25), (2500, 0.25, 90)], n=FRAME * 10)
+               + _tone_hit([(180, 0.45, 22), (1400, 0.12, 180)], n=FRAME * 10)
+               + _band_noise(4800, 7800, decay=110, seed=9)).astype(np.float32)
+        fired = _run(mix)[0][1]
+        self.assertIn("tom", fired)
+        self.assertIn("hat", fired)
+        self.assertGreater(fired["tom"], 0.3)
+        self.assertGreater(fired["hat"], 0.3)
+
+    def test_weak_hihat_still_fires_next_to_kick(self):
+        mix = (_tone_hit([(90, 0.5, 25), (2500, 0.25, 90)], n=FRAME * 10)
+               + _band_noise(4800, 7800, amp=0.05, decay=90, seed=11)).astype(np.float32)
+        fired = _run(mix)[0][1]
+        self.assertIn("hat", fired)                    # 4.8–7.8k 能量弱也能归一化到满幅
+        self.assertGreater(fired["hat"], 0.3)
+
+    def test_guitar_strum_never_reads_as_snare(self):
+        strum = _tone_hit([(196, 0.25, 30), (392, 0.3, 30), (784, 0.28, 30),
+                           (1568, 0.25, 30), (2600, 0.18, 40), (3136, 0.2, 30)],
+                          n=FRAME * 10)
+        for _frame, vals in _run(strum):
+            self.assertNotIn("snare", vals)            # 缺 160–260 鼓腔支撑
 
 
 def _feat(*, seq=1, snare=0.0, kick=0.0, hat=0.0, tom=0.0):

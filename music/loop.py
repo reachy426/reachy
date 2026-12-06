@@ -17,6 +17,7 @@ from music.presets import PRESETS, get, is_night, volume_gain
 from music.spotify import SpotifyWebApi
 
 STATUS_SEC = 2.5
+BEAT_SEC, BEAT_MIN = 0.15, 0.30   # [BEAT] 日志节流与触发门槛
 ZERO = (0.0, 0.0, 0.0, 0.0, 0.0)
 
 
@@ -62,6 +63,7 @@ class MusicRuntime:
         self.worker.start()
         self.preset_name = "indie"
         self._next_status = 0.0
+        self._next_beat = 0.0
         self.mic_music = False       # 无元数据时，麦克风稳定锁拍 ≥3s 后启用音乐态
         self._mic_since: float | None = None
         self._last_meta = ""
@@ -69,6 +71,18 @@ class MusicRuntime:
         self._prior_track = ""
         self._prior_logged = ""
         self.pulse = 0.0
+
+    def _beat_log(self, features, now: float) -> None:
+        """[BEAT] 四路鼓点触发与强度，150ms 节流，便于实机核对分离效果。"""
+        if features is None or features.paused or now < self._next_beat:
+            return
+        labels = (("kick", "kick"), ("tom", "tom"), ("snare", "snare"), ("hat", "hihat"))
+        hits = [(label, getattr(features, attr)) for attr, label in labels
+                if getattr(features, attr) >= BEAT_MIN]
+        if not hits:
+            return
+        self._next_beat = now + BEAT_SEC
+        print("[BEAT] " + " ".join(f"{name} {value:.2f}" for name, value in hits), flush=True)
 
     def _track_meta(self, playback) -> None:
         if playback is None:
@@ -126,6 +140,7 @@ class MusicRuntime:
             self._prior_logged = track_key
             name = playback.name if playback is not None else ""
             print(f"[META] 静态 BPM 锁定：{name} → {folded:.0f} BPM (source=deezer)", flush=True)
+        self._beat_log(features, now)
         decision = director.tick(playback, features, now, bpm=groove.bpm,
                                  low_ratio=min(1.0, float(features.low_flux) * 20.0) if features else 0.0)
         self.pulse = decision.pulse

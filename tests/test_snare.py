@@ -52,11 +52,12 @@ def _frame(kind: str) -> np.ndarray:
 
 
 def _peak(best, feat):
-    """单帧脉冲点火：取一段内的峰值特征。"""
+    """单帧脉冲点火：逐通道取一段内的最大值。"""
     if best is None:
         return feat
-    return feat if sum((feat.kick, feat.snare, feat.hat, feat.tom)) > sum(
-        (best.kick, best.snare, best.hat, best.tom)) else best
+    return Features(feat.seq, feat.level, feat.low_flux, feat.tension, feat.paused,
+                    max(best.snare, feat.snare), max(best.kick, feat.kick),
+                    max(best.hat, feat.hat), max(best.tom, feat.tom))
 
 
 def _locked() -> Groove:
