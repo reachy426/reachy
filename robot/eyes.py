@@ -95,6 +95,10 @@ class Eyes:
         self._cg = None  # 独立 CGImage：已脱离 CVPixelBuffer 生命周期
         self._fmt_logged = False
         self._frame_error = ""
+        if self.enabled:
+            print("[GESTURE] 手势检测已启用（stop/wave/thumbs_up）", flush=True)
+        else:
+            print("[GESTURE] 手势检测未启用（VISION_GESTURES_ENABLED=0）", flush=True)
 
     # ---- 手势 ----
     def feed(self, Vision, pixel, now: float) -> None:

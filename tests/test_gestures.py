@@ -156,6 +156,18 @@ class GestureReactionTest(unittest.TestCase):
         for name in ("stop", "wave", "thumbs_up"):
             self.assertIn(f"[GESTURE] 触发 {name}", out)
 
+    def test_eyes_logs_enabled_state_once(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            Eyes()
+        self.assertIn("[GESTURE] 手势检测已启用", buffer.getvalue())
+        buffer = io.StringIO()
+        with patch("robot.eyes.config", replace(config, vision_gestures_enabled=False)), \
+                contextlib.redirect_stdout(buffer):
+            eyes = Eyes()
+        self.assertFalse(eyes.enabled)
+        self.assertIn("[GESTURE] 手势检测未启用（VISION_GESTURES_ENABLED=0）", buffer.getvalue())
+
     def test_gesture_config_flag_exists(self):
         self.assertIsInstance(config.vision_gestures_enabled, bool)
         with patch("robot.eyes.config", replace(config, vision_gestures_enabled=False)):

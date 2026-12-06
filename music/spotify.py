@@ -15,7 +15,8 @@ from pathlib import Path
 
 TOKEN_PATH = Path(os.path.expanduser(os.getenv("SPOTIFY_TOKEN_PATH", "~/.reachy-mini/spotify.json")))
 REDIRECT = "http://127.0.0.1:8888/callback"
-SCOPES = "user-read-playback-state user-read-currently-playing"
+SCOPES = ("user-read-playback-state user-read-currently-playing "
+          "user-modify-playback-state")
 TIMEOUT = 3.0
 AUTH = "https://accounts.spotify.com"
 API = "https://api.spotify.com/v1"
@@ -105,23 +106,36 @@ class SpotifyWebApi:
         self._token = load_token()
         return str(self._token.get("access_token") or "")
 
-    def _get(self, path: str, params: dict | None = None, *, allow_401: bool = True) -> dict:
+    def _call(self, method: str, path: str, *, params: dict | None = None,
+              body: dict | None = None, allow_401: bool = True,
+              allow_404: bool = False) -> tuple[int, dict]:
         url = f"{API}{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
-        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._ensure_token()}"})
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": f"Bearer {self._ensure_token()}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                return json.loads(response.read().decode() or "{}")
+                raw = response.read().decode()
+                return response.status, (json.loads(raw) if raw.strip() else {})
         except urllib.error.HTTPError as exc:
             if exc.code == 401 and allow_401:
                 self._token = {}
-                return self._get(path, params, allow_401=False)
+                return self._call(method, path, params=params, body=body,
+                                  allow_401=False, allow_404=allow_404)
+            if exc.code == 404 and allow_404:
+                return 404, {}
             if exc.code == 429:
                 raise RetryAfter(float(exc.headers.get("Retry-After") or 5)) from exc
             if exc.code == 403:
                 raise PermissionError(path) from exc
             raise SpotifyError(f"HTTP {exc.code}") from exc
+
+    def _get(self, path: str, params: dict | None = None, *, allow_401: bool = True) -> dict:
+        return self._call("GET", path, params=params, allow_401=allow_401)[1]
 
     def currently_playing(self) -> dict | None:
         payload = self._get("/me/player")
@@ -162,38 +176,7 @@ class SpotifyWebApi:
         return list(genres)
 
 
-def login() -> int:
-    import json
-    import urllib.parse
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-
-    client_id = input("SPOTIFY_CLIENT_ID: ").strip()
-    verifier, challenge = _pair()
-    state = "reachy"
-    print("在浏览器打开：\n" + authorize_url(client_id, challenge, state))
-    result: dict = {}
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if query.get("state", [""])[0] != state or "code" not in query:
-                self.send_response(400)
-                self.end_headers()
-                return
-            result.update(exchange(client_id, query["code"][0], verifier))
-            save_token(result)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"ok, back to terminal")
-
-        def log_message(self, format: str, *args) -> None:
-            return
-
-    server = HTTPServer(("127.0.0.1", 8888), Handler)
-    server.handle_request()
-    print("token 已写入 0600 文件：" + json.dumps({"ok": bool(result)}))
-    return 0 if result else 1
-
-
 if __name__ == "__main__":
+    from music.spotify_login import login
+
     raise SystemExit(login())

@@ -11,6 +11,7 @@ from brain import tags, vision_tool
 from brain.chat_api import CloudClient, CloudStreamError
 from brain.search import SEARCH_UNAVAILABLE
 from config import Settings
+from music import player_control
 
 
 def _accumulate(calls: dict[int, dict], deltas: list[dict]) -> None:
@@ -36,6 +37,15 @@ def _flag(call: dict) -> bool:
     if not isinstance(parsed, dict) or "enabled" not in parsed:
         return True
     return bool(parsed["enabled"])
+
+
+def _json_args(call: dict) -> dict:
+    raw = (call["function"].get("arguments") or "").strip()
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _query(call: dict) -> str:
@@ -117,7 +127,13 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
         raise CloudStreamError("incomplete tool call")
     query = _query(ordered[0])
     print(f"[TOOL] 调用 {ordered[0]['function']['name']} {query[:40] or '(空参数)'}", flush=True)
-    if ordered[0]["function"]["name"] == "set_music_mode":
+    name = ordered[0]["function"]["name"]
+    if name == "play_spotify_track":
+        args = _json_args(ordered[0])
+        print(f"[TOOL] 调用 play_spotify_track {args.get('query', '')!r}", flush=True)
+        result = await asyncio.to_thread(player_control.play_track, args.get("query", ""),
+                                         args.get("artist"))
+    elif name == "set_music_mode":
         print(f"[TOOL] 调用 set_music_mode enabled={_flag(ordered[0])}", flush=True)
         result = music_mode.music.set(_flag(ordered[0]))
     elif ordered[0]["function"]["name"] == "see_camera":
