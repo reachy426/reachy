@@ -25,7 +25,7 @@ POST_SPAN = (1, 3)    # 起音后 0–20ms 当峰值窗
 VEL_MAX_RATIO = 3.0   # 幅度比 3× 视为满力度
 SIDE_WINDOW = 0.02    # 20ms 内已检出 kick/snare → 收紧 tom
 # 每件鼓的主特征频段（力度只看自己，不跨频段混算）
-VEL_BANDS = {"kick": (0, 1), "snare": (9,), "tom": (3, 4), "hat": (10,)}
+VEL_BANDS = {"kick": (0, 1), "snare": (5, 6), "tom": (3, 4), "hat": (10,)}
 
 
 class DrumEngine:
@@ -78,8 +78,16 @@ class DrumEngine:
         rows = list(self._energy)[-POST_SPAN[1]:]
         return max((max(row[i] for i in bands) for row in rows), default=0.0)
 
+    def _frames(self) -> list[tuple[float, ...]]:
+        return [row[1:] for row in self._energy]
+
+    def _at(self, at: float) -> tuple[float, ...]:
+        """取最接近 at 的那一帧能量（点火帧 = 峰值帧 + 1，必须回看峰值帧）。"""
+        row = min(self._energy, key=lambda item: abs(item[0] - at))
+        return row[1:]
+
     def _pre_floor(self, bands: tuple[int, ...]) -> float:
-        rows = list(self._energy)
+        rows = self._frames()
         pre_rows = rows[-PRE_SPAN[1]:-PRE_SPAN[0]] or rows[:1]
         return min(max(row[i] for i in bands) for row in pre_rows)
 
@@ -93,19 +101,21 @@ class DrumEngine:
             return 0.0
         rows = list(self._energy)
         post = max(max(row[i] for i in bands) for row in rows[-POST_SPAN[1]:])
-        pre_rows = rows[-PRE_SPAN[1]:-PRE_SPAN[0]] or rows[:1]
-        pre = min(max(row[i] for i in bands) for row in pre_rows)
+        pre = self._pre_floor(bands)
         ref = self._class_ref[self._class_of(bands)]
         if post <= 0.0 or ref <= 1e-9:
             return 0.0
-        # 净增量（去掉底噪与本底尾巴）后开方：能量∝幅度²，得到相对满力度的幅度比
-        return max(0.0, min(1.0, math.sqrt(max(0.0, post - pre) / ref)))
+        value = math.sqrt(max(0.0, post - pre)) / ref
+        if value <= 0.8:            # 线性保留弱击打差别
+            return max(0.0, min(1.0, value))
+        # 软压缩：0.8 以上缓慢逼近 1.0，不再硬顶
+        return min(1.0, 0.8 + 0.2 * math.tanh((value - 0.8) / 0.2))
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1
         par = self.bank.update(frame)  # 静音帧也进统计：MAD 需要底噪样本
         self.last_frame = par
-        self._energy.append(par.energy)
+        self._energy.append((now, *par.energy))
         strengths = self.onsets.strengths(par.flux, sensitivity(self.profile))
         side = min(1.0, max(0.0, 1.0 - min(
             now - self._fired_at["kick"], now - self._fired_at["snare"]) / SIDE_WINDOW))
@@ -127,11 +137,11 @@ class DrumEngine:
             self._fired_at[name] = at
             peak = self._class_peak(VEL_BANDS[name])
             # 参考值 = 该类击打峰值的慢 EMA（≈本歌典型满力度），避免早期 1.0 偏置
-            net = max(0.0, peak - self._pre_floor(VEL_BANDS[name]))
-            # 前 5 次取最大值做满力度标定，之后冻结，避免参考值漂移吃掉动态
-            if self._ref_hits[name] < 5:
-                self._ref_hits[name] += 1
-                self._class_ref[name] = max(self._class_ref[name], net)
+            delta = max(0.0, peak - self._pre_floor(VEL_BANDS[name]))
+            amp = math.sqrt(delta)  # 能量→幅值，0.3–1.0 梯度在幅值域才线性
+            # 只升不降的满力度参考（切歌重置），配合轻度软压缩，避免全员顶 1.0
+            self._class_ref[name] = max(self._class_ref[name], amp)
+            self._ref_hits[name] += 1
             fired[name] = self._velocity(VEL_BANDS[name])
             stamps[name] = at
         best, best_score = scores.best() if scores else ("", 0.0)
