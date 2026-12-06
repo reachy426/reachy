@@ -8,11 +8,17 @@ MARGIN = 0.2
 
 GENRE_KEYWORDS: dict[str, tuple[str, ...]] = {
     "funk": ("funk", "disco", "groove", "boogie", "nu-funk"),
-    "edm": ("edm", "house", "techno", "trance", "dubstep", "electro", "dance"),
+    "edm": ("edm", "techno", "trance", "dubstep", "electro", "dance"),
     "rock": ("rock", "metal", "punk", "grunge", "hardcore", "shoegaze"),
     "hiphop": ("hip hop", "hip-hop", "rap", "trap", "grime", "drill"),
     "indie": ("indie", "alternative", "lo-fi", "bedroom pop", "jangle"),
     "ambient": ("ambient", "downtempo", "chillout", "drone", "classical", "piano"),
+    "jazz": ("jazz", "bossa", "swing", "bebop", "big band", "smooth jazz"),
+    "house": ("house", "deep house", "nu disco", "tech house", "garage"),
+    "rnb": ("r&b", "rnb", "neo soul", "soul", "motown"),
+    "latin": ("latin", "reggaeton", "afrobeats", "salsa", "bachata", "cumbia"),
+    "synthwave": ("synthwave", "retrowave", "synth pop", "synthpop", "outrun", "darkwave"),
+    "folk": ("folk", "acoustic", "singer-songwriter", "post-rock", "americana", "bluegrass"),
 }
 
 

@@ -42,12 +42,26 @@ PRESETS: dict[str, Preset] = {
                     True, 3.0, 4, 0.6),
     "ambient": Preset(0.16, 2.5, 2.0, 0.0, 0.0, 0.0, 0.60, 0.25, 1.5, 0.30, 4.0,
                       True, 99.0, 0, 2.0),  # 禁用瞬态脉冲
+    "jazz": Preset(0.22, 4.0, 4.5, 0.0, 1.5, 0.55, 1.10, 0.55, 3.0, 0.55, 7.0,
+                   True, 3.0, 8, 0.5),   # 摇摆、每两小节一次
+    "house": Preset(0.48, 5.5, 5.0, 0.0, 0.0, 1.30, 0.95, 0.85, 7.0, 0.55, 11.0,
+                    True, 2.5, 4, 0.5),  # 四四拍稳定推进
+    "rnb": Preset(0.24, 6.0, 4.0, 1.0, 2.5, 1.00, 1.10, 0.45, 3.5, 0.40, 7.0,
+                  True, 3.0, 4, 0.5),    # 慢摇 + 微歪头
+    "latin": Preset(0.44, 4.5, 6.5, 0.0, 1.0, 1.20, 1.00, 0.90, 7.5, 0.65, 10.0,
+                    False, 2.5, 4, 0.5),  # 胯部摆动、反相天线
+    "synthwave": Preset(0.34, 5.0, 4.0, 0.0, 0.0, 1.10, 0.90, 1.00, 5.0, 0.60, 12.0,
+                        True, 3.0, 8, 0.5),  # 慢半拍镲片
+    "folk": Preset(0.20, 3.5, 3.0, 0.5, 0.0, 0.30, 1.05, 0.35, 2.5, 0.50, 5.0,
+                   True, 3.5, 8, 0.6),   # 原声轻晃
 }
 DEFAULT_PRESET = "indie"
-ORDER = ("funk", "edm", "rock", "hiphop", "indie", "ambient")
+ORDER = ("funk", "edm", "rock", "hiphop", "indie", "ambient",
+         "jazz", "house", "rnb", "latin", "synthwave", "folk")
 
 # 音乐态专用限位（非音乐态仍是 6°/4°/12°/s）
-MUSIC_LIMITS = {"pitch": 20.0, "roll": 20.0, "yaw": 15.0, "rate": 45.0}
+MUSIC_LIMITS = {"pitch": 11.0, "pulse_pitch": 13.0, "roll": 9.0,
+                "yaw": 12.0, "rate": 26.0}
 NECK_LIMIT = 60.0  # |head_yaw - body_yaw| 线束保护（度）
 
 
@@ -77,7 +91,7 @@ def is_night(volume: int | None) -> bool:
 
 
 def next_name(name: str | None) -> str:
-    """funk → edm → rock → hiphop → indie → ambient → funk。"""
+    """12 套顺序轮切：funk → … → folk → funk。"""
     current = name if name in ORDER else DEFAULT_PRESET
     return ORDER[(ORDER.index(current) + 1) % len(ORDER)]
 

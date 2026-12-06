@@ -66,7 +66,7 @@ VLM_ENABLED=1
 - **音频前端**：`motion/audio_dsp.py` 汉宁窗 + 1024 点 rfft → 低频 60–150Hz 半波整流频谱通量 → 快攻 0.65 / 慢放 0.12 包络；15s 滑动 AGC 给相对张力（脱离绝对音量阈值），`SILENT_FLOOR=0.004` 判真静音，每帧 `seq` 去重。`Groove` 用 8s 归一化自相关估 BPM（65–160，冷启动 4s 内 conf=0，抛物线插值 + 半拍纠正），`conf≥0.4` 锁拍走真实 BPM，低置信用 95 BPM 基底，低频瞬态直接叠加点头/天线。
 - **音乐态收敛**：常规限幅 pitch 11° / roll 9° / yaw 12° / 26°/s（单次重拍脉冲可短时 13°），保留 `|head_yaw-body_yaw| ≤ 60°` 颈部保护；非音乐态与打盹不变。
 - **大动作门控**：低频瞬态按预设 `accent_beats`（4 或 8 拍）对齐小节重拍，触发后进入 `accent_cooldown_sec`（2.5–3.5s）冷却，冷却期内瞬态压到 0.2× 只留基底正弦；15s AGC 张力按 `ENERGY_VERSE=0.4 → ENERGY_CHORUS=1.0` 映射整体动幅（主歌克制、副歌展开）。
-- **预设细节**：新增 `pitch_offset/roll_offset/head_lag/antenna_phase/accent_cooldown_sec/accent_beats/accent_min_energy` 与 `ANTENNA_GRAVITY_OFFSET_DEG=10°`；funk 反相天线+每 4 拍轻脉冲、edm 仅高张力（≥0.8）重拍、rock −3° 微仰角+每 8 拍、hiphop +3° 歪头+慢半拍、indie 中频柔和低瞬态、ambient 禁用瞬态。
+- **预设细节**：新增 `pitch_offset/roll_offset/head_lag/antenna_phase/accent_cooldown_sec/accent_beats/accent_min_energy` 与 `ANTENNA_GRAVITY_OFFSET_DEG=10°`；funk 反相天线+每 4 拍轻脉冲、edm 仅高张力（≥0.8）重拍、rock −3° 微仰角+每 8 拍、hiphop +3° 歪头+慢半拍、indie 中频柔和低瞬态、ambient 禁用瞬态；新增 jazz（摇摆 8 拍）、house（四四拍推进）、rnb（慢摇微歪头）、latin（胯摆反相天线）、synthwave（慢半拍镲片）、folk（原声轻晃）。分类关键词同步补齐 bossa/swing、deep house/nu disco、neo soul、reggaeton/afrobeats、retrowave/synth pop、acoustic/singer-songwriter 等。
 - **律动表现**：音乐态头部幅度放宽到 pitch 9° / roll 7°，角速度上限 28°/s（非音乐态仍 6°/4°/12°/s）；每 2.5s 打印 `[GROOVE] 锁拍 ~N BPM (conf=…, agc=…)` 或 `[GROOVE] 瞬态/保底 (conf=…, agc=…)`。静音 >1.5s 只淡出回呼吸（保留听歌模式），复声立即恢复，满 `MUSIC_IDLE_EXIT_SEC` 才退出。`motion_loop` 落后超过 3 帧直接对齐当前时刻，不追帧。
 - **律动收紧**：有效 BPM 限定 65–160，并要求相邻节拍间隔变异系数 ≤0.30（对输入 RMS 做一阶低通聚焦鼓点低频，兼容带人声/混响的外放），65–160 之外的人声顿挫（实测 175–233 BPM）与非稳定脉冲不再误触；听歌模式未锁出 BPM 时用 ~95 BPM 低幅保底轻晃；VAD 正在收音或打盹态（非听歌模式）时不更新律动。
 - **TTS 口音稳定**：混说文本 `TTS_MIXED_LANGUAGE` 默认 `Chinese`（不再 `Auto` 漂移）；无标签的 2–4 字短句在送 0.6B 模型前先合并到下一句。
@@ -75,14 +75,14 @@ VLM_ENABLED=1
 ## 音乐律动 v2：元数据 + 曲风预设
 
 - **后台元数据**（`music/metadata.py`）：daemon 线程 `PlaybackWorker` 每 3s 投影 `Playback` 快照，主线程只读 `snapshot()`，网络/osascript 不进 50Hz 循环。双源 `FailoverSource`：Spotify Web API（`SPOTIFY_CLIENT_ID`，纯 stdlib PKCE，token 0600 原子写，`python -m music.spotify` 一次性登录）失败退避 60s 期间自动走 AppleScript（Spotify/Apple Music，零配置）。
-- **曲风预设**（`music/presets.py`、`music/classifier.py`）：funk/edm/rock/hiphop/indie/ambient 六套基质（sway、offset、三频增益、body_yaw、头部滞后、天线）；分类先按艺人 genres 最长词匹配，无标签/403/分差 <0.2 时等 ≥4s 真实音频（最长 8s）按 BPM+低频占比兜底。
+- **曲风预设**（`music/presets.py`、`music/classifier.py`）：funk/edm/rock/hiphop/indie/ambient/jazz/house/rnb/latin/synthwave/folk 十二套基质（sway、offset、三频增益、body_yaw、头部滞后、天线）；分类先按艺人 genres 最长词匹配，无标签/403/分差 <0.2 时等 ≥4s 真实音频（最长 8s）按 BPM+低频占比兜底。
 - **导演**（`music/director.py`）：主线程唯一决策。曲目 ID（缺 ID 用 `name|artist|album`）变化 → 1.2s 换歌上挑脉冲并解锁；每曲只锁一次预设；`is_playing` 映射听歌模式（True→进入并屏蔽歌词插嘴，False→0.8s 淡出并退出）；`snapshot() is None` 视为未知、不伪造暂停；用户口语/竖掌 stop 优先，直到新曲或再次手动开启。
 - **动作与安全**：音乐态 pitch/roll ±20°、yaw 15°、角速度 45°/s，叠加 `|head_yaw - body_yaw| ≤ 60°` 线束保护；非音乐态仍 6°/4°/12°/s、打盹 12°。
 - **载荷扩展**：`GET /me/player` 提供 `kind`（track/episode/ad）、`volume`、`progress_ms`、`duration_ms`、`device_type`；AppleScript 同步读 `sound volume`（失败 None）。播客→静音陪伴（不打断、不律动），广告→暂停律动，结束自动恢复；曲目按进度做前奏 0.45→1.0、尾奏 1.0→0.5 的 `arc_gain`。音量三档：≤25 深夜 ×0.35 且禁 body_yaw、点头 ≤7°；26–65 ×0.75–1.0；66–100 ×1.0–1.2；未知 ×0.85，最终仍走 20°/45°/s 与 60° 颈部保护。状态行补 `vol=70%×1.04` 与 `type=episode`。
 - **诊断与兜底**：启动打印 `[META] 元数据轮询已启动 source=…`；AppleScript 非 0 退出/解析失败首次打印 `[META] AppleScript 失败：…`（同类只打一次）；首次拿到播放中曲目或切歌打印 `[META] 检测到播放：名 - 歌手 (playing/paused)`。曲目脚本按字段独立 `try`，artist/album 缺失用 `""` 兜底；`stopped` 视为暂停。
 - **AppleScript 健壮性**：脚本用非保留变量名（`state_text` 等）并逐字段 try，`osacompile` 真机语法校验进 CI；`SPOTIFY_CLIENT_ID` 已配但缺 token/刷新失败时首次提示 `[META] Spotify Web API 未授权（请先运行 python -m music.spotify），已降级 AppleScript`。自相关所有下标经 `_at()` 钳位，任意缓冲长度不越界。
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。
-- **换风格口令**：听歌模式下「换一个动作 / 换个风格 / 换个跳法」不当歌词丢弃，直接按 funk→edm→rock→hiphop→indie→ambient 轮切并锁定当前曲目，打印 `[MUSIC] 手动切换曲风 → <preset>`。
+- **换风格口令**：听歌模式下「换一个动作 / 换个风格 / 换个跳法」不当歌词丢弃，直接按 funk→edm→rock→hiphop→indie→ambient→jazz→house→rnb→latin→synthwave→folk 轮切并锁定当前曲目，打印 `[MUSIC] 手动切换曲风 → <preset>`。
 - **无损抓音（macOS 14.2+）**：`tools/audio_tap.swift` 用 `AudioHardwareCreateProcessTap` + 私有聚合设备抓 Spotify/Music 进程音频（不改系统音量），stdout 输出原生 float32 PCM，Python `music/tap.py` 按 stderr 报告的采样率/声道下混+重采样到 16kHz 480 帧；进程重启 3s 退避重连；`MUSIC_AUDIO_SOURCE=auto|tap|blackhole|mic`，失败自动降级 mic 并打印原因。Tap/BlackHole 激活时语音麦克风不再喂 DSP，低频桶切 60–150Hz、锁拍门槛 0.4。
 - **静态 BPM 先验**：`music/bpm_lookup.py` 在后台 worker 切歌时用 stdlib urllib 查 Deezer（search→track.bpm，3s 超时，按曲签名缓存，失败/0 静默 None）；`Groove` 把先验 ×2/÷2 折叠进 65–160 并锁定基底正弦，低频通量只做相位微调（PLL）与瞬态冲击，切歌清除先验；状态行显示 `BPM=118(lock)`。
 - **延迟补偿**：`MUSIC_AUDIO_DELAY_MS>0` 时用环形队列延后 `Features` 再送 Groove（AirPlay/HomePod 约 1.8–2.0s），0 时零开销直通。

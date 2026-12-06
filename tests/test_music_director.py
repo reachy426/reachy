@@ -18,8 +18,9 @@ def _play(name="Song", playing=True, track_id="t1", genres=()):
 
 
 class PresetTest(unittest.TestCase):
-    def test_six_presets_are_legal(self):
-        self.assertEqual(set(PRESETS), {"funk", "edm", "rock", "hiphop", "indie", "ambient"})
+    def test_twelve_presets_are_legal(self):
+        self.assertEqual(set(PRESETS), {"funk", "edm", "rock", "hiphop", "indie", "ambient",
+                                        "jazz", "house", "rnb", "latin", "synthwave", "folk"})
         for name, preset in PRESETS.items():
             with self.subTest(preset=name):
                 self.assertLessEqual(preset.pitch, 20.0)
@@ -30,12 +31,14 @@ class PresetTest(unittest.TestCase):
                 self.assertTrue(0.0 <= preset.head_lag <= 1.0)
                 self.assertGreater(preset.sway_hz, 0.0)
 
-    def test_rotation_order_cycles(self):
-        self.assertEqual(ORDER, ("funk", "edm", "rock", "hiphop", "indie", "ambient"))
+    def test_rotation_order_cycles_all_twelve(self):
+        self.assertEqual(ORDER, ("funk", "edm", "rock", "hiphop", "indie", "ambient",
+                                 "jazz", "house", "rnb", "latin", "synthwave", "folk"))
         director = Director()
-        director._preset = "indie"
-        seen = [director.rotate_preset() for _ in range(6)]
-        self.assertEqual(seen, ["ambient", "funk", "edm", "rock", "hiphop", "indie"])
+        director._preset = "funk"
+        seen = [director.rotate_preset() for _ in range(12)]
+        self.assertEqual(seen, ["edm", "rock", "hiphop", "indie", "ambient", "jazz",
+                                "house", "rnb", "latin", "synthwave", "folk", "funk"])
 
     def test_neck_guard_limits_relative_yaw(self):
         head, body = clamp_neck(math.radians(90), math.radians(5))
@@ -50,6 +53,23 @@ class ClassifierTest(unittest.TestCase):
         self.assertEqual(classify_genres(["hip hop", "trap"])[0], "hiphop")
         self.assertIsNone(classify_genres(["rock", "indie"])[0])  # 分差 < 0.2 → DSP
         self.assertIsNone(classify_genres([])[0])
+
+    def test_new_genre_keywords_classify(self):
+        cases = {
+            "bossa nova": "jazz",
+            "deep house": "house",
+            "neo soul": "rnb",
+            "reggaeton": "latin",
+            "synthwave": "synthwave",
+            "singer-songwriter": "folk",
+            "post-rock": "folk",
+            "afrobeats": "latin",
+            "nu disco": "house",  # 跨曲风最长匹配压过 funk 的 disco
+        }
+        for genre, expected in cases.items():
+            with self.subTest(genre=genre):
+                self.assertEqual(classify_genres([genre])[0], expected)
+        self.assertIsNone(classify_genres(["house", "latin"])[0])  # 分差 < 0.2
 
     def test_dsp_fallback_rules(self):
         self.assertEqual(classify_dsp(128, 0.6), "edm")
