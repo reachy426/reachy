@@ -16,6 +16,7 @@ from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
+from motion.player import MovePlayer, catalog_tag
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 from robot.vision import FaceTracker
 
@@ -54,6 +55,7 @@ class ReachyFSM:
                                    config.vision_dead_zone, config.vision_ema, config.vision_rate,
                                    config.vision_invert_yaw, config.vision_invert_pitch)
         self.affect = Affect(config.affect_doze_after, config.affect_valence_tau, config.affect_arousal_tau, now=time.monotonic())
+        self.moves = MovePlayer()
         self.mixer = MotionMixer(self._idle, self._talking, self.gaze, self.overlay, self.body,
                                  self.head_limit, self.affect, hz=config.mixer_hz)
     def transition(self, new_state: State) -> None:
@@ -130,6 +132,12 @@ class ReachyFSM:
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
+                    if not music.enabled:
+                        heard = catalog_tag(text)
+                        if heard:
+                            self.moves.request(*heard)
+                        else:
+                            self.moves.request_heard(getattr(stt, "last_emotion", None))
                     if not music.enabled and music.enter_phrase(text):  # 本地直通兜底
                         print("[MUSIC] 本地直通：进入听歌模式", flush=True); music.enter(); continue
                     if handle_music(self, text):

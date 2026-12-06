@@ -6,8 +6,11 @@ import asyncio
 import time
 
 from brain.dialogue_log import append_turn
+from brain.music import music
 from brain.runtime import SPEAK_HANGOVER, State
 from brain.speak import stream_speak
+from motion.life_moves import note_waiting
+from motion.player import catalog_tag
 
 
 async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> None:
@@ -16,10 +19,14 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
     fsm._interrupt = asyncio.Event()
     fsm._reply_parts = []
     fsm.transition(State.THINKING)
+    note_waiting(fsm, music_on=music.enabled)
 
     def note_segment(segment: str) -> None:
         fsm._reply_parts.append(segment)
         fsm._note_spoken(segment)
+        named = catalog_tag(segment)
+        if named and not music.enabled:
+            fsm.moves.request(*named)
 
     def thinking() -> None:
         if fsm.state is State.THINKING:
@@ -28,6 +35,8 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
     def on_action(action: str) -> None:
         fsm.overlay.trigger(action, time.monotonic())
         fsm.affect.on_tag(action, time.monotonic())
+        if not music.enabled:
+            fsm.moves.request_tag(action)
 
     try:
         await stream_speak(turn, text, llm, tts, duplex, stop_event,

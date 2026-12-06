@@ -1,0 +1,116 @@
+[
+  {
+    "name": "chicken_peck",
+    "description": "A sharp, forward, chicken-like pecking motion.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "chin_lead",
+    "description": "A forward motion led by the chin, combining translation and pitch.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "dizzy_spin",
+    "description": "A circular 'dizzy' head motion combining roll and pitch.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "grid_snap",
+    "description": "A robotic, grid-snapping motion using square waveforms.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "groovy_sway_and_roll",
+    "description": "A side-to-side sway combined with a corresponding roll for a groovy effect.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "head_tilt_roll",
+    "description": "A continuous side-to-side head roll (ear to shoulder).",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "interwoven_spirals",
+    "description": "A complex spiral motion using three axes at different frequencies.",
+    "duration_s": 3.96,
+    "frames": 199
+  },
+  {
+    "name": "jackson_square",
+    "description": "Traces a rectangle via a 5-point path, with sharp twitches on arrival at each checkpoint.",
+    "duration_s": 5.0,
+    "frames": 251
+  },
+  {
+    "name": "neck_recoil",
+    "description": "A quick, transient backward recoil of the neck.",
+    "duration_s": 1.86,
+    "frames": 94
+  },
+  {
+    "name": "pendulum_swing",
+    "description": "A simple, smooth pendulum-like swing using a roll motion.",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "polyrhythm_combo",
+    "description": "A 3-beat sway and a 2-beat nod create a polyrhythmic feel.",
+    "duration_s": 2.88,
+    "frames": 145
+  },
+  {
+    "name": "sharp_side_tilt",
+    "description": "A sharp, quick side-to-side tilt using a triangle waveform.",
+    "duration_s": 2.88,
+    "frames": 145
+  },
+  {
+    "name": "side_glance_flick",
+    "description": "A quick glance to the side that holds, then returns.",
+    "duration_s": 1.86,
+    "frames": 94
+  },
+  {
+    "name": "side_peekaboo",
+    "description": "A multi-stage peekaboo performance, hiding and peeking to each side.",
+    "duration_s": 5.0,
+    "frames": 251
+  },
+  {
+    "name": "side_to_side_sway",
+    "description": "A smooth, side-to-side sway of the entire head.",
+    "duration_s": 1.86,
+    "frames": 94
+  },
+  {
+    "name": "simple_nod",
+    "description": "A simple, continuous up-and-down nodding motion.",
+    "duration_s": 1.82,
+    "frames": 92
+  },
+  {
+    "name": "stumble_and_recover",
+    "description": "A simulated stumble and recovery with multiple axis movements. Good vibes",
+    "duration_s": 1.84,
+    "frames": 93
+  },
+  {
+    "name": "uh_huh_tilt",
+    "description": "A combined roll-and-pitch uh-huh gesture of agreement.",
+    "duration_s": 1.82,
+    "frames": 92
+  },
+  {
+    "name": "yeah_nod",
+    "description": "An emphatic two-part yeah nod using transient motions.",
+    "duration_s": 1.86,
+    "frames": 94
+  }
+]

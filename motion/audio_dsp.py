@@ -23,6 +23,8 @@ LOW_BAND = (80.0, 350.0)   # 默认走 Reachy 小麦克风：拓宽低频桶
 BLACKHOLE_BAND = (60.0, 150.0)  # BlackHole 44.1k 独立采音：聚焦底鼓
 MID_BAND = (250.0, 2000.0)
 HIGH_BAND = (2000.0, 6000.0)
+MID_SNARE = (180.0, 2500.0)  # 军鼓主体，公开鼓转录的中频桶
+HAT_BAND = (6000.0, 7900.0)  # 16k 下的踩镲
 SNARE_ATTACK, SNARE_RELEASE = 0.55, 0.10
 SNARE_BASELINE = 0.02         # 慢基线时间常数（≈1.5s）
 SNARE_RATIO_BASE = 1.6        # 快/慢超过该倍数才算突刺
@@ -39,6 +41,7 @@ class Features:
     paused: bool
     snare: float = 0.0          # 军鼓瞬态强度 0–1（高频突刺 vs 慢基线）
     kick: float = 0.0           # 底鼓瞬态强度 0–1（低频突刺 vs 慢基线）
+    hat: float = 0.0            # 踩镲瞬态 0–1（>6kHz）
 
 
 def _band_bins(lo: float, hi: float) -> tuple[int, int]:
@@ -49,6 +52,7 @@ def _band_bins(lo: float, hi: float) -> tuple[int, int]:
 _LOW = _band_bins(*LOW_BAND)
 _MID = _band_bins(*MID_BAND)
 _HIGH = _band_bins(*HIGH_BAND)
+_HAT = _band_bins(*HAT_BAND)
 
 
 class AudioDsp:
@@ -61,6 +65,8 @@ class AudioDsp:
         self._snare_env = 0.0
         self._snare_base = 0.0
         self._kick_base = 0.0
+        self._hat_env = 0.0
+        self._hat_base = 0.0
         self._seq = 0
         self._agc: deque[float] = deque(maxlen=AGC_MAX)
         self._last_loud = 0.0
@@ -78,11 +84,14 @@ class AudioDsp:
         spectrum = np.abs(np.fft.rfft(windowed, n=FFT_SIZE))
         flux = float(np.maximum(0.0, spectrum[self._low[0]:self._low[1]] - self._prev[self._low[0]:self._low[1]]).sum())
         high = float(np.maximum(0.0, spectrum[_HIGH[0]:_HIGH[1]] - self._prev[_HIGH[0]:_HIGH[1]]).sum())
+        mid = float(np.maximum(0.0, spectrum[_MID[0]:_MID[1]] - self._prev[_MID[0]:_MID[1]]).sum())
+        hat_flux = float(np.maximum(0.0, spectrum[_HAT[0]:_HAT[1]] - self._prev[_HAT[0]:_HAT[1]]).sum())
         self._prev = spectrum
         alpha = ATTACK if flux > self._env else RELEASE
         self._env += alpha * (flux - self._env)
-        snare_alpha = SNARE_ATTACK if high > self._snare_env else SNARE_RELEASE
-        self._snare_env += snare_alpha * (high - self._snare_env)
+        snare_raw = max(high, mid * 0.35)
+        snare_alpha = SNARE_ATTACK if snare_raw > self._snare_env else SNARE_RELEASE
+        self._snare_env += snare_alpha * (snare_raw - self._snare_env)
         self._snare_base += SNARE_BASELINE * (self._snare_env - self._snare_base)
         ratio = self._snare_env / max(1e-6, self._snare_base)
         snare = 0.0
@@ -93,13 +102,20 @@ class AudioDsp:
         kick = 0.0
         if level >= SILENT_FLOOR and kick_ratio > SNARE_RATIO_BASE:
             kick = min(1.0, (kick_ratio - SNARE_RATIO_BASE) / 3.0)
+        hat_alpha = SNARE_ATTACK if hat_flux > self._hat_env else SNARE_RELEASE
+        self._hat_env += hat_alpha * (hat_flux - self._hat_env)
+        self._hat_base += SNARE_BASELINE * (self._hat_env - self._hat_base)
+        hat_ratio = self._hat_env / max(1e-6, self._hat_base)
+        hat = 0.0
+        if level >= SILENT_FLOOR and hat_ratio > SNARE_RATIO_BASE:
+            hat = min(1.0, (hat_ratio - SNARE_RATIO_BASE) / 3.0)
         self._agc.append(level)
         reference = float(np.percentile(np.asarray(self._agc), 90)) if self._agc else 0.0
         tension = min(2.0, level / max(SILENT_FLOOR, reference))
         if level >= SILENT_FLOOR:
             self._last_loud = now
         self._last = Features(self._seq, level, self._env, tension,
-                              (now - self._last_loud) >= PAUSE_SEC, snare, kick)
+                              (now - self._last_loud) >= PAUSE_SEC, snare, kick, hat)
         return self._last
 
     def configure(self, low_band: tuple[float, float]) -> None:

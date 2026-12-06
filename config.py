@@ -94,8 +94,11 @@ class Settings:
     mlx_audio_venv_py: str = _env("MLX_AUDIO_VENV_PY", os.path.expanduser("~/mlx-audio-venv/bin/python"))
 
     # --- STT ---
-    stt_engine: str = _env("STT_ENGINE", "mlx_whisper")
+    stt_engine: str = _env("STT_ENGINE", "sensevoice")
     stt_mlx_model: str = _env("STT_MLX_MODEL", "mlx-community/whisper-large-v3-turbo-q4")
+    stt_sensevoice_dir: str = _env(
+        "STT_SENSEVOICE_DIR",
+        os.path.expanduser("~/Documents/ChatGPT/Reachy/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"))
     stt_initial_prompt: str = _env("STT_INITIAL_PROMPT", "")
 
     vad_silence_frames: int = max(1, _int("VAD_SILENCE_FRAMES", 19))

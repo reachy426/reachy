@@ -44,6 +44,7 @@ class Affect:
         self.valence_tau = max(1.0, valence_tau)
         self.arousal_tau = max(1.0, arousal_tau)
         self._now = self._touch_at = now
+        self._edge: str | None = None
 
     # --- 输入 ---
     def touch(self, now: float) -> None:
@@ -60,6 +61,7 @@ class Affect:
         self.dozing = False
         self.arousal = max(self.arousal, WAKE_AROUSAL)
         if was_dozing:
+            self._edge = "wake"
             print("[AFFECT] 唤醒", flush=True)
 
     def on_speech(self, now: float) -> None:
@@ -93,15 +95,25 @@ class Affect:
         idle = self._now - self._touch_at
         if not self.dozing and idle >= self.doze_after:
             self.dozing = True
+            self._edge = "sleep"
             print(f"[AFFECT] 进入打盹（空闲 {idle:.0f}s ≥ {self.doze_after:.0f}s）", flush=True)
         if self.dozing and idle < self.doze_after:
             self.dozing = False
+            self._edge = "wake"
             print("[AFFECT] 唤醒", flush=True)
         target = DOZE_AROUSAL if self.dozing else NEUTRAL_AROUSAL
         self.arousal += (target - self.arousal) * (1.0 - math.exp(-dt / self.arousal_tau))
         self.valence *= math.exp(-dt / self.valence_tau)  # 回中性
         self.valence = _clamp(self.valence, -1.0, 1.0)
         self.arousal = _clamp(self.arousal, 0.0, 1.0)
+
+    def take_edge(self) -> str | None:
+        edge, self._edge = self._edge, None
+        return edge
+
+    @property
+    def idle(self) -> float:
+        return max(0.0, self._now - self._touch_at)
 
     # --- 供混合器读取的标量偏置 ---
     @property

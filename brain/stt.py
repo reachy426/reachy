@@ -15,7 +15,7 @@ from brain.stt_whisper import STT as WhisperSTT
 from brain.stt_whisper import _join_segments, _prepare_audio
 from config import config
 
-ENGINES = ("mlx_whisper", "whisper")
+ENGINES = ("sensevoice", "mlx_whisper", "whisper")
 # Keep MLX model, streams and cache maintenance on one thread across turns.
 _MLX_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-stt")
 
@@ -43,14 +43,23 @@ class STT:
             raise ValueError(f"STT_ENGINE must be one of {', '.join(ENGINES)}; got {self.engine!r}")
         self.mlx_model = _select_model(mlx_model or config.stt_mlx_model)
         self._whisper = WhisperSTT(model_size, device, compute_type) if self.engine == "whisper" else None
+        self._sense = None
         self.last_language_rejected = False
         self.last_emotion = None
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
         self.last_language_rejected = False
-        self.last_emotion = None  # Neither Whisper backend provides emotion metadata.
+        self.last_emotion = None
         if language == "auto":
             language = None
+        if self.engine == "sensevoice":
+            if self._sense is None:
+                from brain.stt_sensevoice import SenseVoiceSTT
+                self._sense = SenseVoiceSTT()
+            text = await self._sense.transcribe(audio, language)
+            self.last_emotion = self._sense.last_emotion
+            self.last_language_rejected = self._sense.last_language_rejected
+            return text
         if self._whisper is not None:
             text = await self._whisper.transcribe(audio, language)
             self.last_language_rejected = self._whisper.last_language_rejected

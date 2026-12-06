@@ -15,6 +15,8 @@ from brain.proactive import Greeter
 from config import config
 from motion.audio_dsp import Features
 from motion.groove import STATUS_INTERVAL, Groove
+from motion.hit_hold import HitHold
+from motion.life_moves import apply as life_moves
 from music.loop import MusicRuntime
 from music.presets import clamp_neck
 
@@ -44,6 +46,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
 
     groove = Groove(config.music_groove_enabled,
                     conf_gate=0.25 if not config.music_audio_device else 0.4)
+    hits = HitHold()
     engine = MusicRuntime()
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
@@ -83,6 +86,9 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                     music.exit("音乐停止，恢复对话")
             beat = groove.pose_at(t, features)
         beat, body_extra, status = engine.tick(now, t, features, groove)
+        if music_on and features is not None:
+            hits.note(features, now)
+            beat = hits.add(beat, now)
         if status:
             print(status, flush=True)
         face = vision.latest() if vision is not None else None
@@ -92,10 +98,20 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             fsm.affect.on_speech(now); fsm.overlay.trigger("perk", now)
             if config.proactive_speak:
                 asyncio.create_task(_speak_canned(fsm, greeting))
+        life_moves(fsm, now, face=face, idle=idle, music_on=music_on)
+        moves = getattr(fsm, "moves", None)
+        clip = None
+        if moves is not None and not music_on and fsm.state not in (
+                State.SPEAKING, State.DANCING):
+            clip = moves.sample(now)
         if fsm.state is State.DANCING:
             head, antennas, body = fsm._dance.pose_at(t)
             fsm.mini.set_target(head=fsm.head_limit.apply(head, dt),
                                 antennas=antennas, body_yaw=body)
+        elif clip is not None:
+            head, antennas, body = clip
+            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt),
+                                antennas=list(antennas), body_yaw=float(body))
         else:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain
             head, antennas, body = fsm.mixer.compose(
