@@ -1,4 +1,7 @@
 """本地手势：几何判定、去抖/冷却、抓拍编码、FSM 反应（不连相机）。"""
+import contextlib
+import io
+import threading
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
@@ -58,6 +61,26 @@ class GateTest(unittest.TestCase):
 
 
 class SnapshotTest(unittest.TestCase):
+    def test_snapshot_waits_for_first_frame(self):
+        eyes = Eyes()
+        threading.Timer(0.1, lambda: setattr(eyes, "_pixel", object())).start()
+        with patch("robot.eyes._to_image", return_value=Image.new("RGB", (40, 20))):
+            data = eyes.snapshot_jpeg(wait=0.8)
+        self.assertTrue(data and data.startswith(b"\xff\xd8"))
+
+    def test_snapshot_logs_when_no_frame_or_decode_fails(self):
+        eyes = Eyes()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertIsNone(eyes.snapshot_jpeg(wait=0.0))
+        self.assertIn("[VLM] 抓帧失败", buffer.getvalue())
+        eyes._pixel = object()
+        buffer = io.StringIO()
+        with patch("robot.eyes._to_image", side_effect=RuntimeError("bad buffer")), \
+                contextlib.redirect_stdout(buffer):
+            self.assertIsNone(eyes.snapshot_jpeg())
+        self.assertIn("bad buffer", buffer.getvalue())
+
     def test_encode_jpeg_caps_long_side(self):
         data = encode_jpeg(Image.new("RGB", (4000, 1000), "white"))
         self.assertTrue(data.startswith(b"\xff\xd8"))

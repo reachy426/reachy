@@ -114,7 +114,7 @@ class Settings:
     vlm_enabled: bool = _bool("VLM_ENABLED", True)
     vlm_base_url: str = _env("VLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
     vlm_api_key: str = _env("VLM_API_KEY", "")
-    vlm_model: str = _env("VLM_MODEL", "qwen-vl-plus")
+    vlm_model: str = _env("VLM_MODEL", "")  # 空=从 /v1/models 自动取已加载模型
     vlm_timeout: float = max(1.0, _float("VLM_TIMEOUT", 8.0))
     cloud_temperature: float = _float("CLOUD_TEMPERATURE", 0.65)
     local_temperature: float = _float("LOCAL_TEMPERATURE", 0.5)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+import time
 
 from config import config
 
@@ -127,13 +128,20 @@ class Eyes:
         return gesture if now - at <= 1.5 else None
 
     # ---- 抓拍 ----
-    def snapshot_jpeg(self, max_side: int = 768) -> bytes | None:
-        pixel, self._pixel = self._pixel, self._pixel  # 读引用，不清理以便复用
+    def snapshot_jpeg(self, max_side: int = 768, wait: float = 0.6) -> bytes | None:
+        """取最近一帧；缓存为空时同步等最多 wait 秒（相机 5FPS，约 0.2s 一帧）。"""
+        deadline = time.monotonic() + max(0.0, wait)
+        while self._pixel is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        pixel = self._pixel
         if pixel is None:
+            print(f"[VLM] 抓帧失败：等待 {wait:.1f}s 仍无相机帧"
+                  f"（VISION_ENABLED=0 或相机未启动）", flush=True)
             return None
         try:
             return encode_jpeg(_to_image(pixel), max_side=max_side)
-        except Exception:  # noqa: BLE001 — 无 pyobjc/PIL 时降级为 None
+        except Exception as exc:  # noqa: BLE001 — 无 pyobjc/PIL/像素格式不匹配时降级
+            print(f"[VLM] 抓帧失败：{type(exc).__name__}: {exc}", flush=True)
             return None
 
 
