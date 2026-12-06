@@ -43,6 +43,27 @@
 - 停顿补话：只保留未播原始转写片段（≤3 段、各 8s 过期），拼好后交给新 `turn_id`；进入 `SPEAKING` 或主动打断清空。
 - 幻觉过滤：字幕署名（含 `优优独播剧场` / `YoYo Television`）、句首字幕横杠、纯标点整段丢弃。
 
+## 视觉双轨（Phase 6）
+
+日常离线用本地 `Qwen2.5-VL-3B-Instruct-4bit`（`mlx_vlm.server`，8081 端口）就够玩：一张图约 1 秒、零外网、16GB 里常驻约 2.5GB。
+需要更高精度识别小物体、读英文小字，或绕开 3B 模型的安全假拒答时，把 `.env` 里这四项切回云端即可，**零代码改动**：
+
+```
+VLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+VLM_MODEL=qwen-vl-plus
+VLM_API_KEY=sk-...
+VLM_ENABLED=1
+```
+
+云端 `qwen-vl-plus` 约 1 元看 800 次。`VLM_MODEL` 留空时会自动从 `/v1/models` 取已加载模型并缓存；仅连接失败或 404/400 才重新探测。
+本地文本兜底也可复用同一进程：`LOCAL_LLM_BASE_URL=http://127.0.0.1:8081/v1` + `LOCAL_LLM_MODEL=`（留空自动探测），16GB 专机无需同时常驻 8080 与 8081。
+
+## Phase 7：生命感与主动存在感
+
+- **音乐律动**（`motion/groove.py`，`MUSIC_GROOVE_ENABLED=1`）：纯 numpy 能量包络 + onset + 中位间隔估 BPM。仅 IDLE/LISTENING、无人声、连续稳定 ~2.5s 才淡入；人声/对话/音乐停立刻让位。叠加在 50Hz mixer，最终仍走 `HeadLimiter`（6°/4°/12°/s）。
+- **克制主动欢迎**（`brain/proactive.py`，`PROACTIVE_GREET_ENABLED=1`）：离开 `PROACTIVE_AWAY_SEC`（默认 600s）→ 人脸重新稳定 1s → 空闲态 → 距上次 ≥ `PROACTIVE_COOLDOWN_SEC`（默认 1800s）才触发一次 `perk`/`nod`；`PROACTIVE_SPEAK=1` 时补一句「回来啦」。日志 `[PROACTIVE] 触发欢迎`。
+- **对话可读性**：终端 `[REPLY]` 打印完整回复；每次对话同时写 JSONL（`~/.reachy-mini/dialogue.jsonl`）与 Markdown 镜像 `logs/dialogue.md`（`DIALOGUE_MD` 可改）。
+
 ## 端到端基线工具
 
 ```bash

@@ -59,9 +59,13 @@ class MotionMixer:
                       clamp_sym(base - shimmer, ANTENNA_LIMIT)]
 
     def compose(self, now: float, dt: float, t: float, *, speaking: bool, rms: float,
-                face, gaze_gain: float):
+                face, gaze_gain: float, groove: tuple[float, float, float] | None = None):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
+        if groove is not None and any(abs(v) > 1e-6 for v in groove):  # 音乐律动层
+            pitch, yaw, antenna = groove
+            head = head @ create_head_pose(pitch=pitch, yaw=yaw, degrees=False)
+            antennas = [clamp_sym(a + antenna, ANTENNA_LIMIT) for a in antennas]
         if speaking:
             talk_head, talk_antennas = self.talking.pose_at(t, rms)   # L2 说话层
             head = head @ talk_head

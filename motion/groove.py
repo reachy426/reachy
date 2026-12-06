@@ -1,0 +1,83 @@
+"""motion/groove.py — 纯 numpy 音乐节拍跟踪（零 GPU、零模型）。
+
+只看麦克风 RMS 序列：滑动能量均值 + 峰值 onset + 中位间隔估 BPM。仅在
+IDLE/LISTENING、无人声、且连续稳定 ~2.5s 后才激活；人声/对话/音乐停立刻淡出。
+输出极小幅度，交给 mixer → HeadLimiter（6°/4°/12°/s）硬限幅。
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+
+WINDOW = 200              # ~6s @30ms 帧
+MIN_STABLE = 2.5          # 连续稳定节拍秒数
+ONSET_RATIO = 1.6         # 当前能量 / 滑动均值 ≥ 该倍数算鼓点
+MIN_ENERGY = 0.004        # 静音门限（RMS）
+AMP_PITCH = math.radians(2.0)
+AMP_YAW = math.radians(1.2)
+AMP_ANTENNA = math.radians(6.0)
+
+
+class Groove:
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled
+        self.active = False
+        self.bpm = 0.0
+        self.level = 0.0
+        self._rms: deque[float] = deque(maxlen=WINDOW)
+        self._onsets: deque[float] = deque(maxlen=16)
+        self._last_onset = -1e9
+        self._stable_since = 0.0
+
+    def update(self, rms: float, now: float, *, voice: bool, allowed: bool) -> None:
+        if not self.enabled or voice or not allowed:
+            self._fade(now, reason="人声" if voice else "非空闲态")
+            return
+        self._rms.append(max(0.0, float(rms)))
+        if len(self._rms) < 12:
+            return
+        mean = float(np.mean(self._rms))
+        if mean < MIN_ENERGY:
+            self._fade(now, reason="安静")
+            return
+        if self._rms[-1] > mean * ONSET_RATIO and now - self._last_onset > 0.15:
+            self._onsets.append(now)
+            self._last_onset = now
+        self.level = min(1.0, mean * 60.0)
+        recent = [t for t in self._onsets if now - t <= 4.0]
+        if len(recent) < 4:
+            return
+        period = float(np.median(np.diff(recent)))
+        if not 0.25 <= period <= 1.2:  # 50–240 BPM
+            self._stable_since = 0.0
+            return
+        self.bpm = 60.0 / period
+        if self.active:
+            return
+        if self._stable_since == 0.0:
+            self._stable_since = now
+        if now - self._stable_since >= MIN_STABLE:
+            self.active = True
+            print(f"[GROOVE] 跟随节拍 ~{self.bpm:.0f} BPM", flush=True)
+
+    def _fade(self, now: float, *, reason: str) -> None:
+        self._rms.clear()
+        self._onsets.clear()
+        self._stable_since = 0.0
+        self.level = 0.0
+        if self.active:
+            self.active = False
+            print(f"[GROOVE] 让位（{reason}）", flush=True)
+
+    def pose_at(self, t: float) -> tuple[float, float, float]:
+        """返回 (pitch, yaw, antenna) 偏移；未激活全零。"""
+        if not self.active or self.level <= 0.01 or self.bpm <= 0.0:
+            return 0.0, 0.0, 0.0
+        beat = 2 * math.pi * (self.bpm / 60.0) * t
+        amp = min(1.0, self.level)
+        return (AMP_PITCH * amp * math.sin(beat),
+                AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
+                AMP_ANTENNA * amp * math.sin(beat))

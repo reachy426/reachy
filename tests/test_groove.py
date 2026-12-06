@@ -1,0 +1,88 @@
+"""音乐律动：节拍估计、人声让位、叠加不越界。"""
+import contextlib
+import io
+import math
+import unittest
+from unittest.mock import Mock
+
+from motion.affect import Affect
+from motion.gaze import GazeController
+from motion.groove import Groove
+from motion.idle import IdleAnimation
+from motion.mixer import MotionMixer
+from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
+
+
+def _drive(groove, bpm=120.0, seconds=5.0, voice=False, allowed=True, step=0.02, start=0.0):
+    period = 60.0 / bpm
+    out = []
+    t = start
+    while t < start + seconds:
+        on_beat = ((t - start) % period) < step
+        groove.update(0.2 if on_beat else 0.01, t, voice=voice, allowed=allowed)
+        out.append(groove.active)
+        t += step
+    return out
+
+
+class GrooveTest(unittest.TestCase):
+    def test_detects_stable_beat_then_follows_bpm(self):
+        groove = Groove()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            active = _drive(groove)
+        self.assertTrue(any(active))
+        self.assertTrue(groove.active)
+        self.assertAlmostEqual(groove.bpm, 120.0, delta=8.0)
+        self.assertIn("[GROOVE] 跟随节拍", buffer.getvalue())
+        pitches = [abs(groove.pose_at(t)[0]) for t in (0.0, 0.1, 0.2, 0.3)]
+        self.assertTrue(all(value <= math.radians(2.0) + 1e-9 for value in pitches))
+        self.assertTrue(any(pitches))
+
+    def test_voice_or_busy_state_yields_immediately(self):
+        groove = Groove()
+        with contextlib.redirect_stdout(io.StringIO()):
+            _drive(groove)
+        self.assertTrue(groove.active)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            groove.update(0.3, 9.0, voice=True, allowed=True)
+        self.assertFalse(groove.active)
+        self.assertEqual(groove.pose_at(9.0), (0.0, 0.0, 0.0))
+        self.assertIn("让位（人声）", buffer.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            _drive(groove, start=10.0, seconds=5.0)
+        self.assertTrue(groove.active)
+        with contextlib.redirect_stdout(io.StringIO()):
+            groove.update(0.3, 30.0, voice=False, allowed=False)
+        self.assertFalse(groove.active)
+
+    def test_disabled_never_activates(self):
+        groove = Groove(enabled=False)
+        _drive(groove)
+        self.assertFalse(groove.active)
+        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
+
+
+class GrooveMixTest(unittest.TestCase):
+    def test_music_layer_stays_inside_hard_caps(self):
+        mixer = MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),
+                            GestureOverlay(), BodyCue(), HeadLimiter(), Affect(), seed=3)
+        last = (0.0, 0.0)
+        worst = math.radians(999)
+        for step in range(80):
+            dt = 0.02
+            head, _antennas, _body = mixer.compose(
+                step * dt, dt, step * dt, speaking=False, rms=0.0, face=(1.0, 1.0),
+                gaze_gain=1.0, groove=(math.radians(5), math.radians(5), math.radians(30)))
+            yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
+            pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
+            self.assertLessEqual(abs(yaw), 6.0 + 1e-6)
+            self.assertLessEqual(abs(pitch), 4.0 + 1e-6)
+            worst = min(worst, 12.0 * dt - math.dist(last, (yaw, pitch)))
+            last = (yaw, pitch)
+        self.assertGreaterEqual(worst, -1e-6)
+
+
+if __name__ == "__main__":
+    unittest.main()
