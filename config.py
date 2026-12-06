@@ -63,10 +63,24 @@ def _list(key: str, default: tuple[str, ...]) -> list[str]:
     return [s.strip() for s in val.split(",") if s.strip()]
 
 
+def _choice(key: str, default: str, allowed: set[str]) -> str:
+    val = _env(key, default).strip().lower()
+    return val if val in allowed else default
+
+
+def _tts_model_dir() -> str:
+    label = "1.7B" if _env("TTS_MODEL_SIZE", "0.6b").strip().lower() == "1.7b" else "0.6B"
+    return os.path.expanduser(f"~/reachy-mini-cli/models/Qwen3-TTS-12Hz-{label}-CustomVoice-8bit")
+
+
 @dataclass(frozen=True)
 class Settings:
     # --- 模型与运行环境（原硬编码） ---
-    tts_model_dir: str = _env("TTS_MODEL_DIR", os.path.expanduser("~/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"))
+    tts_model_size: str = _choice("TTS_MODEL_SIZE", "0.6b", {"0.6b", "1.7b"})
+    tts_model_dir: str = _env("TTS_MODEL_DIR", _tts_model_dir())
+    tts_voice_mode: str = _choice("TTS_VOICE_MODE", "preset", {"preset", "clone"})
+    tts_ref_audio: str = _env("TTS_REF_AUDIO", "")
+    tts_ref_text: str = _env("TTS_REF_TEXT", "")
     tts_mixed_language: str = {"chinese": "Chinese", "auto": "Auto"}.get(
         _env("TTS_MIXED_LANGUAGE", "Auto").strip().lower(), "Auto")
     tts_zh_temperature: float = _float("TTS_ZH_TEMPERATURE", 0.55)
@@ -81,6 +95,7 @@ class Settings:
     stt_initial_prompt: str = _env("STT_INITIAL_PROMPT", "")
 
     vad_silence_frames: int = max(1, _int("VAD_SILENCE_FRAMES", 19))
+    vad_max_speech_sec: float = max(1.0, _float("VAD_MAX_SPEECH_SEC", 15.0))
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
 
     # --- LLM ---

@@ -1,5 +1,8 @@
 import asyncio
 import math
+import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -9,8 +12,9 @@ from test_sim import FakeDuplex, FakeLLM, FakeMini, FakeSTT, FakeTTS, FakeVAD
 
 import main
 from brain.llm import SYSTEM_PROMPT
-from brain.runtime import State
+from brain.runtime import MAX_UTTERANCE_FRAMES, State
 from brain.speak import THINK_DELAY
+from config import config
 from motion.talking import HeadLimiter
 
 
@@ -152,6 +156,15 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         await fsm._generate_and_speak(2, "前半", Mock(speech_segments=preempt, engine="local"),
                                       FakeTTS(), FakeDuplex(), asyncio.Event())
         self.assertEqual(fsm._unspoken.append("后半", 2.1), "前半 后半")
+
+    def test_speech_cap_defaults_to_fifteen_seconds_and_env_overrides(self):
+        self.assertEqual(config.vad_max_speech_sec, 15.0)
+        self.assertEqual(MAX_UTTERANCE_FRAMES, int(15.0 / 0.03))
+        env = dict(os.environ, VAD_MAX_SPEECH_SEC="7")
+        out = subprocess.run([sys.executable, "-c",
+                              "from brain.runtime import MAX_UTTERANCE_FRAMES as f; print(f)"],
+                             env=env, capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(int(out.stdout.strip()), int(7 / 0.03))
 
     def test_static_prompt_matches_language_and_avoids_dialect(self):
         for phrase in ("纯中文问就用纯中文答", "纯英文问就用纯英文答", "专有名词", "咋、啥、整、唠"):

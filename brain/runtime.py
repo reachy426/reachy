@@ -26,7 +26,8 @@ class State(Enum):
     SPEAKING = auto()
     DANCING = auto()
 PRE_ROLL_FRAMES, START_FRAMES, SPEAK_START_FRAMES = 7, 5, 12
-SPEAK_HANGOVER, MAX_UTTERANCE_FRAMES = 0.7, 200
+SPEAK_HANGOVER = 0.7
+MAX_UTTERANCE_FRAMES = max(1, int(config.vad_max_speech_sec / 0.03))  # 15s 默认，env 可调
 class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
