@@ -130,14 +130,25 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
         base = max(f0[i] for i in bands)
         return ramp(raw, lo * base, hi * base)
 
-    low_ok = gate((SUB, KBODY), max(fl[SUB], fl[KBODY]))
+    low_flux = max(fl[SUB], fl[KBODY])
+    body_flux = fl[SBODY]
+    snap_flux = fl[SNAP]
+    met_flux = max(fl[MET], fl[AIR])
+    # 双向物理必要条件（实测中位数）：kick 的低频必须远高于金属（4.6–5.7 vs ≤2.9）；
+    # snare 的鼓腔不能远低于响弦（0.87–1.86），且低频不能压过金属（<3.0）；
+    # hihat 的金属必须高于鼓腔（0.84–132）。这些比值跨曲风稳定，不用帧内份额。
+    kick_low_met = ramp(low_flux / max(1e-6, met_flux), 1.5, 2.8)
+    snare_body_snap = ramp(body_flux / max(1e-6, snap_flux), 0.5, 0.9)
+    snare_not_kick = 1.0 - ramp(low_flux / max(1e-6, met_flux), 2.4, 3.4)
+    hat_met_body = ramp(met_flux / max(1e-6, body_flux), 0.15, 0.40)
+    low_ok = gate((SUB, KBODY), low_flux)
     body_ok = gate((SBODY, SNAP), max(fl[SBODY], fl[SNAP]))
     metal_ok = gate((MET, AIR), max(fl[MET], fl[AIR]))
     tom_ok = gate((LTOM, MTOM), max(fl[LTOM], fl[MTOM]))
-    kick = low * low_ok * (1.0 - 0.45 * metal * low_ok * 0.0)
+    kick = low * low_ok * kick_low_met * (1.0 - 0.45 * metal * low_ok * 0.0)
     snare = (0.60 * body + 0.40 * snap + 0.20 * min(body, snap)) * body_ok \
-        * (0.6 + 0.4 * noisy) * (0.85 + 0.15 * w_snap)
-    hat = metal * metal_ok * (0.85 + 0.15 * (w_met + w_air)) \
+        * (0.6 + 0.4 * noisy) * (0.85 + 0.15 * w_snap) * snare_body_snap * snare_not_kick
+    hat = metal * metal_ok * hat_met_body * (0.85 + 0.15 * (w_met + w_air)) \
         * (1.0 - 0.25 * ramp(st[KBODY], 0.6, 1.0)) \
         * (1.0 - 0.4 * max(0.0, min(1.0, (decay_hi - 0.9) / 0.6)))
     # 通鼓独立证据：通鼓三带本身强，且「通鼓带强度 > kick_body / snare_snap 强度」
