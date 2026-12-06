@@ -38,6 +38,9 @@ class MusicMode:
         stamp = time.monotonic() if now is None else now
         if self.enabled:
             return
+        from music.director import director
+
+        director.unblock()
         self.enabled = True
         self._last_sound = stamp  # 开启即视为刚刚有声，避免切回 LISTENING 首帧秒退
         print("[MUSIC] 进入听歌模式：只跟节拍，不回应歌词", flush=True)

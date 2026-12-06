@@ -13,6 +13,7 @@ from collections import deque
 import numpy as np
 
 from motion.audio_dsp import Features
+from music.presets import Preset, get
 
 WINDOW_SEC = 8.0
 MIN_SEC = 4.0                 # 冷启动：真实音频不足 4s 时置信度记 0
@@ -31,8 +32,9 @@ STATUS_INTERVAL = 2.5
 
 
 class Groove:
-    def __init__(self, enabled: bool = True) -> None:
+    def __init__(self, enabled: bool = True, *, conf_gate: float = CONF_GATE) -> None:
         self.enabled = enabled
+        self.conf_gate = conf_gate
         self.active = False
         self.locked = False
         self.bpm = 0.0
@@ -92,7 +94,7 @@ class Groove:
         bpm = 60.0 / (lag * GRID)
         self.confidence = float(min(1.0, max(0.0, peak)))
         # 允许 ±2 BPM 的插值误差，超出即判为非节拍
-        self.locked = (self.confidence >= CONF_GATE
+        self.locked = (self.confidence >= self.conf_gate
                        and MIN_BPM - 2.0 <= bpm <= MAX_BPM + 2.0)
         if self.locked:
             self.bpm = min(MAX_BPM, max(MIN_BPM, bpm))
@@ -108,19 +110,25 @@ class Groove:
         self.active = self.locked = False
         self.confidence = 0.0
 
-    def pose_at(self, t: float, features: Features) -> tuple[float, float, float, float]:
+    def pose_at(self, t: float, features: Features,
+                preset: Preset | str | None = None) -> tuple[float, float, float, float]:
         if not self.active:
             return 0.0, 0.0, 0.0, 0.0
+        style = preset if isinstance(preset, Preset) else get(preset)
         bpm = self.bpm if self.locked else FALLBACK_BPM
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension))
         beat = 2 * math.pi * (bpm / 60.0) * t
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
-        pitch = AMP_PITCH * amp * math.sin(beat) + TRANSIENT_PITCH * transient
+        pitch = (style.pitch * amp * math.sin(beat)
+                 + TRANSIENT_PITCH * style.low * transient
+                 + style.offset * amp * 0.5)
         yaw = AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2)
-        roll = AMP_ROLL * amp * math.sin(beat / 4)
-        antenna = AMP_ANTENNA * amp * math.sin(beat) + TRANSIENT_ANTENNA * transient
-        return (max(-AMP_PITCH, min(AMP_PITCH, pitch)), yaw, roll,
-                max(-AMP_ANTENNA, min(AMP_ANTENNA, antenna)))
+        roll = style.roll * amp * math.sin(beat / 4)
+        antenna = (style.antenna * amp * math.sin(beat)
+                   + TRANSIENT_ANTENNA * style.low * transient)
+        return (max(-math.radians(20), min(math.radians(20), pitch)), yaw,
+                max(-math.radians(20), min(math.radians(20), roll)),
+                max(-math.radians(30), min(math.radians(30), antenna)))
 
     def status_line(self, features: Features) -> str:
         if self.locked:

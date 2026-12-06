@@ -112,6 +112,11 @@ class Settings:
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
     music_idle_exit_sec: float = max(1.0, _float("MUSIC_IDLE_EXIT_SEC", 20.0))
     music_sound_floor: float = max(0.0, _float("MUSIC_SOUND_FLOOR", 0.006))
+    music_meta_source: str = _choice("MUSIC_META_SOURCE", "auto",
+                                     {"auto", "web", "applescript", "off"})
+    music_audio_device: str = _env("MUSIC_AUDIO_DEVICE", "")
+    metadata_poll_sec: float = max(0.5, _float("METADATA_POLL_SEC", 3.0))
+    spotify_client_id: str = _env("SPOTIFY_CLIENT_ID", "")
     proactive_greet_enabled: bool = _bool("PROACTIVE_GREET_ENABLED", True)
     proactive_away_sec: float = max(1.0, _float("PROACTIVE_AWAY_SEC", 600.0))
     proactive_cooldown_sec: float = max(1.0, _float("PROACTIVE_COOLDOWN_SEC", 1800.0))

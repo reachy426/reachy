@@ -24,6 +24,10 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
     vision = FaceTracker(config.camera_keywords, config.camera_index, fps=config.vision_fps,
                          lost_seconds=config.vision_lost_seconds) if config.vision_enabled else None
     vision_tool.attach(vision)
+    if config.music_audio_device:
+        from music.capture import start_capture
+
+        fsm.capture = start_capture(config.music_audio_device, fsm.dsp)
     tasks: list[asyncio.Task] = []
     try:
         vad_listen = vad_listen or VAD(energy_threshold=0.013)   # 倾听门限
@@ -48,6 +52,8 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
         await asyncio.gather(*tasks, return_exceptions=True)
         if vision is not None:
             vision.release()
+        if fsm.capture is not None:
+            fsm.capture.stop()
         duplex.stop()
         try:
             if close_tts := getattr(tts, "close", None):

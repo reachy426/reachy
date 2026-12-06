@@ -1,0 +1,103 @@
+"""music/director.py — 主线程唯一决策点（纯逻辑，无 I/O）。
+
+曲目身份 → 每曲锁定一次曲风 → 播放/暂停映射音乐模式 → 换歌脉冲。
+用户 stop（口语/手势）优先级最高：block 后不再自动进入，直到新曲或手动开启。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from music.classifier import classify_dsp, classify_genres
+from music.metadata import Playback
+from music.presets import DEFAULT_PRESET
+
+PULSE_SEC = 1.2
+PULSE_RISE = 0.25
+PULSE_TAU = 0.24
+CLASSIFY_WAIT = 4.0
+CLASSIFY_MAX = 8.0
+AUDIO_MIN_SEC = 4.0
+
+
+@dataclass(frozen=True)
+class Decision:
+    preset: str = DEFAULT_PRESET
+    music_mode: bool | None = None
+    paused: bool = False
+    pulse: float = 0.0
+    track: str = ""
+    blocked: bool = False
+
+
+def track_key(playback: Playback) -> str:
+    return playback.track_id or f"{playback.name}|{playback.artist}|{playback.album}"
+
+
+class Director:
+    def __init__(self, *, classify_wait: float = CLASSIFY_WAIT,
+                 classify_max: float = CLASSIFY_MAX) -> None:
+        self.classify_wait = classify_wait
+        self.classify_max = classify_max
+        self.blocked = False
+        self._track = ""
+        self._started = 0.0
+        self._preset: str | None = None
+        self._pulse_at = -1e9
+        self._last_mode: bool | None = None
+
+    def block(self) -> None:
+        self.blocked = True
+
+    def unblock(self) -> None:
+        self.blocked = False
+
+    def _pulse(self, now: float) -> float:
+        dt = now - self._pulse_at
+        if dt < 0 or dt >= PULSE_SEC:
+            return 0.0
+        if dt < PULSE_RISE:
+            return dt / PULSE_RISE
+        return math.exp(-(dt - PULSE_RISE) / PULSE_TAU)
+
+    def tick(self, playback: Playback | None, features, now: float, *,
+             bpm: float = 0.0, low_ratio: float = 0.0) -> Decision:
+        pulse = self._pulse(now)
+        if playback is None:  # 未知：不伪造暂停，交给麦克风两级逻辑
+            return Decision(self._preset or DEFAULT_PRESET, None,
+                            bool(features and features.paused), pulse, self._track, self.blocked)
+        key = track_key(playback)
+        if key != self._track:  # 新曲：一次脉冲 + 解锁 + 重评曲风
+            self._track, self._started = key, now
+            self._preset, self.blocked = None, False
+            self._pulse_at = now
+            pulse = self._pulse(now)
+        if self.blocked:
+            self._last_mode = False
+            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, True)
+        if not playback.is_playing:
+            self._last_mode = False
+            return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, False)
+        self._classify(playback, features, now, bpm, low_ratio)
+        self._last_mode = True
+        return Decision(self._preset or DEFAULT_PRESET, True, False, pulse, key, False)
+
+    def _classify(self, playback: Playback, features, now: float,
+                  bpm: float, low_ratio: float) -> None:
+        if self._preset is not None:
+            return
+        if playback.genres:
+            best, _score = classify_genres(list(playback.genres))
+            if best:
+                self._preset = best
+                return
+        waited = now - self._started
+        if waited < self.classify_wait:
+            return
+        enough_audio = bool(features) and features.seq >= int(AUDIO_MIN_SEC / 0.03)
+        if enough_audio or waited >= self.classify_max:
+            self._preset = classify_dsp(bpm, low_ratio)
+
+
+director = Director()

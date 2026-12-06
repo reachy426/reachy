@@ -19,7 +19,8 @@ FFT_SIZE = 1024
 ATTACK, RELEASE = 0.65, 0.12
 AGC_SEC = 15.0
 AGC_MAX = 512
-LOW_BAND = (60.0, 150.0)
+LOW_BAND = (80.0, 350.0)   # 默认走 Reachy 小麦克风：拓宽低频桶
+BLACKHOLE_BAND = (60.0, 150.0)  # BlackHole 44.1k 独立采音：聚焦底鼓
 MID_BAND = (250.0, 2000.0)
 HIGH_BAND = (2000.0, 6000.0)
 SILENT_FLOOR = 0.004          # 绝对静音底线（与音箱音量无关的“真静音”）
@@ -46,8 +47,10 @@ _HIGH = _band_bins(*HIGH_BAND)
 
 
 class AudioDsp:
-    def __init__(self) -> None:
+    def __init__(self, low_band: tuple[float, float] = LOW_BAND) -> None:
         self._window = np.hanning(FFT_SIZE)[: int(SAMPLE_RATE * 0.03)].copy()
+        self.low_band = low_band
+        self._low = _band_bins(*low_band)
         self._prev = np.zeros(FFT_SIZE // 2 + 1)
         self._env = 0.0
         self._seq = 0
@@ -65,7 +68,7 @@ class AudioDsp:
         n = min(signal.size, self._window.size)
         windowed = signal[-n:] * self._window[-n:]
         spectrum = np.abs(np.fft.rfft(windowed, n=FFT_SIZE))
-        flux = float(np.maximum(0.0, spectrum[_LOW[0]:_LOW[1]] - self._prev[_LOW[0]:_LOW[1]]).sum())
+        flux = float(np.maximum(0.0, spectrum[self._low[0]:self._low[1]] - self._prev[self._low[0]:self._low[1]]).sum())
         self._prev = spectrum
         alpha = ATTACK if flux > self._env else RELEASE
         self._env += alpha * (flux - self._env)

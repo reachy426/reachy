@@ -10,7 +10,7 @@ from brain.music import music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
-from motion.audio_dsp import AudioDsp
+from motion.audio_dsp import BLACKHOLE_BAND, LOW_BAND, AudioDsp
 from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
@@ -40,7 +40,8 @@ class ReachyFSM:
         self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._duplex = None
-        self.dsp = AudioDsp()
+        self.dsp = AudioDsp(BLACKHOLE_BAND if config.music_audio_device else LOW_BAND)
+        self.capture = None
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self.overlay, self.body, self.head_limit = GestureOverlay(), BodyCue(), HeadLimiter()
@@ -66,7 +67,10 @@ class ReachyFSM:
     def react_gesture(self, gesture: str | None, now: float) -> None:
         """本地 ANE 手势：停=闭嘴打断，挥手=唤醒+示意，竖拇指=正向反馈+点头。"""
         if gesture == "stop" and music.enabled:
+            from music.director import director
+
             print("[GESTURE] 触发 stop → 退出听歌模式", flush=True)
+            director.block()
             music.exit("手势 stop")
         elif gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
             print("[GESTURE] 触发 stop → 打断播报", flush=True)
@@ -91,7 +95,8 @@ class ReachyFSM:
                 if frame is None:
                     continue
                 self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
-                self.dsp.feed(frame, time.monotonic())  # 三频段 flux + AGC，按帧去重
+                if self.capture is None:  # BlackHole 独立采音时不再喂语音麦克风
+                    self.dsp.feed(frame, time.monotonic())
                 preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
                 if guard:

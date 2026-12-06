@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 
 from brain.music import music
@@ -14,6 +15,8 @@ from brain.proactive import Greeter
 from config import config
 from motion.audio_dsp import Features
 from motion.groove import STATUS_INTERVAL, Groove
+from music.loop import MusicRuntime
+from music.presets import clamp_neck
 
 STATUS_SEC = STATUS_INTERVAL
 _EMPTY = Features(0, 0.0, 0.0, 1.0, True)
@@ -32,15 +35,22 @@ async def _speak_canned(fsm, text: str) -> None:
         print(f"[PROACTIVE] 语音问候失败({type(exc).__name__})，仅做动作", flush=True)
 
 
+def _head_yaw(head) -> float:
+    return math.atan2(head[1, 0], head[0, 0])
+
+
 async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     from brain.runtime import State  # 延迟导入避免与 runtime 循环依赖
 
-    groove = Groove(config.music_groove_enabled)
+    groove = Groove(config.music_groove_enabled,
+                    conf_gate=0.25 if not config.music_audio_device else 0.4)
+    engine = MusicRuntime()
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
     t0 = last = time.monotonic()
-    next_status = 0.0
-    while not stop_event.is_set():
+
+    try:
+      while not stop_event.is_set():
         now = time.monotonic()
         dt = now - last
         if dt > fsm.mixer.period * 3:  # 被上游阻塞：跳到当前时刻，不连续追帧
@@ -70,9 +80,9 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                 if music.expired(now):
                     music.exit("音乐停止，恢复对话")
             beat = groove.pose_at(t, features)
-        if (music_on or groove.active) and now >= next_status:  # 2.5s 节流状态行
-            print(groove.status_line(features or _EMPTY), flush=True)
-            next_status = now + STATUS_SEC
+        beat, body_extra, status = engine.tick(now, t, features, groove)
+        if status:
+            print(status, flush=True)
         face = vision.latest() if vision is not None else None
         greeting = greeter.update(now, face is not None, idle)
         if greeting:
@@ -88,6 +98,11 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain
             head, antennas, body = fsm.mixer.compose(
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
-                face=face, gaze_gain=gain, groove=beat if idle else None)
+                face=face, gaze_gain=gain,
+                groove=beat if (idle and music.enabled) else None)
+            body = body + (body_extra if music.enabled else 0.0)
+            _yaw, body = clamp_neck(_head_yaw(head), body)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)
+    finally:
+        engine.close()

@@ -27,8 +27,10 @@ _SACCADE_DEG = 2.0                    # 视线微扫幅度（相对 L0 基准，
 _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
 _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
-_MUSIC_PITCH_CAP = math.radians(9.0)  # 音乐律动态允许明显点头
-_MUSIC_RATE = math.radians(28.0)      # 音乐律动态放宽角速度，非音乐态仍 12°/s
+_MUSIC_PITCH_CAP = math.radians(20.0)  # 音乐律动态允许明显点头
+_MUSIC_ROLL_CAP = math.radians(20.0)
+_MUSIC_YAW_CAP = math.radians(15.0)
+_MUSIC_RATE = math.radians(45.0)       # 音乐律动态放宽角速度，非音乐态仍 12°/s
 
 
 class MotionMixer:
@@ -85,6 +87,8 @@ class MotionMixer:
             return (self.limiter.apply(head, dt, pitch_cap=_DOZE_PITCH_CAP), antennas,
                     self.body.update(now, dt))
         if music:
-            return (self.limiter.apply(head, dt, pitch_cap=_MUSIC_PITCH_CAP, rate=_MUSIC_RATE),
+            return (self.limiter.apply(head, dt, pitch_cap=_MUSIC_PITCH_CAP,
+                                      yaw_cap=_MUSIC_YAW_CAP, roll_cap=_MUSIC_ROLL_CAP,
+                                      rate=_MUSIC_RATE),
                     antennas, self.body.update(now, dt))
         return self.limiter.apply(head, dt), antennas, self.body.update(now, dt)

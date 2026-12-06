@@ -1,0 +1,129 @@
+"""元数据链路：AppleScript 解析、Failover 退避、403 跳过、Worker 不阻塞。"""
+import time
+import unittest
+
+from music.metadata import (
+    AppleScriptSource,
+    FailoverSource,
+    Playback,
+    PlaybackWorker,
+    parse_applescript,
+)
+from music.spotify import RetryAfter, SpotifyWebApi
+
+
+class AppleScriptParseTest(unittest.TestCase):
+    def test_playing_paused_and_invalid(self):
+        playing = parse_applescript("playing|晴天|周杰伦|叶惠美")
+        assert playing is not None
+        self.assertEqual((playing.name, playing.artist, playing.album, playing.is_playing),
+                         ("晴天", "周杰伦", "叶惠美", True))
+        paused = parse_applescript("paused|Song|Artist|Album")
+        assert paused is not None
+        self.assertFalse(paused.is_playing)
+        self.assertIsNone(parse_applescript("stopped|Song|Artist|Album"))
+        self.assertIsNone(parse_applescript(""))
+        self.assertIsNone(parse_applescript("playing|Song"))
+
+    def test_album_with_pipe_and_missing_name(self):
+        playback = parse_applescript("playing|Track|Band|Album|Deluxe")
+        assert playback is not None
+        self.assertEqual(playback.album, "Album|Deluxe")
+        self.assertIsNone(parse_applescript("playing||Band|Album"))
+
+
+class _Web:
+    def __init__(self, fail=True):
+        self.fail = fail
+        self.calls = 0
+
+    def poll(self):
+        self.calls += 1
+        if self.fail:
+            raise TimeoutError("web down")
+        return Playback("A", "B", "C", True)
+
+
+class _Apple:
+    def __init__(self):
+        self.calls = 0
+
+    def poll(self):
+        self.calls += 1
+        return Playback("Local", "Artist", "Album", True)
+
+
+class FailoverTest(unittest.TestCase):
+    def test_web_failure_backs_off_and_falls_back(self):
+        web, apple = _Web(fail=True), _Apple()
+        source = FailoverSource(web, apple)
+        first = source.poll()
+        assert first is not None
+        self.assertEqual(first.name, "Local")
+        self.assertEqual(web.calls, 1)
+        second = source.poll()
+        assert second is not None
+        self.assertEqual(second.name, "Local")
+        self.assertEqual(web.calls, 1)  # 60s 内不再打 web
+        self.assertEqual(apple.calls, 2)
+
+    def test_web_success_skips_applescript(self):
+        source = FailoverSource(_Web(fail=False), _Apple())
+        result = source.poll()
+        assert result is not None
+        self.assertEqual(result.name, "A")
+
+
+class _SlowSource:
+    def poll(self):
+        time.sleep(0.6)
+        return Playback("Slow", "A", "B", True)
+
+
+class WorkerTest(unittest.TestCase):
+    def test_snapshot_never_blocks_on_poll(self):
+        worker = PlaybackWorker(_SlowSource(), poll_sec=0.05)
+        worker.start()
+        started = time.monotonic()
+        self.assertIsNone(worker.snapshot())
+        self.assertLess(time.monotonic() - started, 0.2)  # 主线程不等 I/O
+        time.sleep(1.6)  # poll_sec 最小 0.5s + 0.6s 慢查询
+        snapshot = worker.snapshot()
+        assert snapshot is not None
+        self.assertEqual(snapshot.name, "Slow")
+        started = time.monotonic()
+        worker.stop()
+        self.assertLess(time.monotonic() - started, 2.5)
+        self.assertFalse(worker._thread and worker._thread.is_alive())
+
+
+class _ArtistApi(SpotifyWebApi):
+    def __init__(self):
+        super().__init__("client")
+        self.calls = 0
+
+    def _get(self, path, params=None, *, allow_401=True):
+        self.calls += 1
+        raise PermissionError(path)
+
+
+class Spotify403Test(unittest.TestCase):
+    def test_403_caches_and_skips_artist_permanently(self):
+        api = _ArtistApi()
+        self.assertEqual(api.artist_genres("artist-1"), [])
+        self.assertIn("artist-1", api.genres_403)
+        self.assertEqual(api.artist_genres("artist-1"), [])
+        self.assertEqual(api.calls, 1)  # 第二次直接跳过
+
+    def test_retry_after_carries_delay(self):
+        error = RetryAfter(7.0)
+        self.assertAlmostEqual(error.seconds, 7.0)
+
+
+class AppleScriptSourceTest(unittest.TestCase):
+    def test_source_is_constructible_offline(self):
+        self.assertIsNotNone(AppleScriptSource())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -69,6 +69,14 @@ VLM_ENABLED=1
 - **TTS 口音稳定**：混说文本 `TTS_MIXED_LANGUAGE` 默认 `Chinese`（不再 `Auto` 漂移）；无标签的 2–4 字短句在送 0.6B 模型前先合并到下一句。
 - **对话可读性**：终端 `[REPLY]` 打印完整回复；每次对话同时写 JSONL（`~/.reachy-mini/dialogue.jsonl`）与 Markdown 镜像 `logs/dialogue.md`（`DIALOGUE_MD` 可改）。
 
+## 音乐律动 v2：元数据 + 曲风预设
+
+- **后台元数据**（`music/metadata.py`）：daemon 线程 `PlaybackWorker` 每 3s 投影 `Playback` 快照，主线程只读 `snapshot()`，网络/osascript 不进 50Hz 循环。双源 `FailoverSource`：Spotify Web API（`SPOTIFY_CLIENT_ID`，纯 stdlib PKCE，token 0600 原子写，`python -m music.spotify` 一次性登录）失败退避 60s 期间自动走 AppleScript（Spotify/Apple Music，零配置）。
+- **曲风预设**（`music/presets.py`、`music/classifier.py`）：funk/edm/rock/hiphop/indie/ambient 六套基质（sway、offset、三频增益、body_yaw、头部滞后、天线）；分类先按艺人 genres 最长词匹配，无标签/403/分差 <0.2 时等 ≥4s 真实音频（最长 8s）按 BPM+低频占比兜底。
+- **导演**（`music/director.py`）：主线程唯一决策。曲目 ID（缺 ID 用 `name|artist|album`）变化 → 1.2s 换歌上挑脉冲并解锁；每曲只锁一次预设；`is_playing` 映射听歌模式（True→进入并屏蔽歌词插嘴，False→0.8s 淡出并退出）；`snapshot() is None` 视为未知、不伪造暂停；用户口语/竖掌 stop 优先，直到新曲或再次手动开启。
+- **动作与安全**：音乐态 pitch/roll ±20°、yaw 15°、角速度 45°/s，叠加 `|head_yaw - body_yaw| ≤ 60°` 线束保护；非音乐态仍 6°/4°/12°/s、打盹 12°。
+- **采音**：`MUSIC_AUDIO_DEVICE`（如 BlackHole）44.1/48kHz 独立采音只供 DSP，不占语音麦克风；走麦克风时低频桶 80–350Hz、锁拍门槛 0.25。状态行每 2.5s 恒显 `曲风/曲目/est BPM/conf/agc/rms`。
+
 ## 端到端基线工具
 
 ```bash
