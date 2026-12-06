@@ -12,15 +12,51 @@ from music.presets import get
 RATE = 16000
 
 
+def _hybrid(parts, n: int) -> np.ndarray:
+    t = np.arange(n) / RATE
+    out = np.zeros(n)
+    for hz, amp, decay in parts:
+        out += amp * np.sin(2 * np.pi * hz * t) * np.exp(-t * decay)
+    return out.astype(np.float32)
+
+
+def _band_noise(lo: float, hi: float, n: int, seed: int = 3) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    spec = np.fft.rfft(rng.standard_normal(n))
+    freq = np.fft.rfftfreq(n, 1 / RATE)
+    spec[(freq < lo) | (freq > hi)] = 0.0
+    wave = np.fft.irfft(spec, n)
+    wave /= max(1e-12, float(np.max(np.abs(wave))))
+    return (0.30 * wave * np.exp(-np.arange(n) / RATE * 55)).astype(np.float32)
+
+
+def _kick(n: int = 480) -> np.ndarray:
+    """底鼓：90Hz 基频 + 2.5kHz 锤头击皮，缺锤头不算底鼓。"""
+    return _hybrid([(90, 0.6, 25), (2500, 0.25, 90)], n)
+
+
+def _snare(n: int = 480) -> np.ndarray:
+    """军鼓：200Hz 鼓腔 + 2.2–4.8kHz 宽带响弦。"""
+    return (_band_noise(2200, 4800, n) + _hybrid([(200, 0.22, 25)], n)).astype(np.float32)
+
+
 def _frame(kind: str) -> np.ndarray:
     t = np.arange(480) / RATE
     if kind == "kick":
-        return (0.6 * np.sin(2 * np.pi * 90 * t) * np.exp(-t * 25)).astype(np.float32)
+        return _kick()
     if kind == "snare":
-        return (0.5 * np.sin(2 * np.pi * 4000 * t) * np.exp(-t * 25)).astype(np.float32)
+        return _snare()
     if kind == "sustain":
         return (0.25 * np.sin(2 * np.pi * 3000 * t)).astype(np.float32)
     return (0.01 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+
+
+def _peak(best, feat):
+    """单帧脉冲点火：取一段内的峰值特征。"""
+    if best is None:
+        return feat
+    return feat if sum((feat.kick, feat.snare, feat.hat, feat.tom)) > sum(
+        (best.kick, best.snare, best.hat, best.tom)) else best
 
 
 def _locked() -> Groove:
@@ -35,10 +71,8 @@ def _locked() -> Groove:
 class FeatureTest(unittest.TestCase):
     def _burst(self, kind: str, frames: int = 4):
         """连续衰减的打击声，跨多帧（真实鼓点不会只占一帧）。"""
-        t = np.arange(480 * frames) / RATE
-        if kind == "kick":
-            return (0.6 * np.sin(2 * np.pi * 90 * t) * np.exp(-t * 25)).astype(np.float32)
-        return (0.5 * np.sin(2 * np.pi * 4000 * t) * np.exp(-t * 25)).astype(np.float32)
+        n = 480 * frames
+        return _kick(n) if kind == "kick" else _snare(n)
 
     def test_kick_and_snare_bursts_differ(self):
         dsp = AudioDsp()
@@ -49,7 +83,7 @@ class FeatureTest(unittest.TestCase):
         kick = None
         burst = self._burst("kick")
         for i in range(4):
-            kick = dsp.feed(burst[i * 480:(i + 1) * 480], now)
+            kick = _peak(kick, dsp.feed(burst[i * 480:(i + 1) * 480], now))
             now += 0.03
         now += 0.4
         for _ in range(12):
@@ -58,7 +92,7 @@ class FeatureTest(unittest.TestCase):
         snare = None
         burst = self._burst("snare")
         for i in range(4):
-            snare = dsp.feed(burst[i * 480:(i + 1) * 480], now)
+            snare = _peak(snare, dsp.feed(burst[i * 480:(i + 1) * 480], now))
             now += 0.03
         self.assertGreater(kick.kick, 0.3)
         self.assertGreater(snare.snare, 0.3)

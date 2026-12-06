@@ -23,3 +23,20 @@ def clamp(value: float, lo: float, hi: float) -> float:
 def clamp_sym(value: float, limit: float) -> float:
     """对称限幅到 [-limit, limit]。"""
     return clamp(value, -limit, limit)
+
+
+# Stewart 平台联合包络：单轴 ±16°，且 |pitch| + |roll| ≤ 24°，避免 IK error
+STEWART_PITCH = math.radians(16.0)
+STEWART_ROLL = math.radians(16.0)
+STEWART_SUM = math.radians(24.0)
+
+
+def stewart_clamp(pitch: float, roll: float) -> tuple[float, float]:
+    """联合限幅：先各自钳到 ±16°，再等比例压到两轴绝对值之和 ≤ 24°。"""
+    p = clamp_sym(pitch, STEWART_PITCH)
+    r = clamp_sym(roll, STEWART_ROLL)
+    total = abs(p) + abs(r)
+    if total > STEWART_SUM:
+        scale = STEWART_SUM / total
+        p, r = p * scale, r * scale
+    return p, r

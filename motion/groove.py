@@ -11,6 +11,7 @@ from config import config
 from motion.audio_dsp import Features
 from motion.beat_math import at as _at
 from motion.beat_math import energy_gain, fold_bpm
+from motion.safety import clamp_sym, stewart_clamp
 from music.presets import ANTENNA_GRAVITY_OFFSET_DEG, Preset, get
 
 WINDOW_SEC, MIN_SEC, GRID = 8.0, 4.0, 0.03
@@ -21,7 +22,8 @@ KICK_THRESHOLD, SNARE_THRESHOLD, HIT_REFRACTORY = 0.5, 0.5, 0.22
 SNARE_COOLDOWN = 1.8
 KICK_PITCH, KICK_ANTENNA = math.radians(11.0), math.radians(14.0)
 SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(11.0), math.radians(8.0), math.radians(13.0)
-TOM_ROLL, HAT_MICRO = math.radians(4.0), math.radians(5.0)
+TOM_ROLL, HAT_MICRO = math.radians(4.0), math.radians(7.0)
+YAW_CAP, ANTENNA_CAP = math.radians(15.0), math.radians(35.0)
 STATUS_INTERVAL = 2.5
 
 
@@ -153,7 +155,7 @@ class Groove:
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
         rad = math.radians
-        sine = 1.0 if sway else 0.0
+        sine = 1.0 if (sway and config.music_bpm_motion) else 0.0
         hits_on = config.music_snare_accent_enabled and style.low > 0 and style.accent_beats > 0
         kick = features.kick if hits_on and t - self._kick_at >= HIT_REFRACTORY else 0.0
         if kick >= KICK_THRESHOLD:
@@ -180,13 +182,11 @@ class Groove:
                  + KICK_ANTENNA * kick + SNARE_ANTENNA * snare)
         micro = HAT_MICRO * style.high * hat * max(0.0, gain)
         cap = min(math.radians(20), math.radians(max(1.0, pitch_cap)))
-        yaw_cap, antenna_cap = math.radians(15.0), math.radians(35)
+        pitch, roll = stewart_clamp(clamp_sym(pitch, cap), roll)
         right = base + shake + micro
         left = (base + shake if style.antenna_phase else base - shake) - micro
-        return (max(-cap, min(cap, pitch)), max(-yaw_cap, min(yaw_cap, yaw)),
-                max(-math.radians(25), min(math.radians(25), roll)),
-                max(-antenna_cap, min(antenna_cap, right)),
-                max(-antenna_cap, min(antenna_cap, left)))
+        return (pitch, clamp_sym(yaw, YAW_CAP), roll,
+                clamp_sym(right, ANTENNA_CAP), clamp_sym(left, ANTENNA_CAP))
 
     def body_offset(self, t: float, style: Preset | str | None = None) -> float:
         """底鼓重拍带动机身扭动，指数衰减回正（军鼓不扭机身）。"""

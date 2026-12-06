@@ -149,7 +149,7 @@ class MusicRuntime:
         if decision.pulse:
             beat = (beat[0] + math.radians(2.0) * decision.pulse, *beat[1:])
         body = 0.0
-        if config.music_bpm_sway:  # BPM 慢摆已默认关闭，只留底鼓带动的机身扭动
+        if config.music_bpm_sway and config.music_bpm_motion:  # 默认关闭，机身只跟底鼓
             body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
                     * 0.5 * gain * decision.arc)
         if active and groove.active:

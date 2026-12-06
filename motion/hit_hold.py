@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 
+from motion.safety import clamp_sym, stewart_clamp
+
 HOLD = 0.30
 HAT_HOLD = 0.10
 ATTACK = 0.3  # 前 30% 起势，后 70% 衰减：瞬态够狠，收势不硬停
@@ -15,7 +17,8 @@ KICK_PITCH = math.radians(22.0)
 KICK_ROLL = math.radians(12.0)
 SNARE_ROLL = math.radians(20.0)
 SNARE_YAW = math.radians(14.0)
-HAT_ANTENNA = math.radians(16.0)
+HAT_ANTENNA = math.radians(7.0)   # 踩镲只动天线，反相 ±7°，不碰头部平台
+ANTENNA_CAP = math.radians(35.0)
 TOM_ROLL = math.radians(4.0)
 THRESHOLD = 0.42      # 上升沿 + 低门槛：只认突刺起点，一个鼓点只触发一次
 SNARE_GAP = 1.8
@@ -67,10 +70,13 @@ class HitHold:
         kick, snare = self._env(now, self._kick_at, HOLD), self._env(now, self._snare_at, HOLD)
         hat, tom = self._env(now, self._hat_at, HAT_HOLD), self._env(now, self._tom_at, HOLD)
         flip = self._flip
-        return (
+        pitch, roll = stewart_clamp(
             pitch + KICK_PITCH * kick,
+            roll + (KICK_ROLL * kick + SNARE_ROLL * snare) * flip + TOM_ROLL * tom)
+        return (
+            pitch,
             yaw + SNARE_YAW * flip * snare,
-            roll + (KICK_ROLL * kick + SNARE_ROLL * snare) * flip + TOM_ROLL * tom,
-            right + HAT_ANTENNA * hat + ANTENNA_KICK * kick,
-            left - HAT_ANTENNA * hat + ANTENNA_KICK * kick,
+            roll,
+            clamp_sym(right + HAT_ANTENNA * hat + ANTENNA_KICK * kick, ANTENNA_CAP),
+            clamp_sym(left - HAT_ANTENNA * hat + ANTENNA_KICK * kick, ANTENNA_CAP),
         )

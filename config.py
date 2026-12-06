@@ -115,6 +115,8 @@ class Settings:
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
     # BPM 慢摆默认关：只保留 kick/snare 击打 + 瞬时随机小动作，动作不再碎
     music_bpm_sway: bool = _bool("MUSIC_BPM_SWAY", False)
+    # BPM 数据是否参与动作（0=只听鼓组瞬态；估算与日志照常输出）
+    music_bpm_motion: bool = _bool("MUSIC_BPM_MOTION", True)
     music_idle_exit_sec: float = max(1.0, _float("MUSIC_IDLE_EXIT_SEC", 20.0))
     music_sound_floor: float = max(0.0, _float("MUSIC_SOUND_FLOOR", 0.006))
     music_meta_source: str = _choice("MUSIC_META_SOURCE", "auto",
