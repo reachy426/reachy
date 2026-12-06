@@ -14,7 +14,9 @@ import httpx
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
-from brain.search import Search
+from brain.search import SEARCH_PROMPT, WEB_SEARCH, Search
+from brain.vision_tool import SEE_CAMERA, VISION_PROMPT
+from brain.vision_tool import available as vision_available
 from config import config
 
 _LOG = logging.getLogger(__name__)
@@ -64,6 +66,18 @@ class CloudClient:
         self._headers = {"Authorization": f"Bearer {key}"}
         self.model = model or config.cloud_model
         self.search = search if self.model == "deepseek-chat" else None
+
+    def tools(self) -> list[dict]:
+        """本轮可用工具：搜索（有 Key）与按需单帧视觉（VLM 就绪）。"""
+        if self.model != "deepseek-chat":
+            return []
+        return ([WEB_SEARCH] if self.search is not None else []) + \
+            ([SEE_CAMERA] if vision_available() else [])
+
+    @property
+    def tool_prompt(self) -> str:
+        hints = ((SEARCH_PROMPT, self.search is not None), (VISION_PROMPT, vision_available()))
+        return "\n".join(text for text, enabled in hints if enabled)
 
     def _body(self, messages: list[dict], *, stream: bool) -> dict:
         return {"model": self.model, "messages": messages, "max_tokens": 512 if stream else 1,

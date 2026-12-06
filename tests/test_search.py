@@ -2,7 +2,7 @@ import asyncio
 import json
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -67,6 +67,34 @@ class SearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(follow["messages"][-1], {"role": "tool", "tool_call_id": "call_a",
                                                 "content": "release 2026-07-01"})
         self.assertNotIn("call_a", str(chat._messages))
+
+    async def test_see_camera_tool_dispatch_and_prompt(self):
+        requests = []
+        local = Mock(spec=LocalClient, model="local")
+
+        def handler(request):
+            body = json.loads(request.content)
+            requests.append(body)
+            if len(requests) == 1:
+                return sse({"tool_calls": [{"index": 0, "id": "call_v", "function": {
+                    "name": "see_camera", "arguments": '{"question":"桌上有什么"}'}}]})
+            return sse({"content": "桌上有一只马克杯。"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with patch("brain.chat_api._cloud_session", return_value=client), \
+                    patch("brain.chat_api.vision_available", return_value=True), \
+                    patch("brain.cloud_turn.vision_tool.look", AsyncMock(return_value="一个马克杯")) as look:
+                chat = HybridChat(mode="auto", local=local, cloud=CloudClient("test", "deepseek-chat"))
+                text = [seg async for seg in chat.stream_sentences("桌上有什么")]
+        self.assertIn("马克杯", "".join(text))
+        look.assert_awaited_once_with("桌上有什么")
+        first, follow = requests
+        self.assertEqual([t["function"]["name"] for t in first["tools"]], ["see_camera"])
+        self.assertIn("see_camera", first["messages"][0]["content"])
+        self.assertEqual(follow["tool_choice"], "none")
+        self.assertEqual(follow["messages"][-1], {"role": "tool", "tool_call_id": "call_v",
+                                                  "content": "一个马克杯"})
+        local.stream.assert_not_called()
 
     async def test_no_tools_without_key_or_when_disabled_and_local_fallback_has_no_prompt(self):
         for enabled, keys, mode in ((True, {}, "auto"), (False, {"TAVILY_API_KEY": "test"}, "auto"),

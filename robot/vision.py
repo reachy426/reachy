@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Optional
+
+from robot.eyes import Eyes
 
 _MOVE = 0.08  # 归一化坐标上的位移，小于此视为抖动
 
@@ -33,26 +34,26 @@ def _is_cat(result) -> bool:
     return any("cat" in str(lb.identifier()).lower() for lb in (result.labels() or []))
 
 
-def _moved(prev: Optional[tuple[float, float]], pos: tuple[float, float]) -> bool:
+def _moved(prev: tuple[float, float] | None, pos: tuple[float, float]) -> bool:
     return prev is not None and abs(pos[0] - prev[0]) + abs(pos[1] - prev[1]) >= _MOVE
 
 
 class FaceTracker:
     """后台人脸检测器。available=False 时 latest() 恒 None，release() 为 no-op。"""
 
-    def __init__(self, keywords: list[str], index: Optional[int], fps: int = 5, lost_seconds: float = 2.5) -> None:
+    def __init__(self, keywords: list[str], index: int | None, fps: int = 5, lost_seconds: float = 2.5) -> None:
         self.available = False
         self._lost_seconds = lost_seconds
         self._interval = 1.0 / max(1, fps)
         self._lock = threading.Lock()
-        self._dxdy: Optional[tuple[float, float]] = None
+        self._dxdy: tuple[float, float] | None = None
         self._last_seen = 0.0
         self._last_detect = 0.0
-        self._cat: Optional[tuple[float, float]] = None
-        self._cat_prev: Optional[tuple[float, float]] = None
+        self._cat: tuple[float, float] | None = None
+        self._cat_prev: tuple[float, float] | None = None
         self._cat_seen = 0.0
         self._cat_until = 0.0
-        self._logged = ""
+        self._logged, self._eyes = "", Eyes()
         self.frames = 0  # 实际处理（检测）帧数，供自检统计 FPS
         self._session = None
         self._delegate = None
@@ -60,8 +61,8 @@ class FaceTracker:
             import AVFoundation as AV
             import CoreMedia as CM
             import Vision
-            from libdispatch import dispatch_queue_create, DISPATCH_QUEUE_SERIAL
-        except Exception as exc:  # pyobjc 缺失 → 降级
+            from libdispatch import DISPATCH_QUEUE_SERIAL, dispatch_queue_create  # ty: ignore[missing-module-member]
+        except Exception as exc:  # noqa: BLE001 — pyobjc 缺失 → 降级
             print(f"[vision] pyobjc 不可用，视觉注视关闭：{type(exc).__name__}: {exc}", flush=True)
             return
         self._CM, self._Vision = CM, Vision
@@ -70,14 +71,14 @@ class FaceTracker:
             print("[vision] 未找到可用相机，视觉注视关闭（无相机降级）", flush=True)
             return
         try:
-            session = AV.AVCaptureSession.alloc().init()
-            session.setSessionPreset_(AV.AVCaptureSessionPreset352x288)  # CIF，压低缓冲/CPU，人脸检测足够
-            device_input, err = AV.AVCaptureDeviceInput.deviceInputWithDevice_error_(device, None)
+            session = AV.AVCaptureSession.alloc().init()  # ty: ignore[missing-attribute]
+            session.setSessionPreset_(AV.AVCaptureSessionPreset352x288)  # CIF，压低缓冲/CPU，人脸检测足够  # ty: ignore[missing-attribute]
+            device_input, err = AV.AVCaptureDeviceInput.deviceInputWithDevice_error_(device, None)  # ty: ignore[missing-attribute]
             if device_input is None:
                 print(f"[vision] 相机输入创建失败：{err}", flush=True)
                 return
             session.addInput_(device_input)
-            output = AV.AVCaptureVideoDataOutput.alloc().init()
+            output = AV.AVCaptureVideoDataOutput.alloc().init()  # ty: ignore[missing-attribute]
             output.setAlwaysDiscardsLateVideoFrames_(True)
             self._delegate = _Delegate(self)
             queue = dispatch_queue_create(b"reachy.vision", DISPATCH_QUEUE_SERIAL)
@@ -93,7 +94,7 @@ class FaceTracker:
 
     # ---- 设备选择 ----
 
-    def _pick_device(self, AV, keywords: list[str], index: Optional[int]):
+    def _pick_device(self, AV, keywords: list[str], index: int | None):
         try:
             devices = AV.AVCaptureDevice.devicesWithMediaType_(AV.AVMediaTypeVideo)
         except Exception:  # noqa: BLE001
@@ -113,7 +114,7 @@ class FaceTracker:
         try:
             self._ensure_permission(AV)
             session.startRunning()
-        except Exception as exc:  # 未授权 / 设备被占用 → 降级
+        except Exception as exc:  # noqa: BLE001 — 未授权/设备被占用 → 降级
             with self._lock:
                 self.available = False
             print(f"[vision] 相机启动失败，降级关闭：{type(exc).__name__}: {exc}", flush=True)
@@ -133,16 +134,17 @@ class FaceTracker:
         self._last_detect = now
         self.frames += 1
         try:
-            pixel = self._CM.CMSampleBufferGetImageBuffer(sample_buffer)
+            pixel = self._CM.CMSampleBufferGetImageBuffer(sample_buffer)  # ty: ignore[missing-attribute]
             if pixel is None:
                 return
-            face_req = self._Vision.VNDetectFaceRectanglesRequest.alloc().init()
+            self._eyes.feed(self._Vision, pixel, now)  # 手势 + 最近一帧（供 see_camera）
+            face_req = self._Vision.VNDetectFaceRectanglesRequest.alloc().init()  # ty: ignore[missing-attribute]
             animal = None
             reqs = [face_req]
             if hasattr(self._Vision, "VNRecognizeAnimalsRequest"):
                 animal = self._Vision.VNRecognizeAnimalsRequest.alloc().init()
                 reqs.append(animal)
-            handler = self._Vision.VNImageRequestHandler.alloc().initWithCVPixelBuffer_options_(pixel, None)
+            handler = self._Vision.VNImageRequestHandler.alloc().initWithCVPixelBuffer_options_(pixel, None)  # ty: ignore[missing-attribute]
             handler.performRequests_error_(reqs, None)
             faces = face_req.results() or []
             animals = animal.results() if animal is not None else []
@@ -164,7 +166,7 @@ class FaceTracker:
 
     # ---- 对外接口 ----
 
-    def latest(self) -> Optional[tuple[float, float]]:
+    def latest(self) -> tuple[float, float] | None:
         """人脸优先；没有人时，才看正在动的猫。"""
         with self._lock:
             now = time.monotonic()
@@ -183,7 +185,7 @@ class FaceTracker:
         if session is not None:
             try:
                 session.stopRunning()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
 
 

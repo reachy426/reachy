@@ -81,10 +81,15 @@ class Affect:
         self.arousal = _clamp(self.arousal + delta[1], 0.0, 1.0)
 
     # --- 时间推演 ---
-    def update(self, now: float) -> None:
-        """按经过时间衰减；空闲超过 doze_after 进入打盹。"""
+    def update(self, now: float, *, active: bool = False) -> None:
+        """按经过时间衰减；空闲超过 doze_after 进入打盹。
+
+        active=True（THINKING/SPEAKING 等忙态）冻结空闲计数，长回复/搜索不会打盹。
+        """
         dt = max(0.0, now - self._now)
         self._now = max(self._now, now)
+        if active:
+            self._touch_at = self._now  # 忙态持续刷新，不计入打盹时长
         idle = self._now - self._touch_at
         if not self.dozing and idle >= self.doze_after:
             self.dozing = True

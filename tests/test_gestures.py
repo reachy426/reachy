@@ -1,0 +1,99 @@
+"""本地手势：几何判定、去抖/冷却、抓拍编码、FSM 反应（不连相机）。"""
+import unittest
+from dataclasses import replace
+from unittest.mock import Mock, patch
+
+from PIL import Image
+from test_sim import FakeDuplex, FakeMini
+
+import main
+from brain.runtime import State
+from config import config
+from motion.affect import Affect
+from robot.eyes import STOP, THUMBS_UP, WAVE, Eyes, GestureGate, encode_jpeg, hand_shape
+
+
+def _palm(open_palm: bool = True) -> dict:
+    points = {"wrist": (0.5, 0.2), "thumbtip": (0.62, 0.35), "thumbip": (0.58, 0.3),
+              "indexmcp": (0.5, 0.38)}
+    for finger in ("index", "middle", "ring", "little"):
+        points[f"{finger}pip"] = (0.5, 0.45)
+        points[f"{finger}tip"] = (0.5, 0.75 if open_palm else 0.25)
+    return points
+
+
+class HandShapeTest(unittest.TestCase):
+    def test_open_palm_fist_and_thumbs_up(self):
+        self.assertEqual(hand_shape(_palm()), STOP)
+        fist = _palm(open_palm=False)
+        fist["thumbtip"], fist["thumbip"] = (0.53, 0.26), (0.55, 0.31)  # 拇指收进掌心
+        self.assertIsNone(hand_shape(fist))
+        thumbs = _palm(open_palm=False)
+        thumbs["thumbtip"], thumbs["thumbip"] = (0.52, 0.80), (0.51, 0.55)
+        self.assertEqual(hand_shape(thumbs), THUMBS_UP)
+        self.assertIsNone(hand_shape({"wrist": (0.5, 0.5)}))
+
+
+class GateTest(unittest.TestCase):
+    def test_debounce_cooldown_and_wave(self):
+        gate = GestureGate(confirm=2, cooldown=0.0)
+        self.assertEqual(gate.push(STOP, 0.5, 0.0), STOP)  # 停手：立即生效，不等确认
+        self.assertIsNone(gate.push(None, 0.5, 0.4))
+        slow = GestureGate(confirm=2, cooldown=10.0)
+        slow.push(THUMBS_UP, 0.5, 0.0)
+        self.assertEqual(slow.push(THUMBS_UP, 0.5, 0.2), THUMBS_UP)
+        slow.push(THUMBS_UP, 0.5, 0.4)
+        self.assertIsNone(slow.push(THUMBS_UP, 0.5, 0.6))  # 冷却中
+        wave = GestureGate(confirm=1, cooldown=0.0)
+        outputs = [wave.push(STOP, x, t) for t, x in ((0.0, 0.40), (0.2, 0.52), (0.4, 0.40), (0.6, 0.52), (0.8, 0.40))]
+        self.assertIn(WAVE, outputs)
+
+    def test_eyes_poll_is_one_shot_and_fresh(self):
+        eyes = Eyes()
+        eyes._event = ("stop", 0.0)
+        self.assertEqual(eyes.poll(0.5), "stop")
+        self.assertIsNone(eyes.poll(0.6))
+        eyes._event = ("stop", 0.0)
+        self.assertIsNone(eyes.poll(9.0))  # 过期事件丢弃
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_encode_jpeg_caps_long_side(self):
+        data = encode_jpeg(Image.new("RGB", (4000, 1000), "white"))
+        self.assertTrue(data.startswith(b"\xff\xd8"))
+        with Image.open(__import__("io").BytesIO(data)) as image:
+            self.assertEqual(max(image.size), 768)
+
+
+class GestureReactionTest(unittest.TestCase):
+    def test_stop_mutes_only_while_speaking(self):
+        fsm = main.ReachyFSM(FakeMini())
+        duplex = Mock(spec=FakeDuplex)
+        fsm._duplex = duplex
+        fsm.react_gesture("stop", 0.0)
+        self.assertFalse(fsm._interrupt.is_set())
+        fsm.state = State.SPEAKING
+        fsm.react_gesture("stop", 0.0)
+        self.assertTrue(fsm._interrupt.is_set())
+        duplex.clear_spk.assert_called_once()
+
+    def test_wave_wakes_and_thumb_up_raises_valence(self):
+        fsm = main.ReachyFSM(FakeMini())
+        fsm.affect = Affect(doze_after=1)
+        fsm.affect.update(5)
+        self.assertTrue(fsm.affect.dozing)
+        fsm.react_gesture("wave", 6.0)
+        self.assertFalse(fsm.affect.dozing)
+        before = fsm.affect.valence
+        fsm.react_gesture("thumbs_up", 6.1)
+        self.assertGreater(fsm.affect.valence, before)
+
+    def test_gesture_config_flag_exists(self):
+        self.assertIsInstance(config.vision_gestures_enabled, bool)
+        with patch("robot.eyes.config", replace(config, vision_gestures_enabled=False)):
+            eyes = Eyes()
+        self.assertFalse(eyes.enabled)
+
+
+if __name__ == "__main__":
+    unittest.main()

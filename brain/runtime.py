@@ -39,6 +39,7 @@ class ReachyFSM:
         self._spoken_norm = ""
         self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        self._duplex = None
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self.overlay, self.body, self.head_limit = GestureOverlay(), BodyCue(), HeadLimiter()
@@ -57,24 +58,21 @@ class ReachyFSM:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
         self.state = new_state
     async def motion_loop(self, stop_event: asyncio.Event, vision: FaceTracker | None = None) -> None:
-        t0 = last = time.monotonic()
-        while not stop_event.is_set():
-            now = time.monotonic()
-            dt, last = min(now - last, 0.1), now
-            t = now - t0
-            self.affect.update(now)  # 情绪衰减/打盹判定
-            if self.state is State.DANCING:
-                head, antennas, body = self._dance.pose_at(t)
-                self.mini.set_target(head=self.head_limit.apply(head, dt), antennas=antennas, body_yaw=body)
-            else:
-                gain = config.idle_gain if self.state is State.IDLE else config.dialogue_gain
-                head, antennas, body = self.mixer.compose(
-                    now, dt, t, speaking=self.state is State.SPEAKING, rms=self.current_rms,
-                    face=vision.latest() if vision is not None else None, gaze_gain=gain)
-                self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
-            await asyncio.sleep(self.mixer.period)
+        from brain.motion_loop import run_motion
+
+        await run_motion(self, stop_event, vision)
+
+    def react_gesture(self, gesture: str | None, now: float) -> None:
+        """本地 ANE 手势：停=闭嘴打断，挥手=唤醒+示意，竖拇指=正向反馈+点头。"""
+        if gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
+            print("[VISION] 手势：停 → 打断播报", flush=True)
+            self.interrupt_turn(self._duplex)
+        elif gesture == "wave":
+            self.affect.on_speech(now); self.overlay.trigger("perk", now)
+        elif gesture == "thumbs_up":
+            self.affect.on_tag("agree", now); self.overlay.trigger("nod", now)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
-        self.vads = (vad_listen, vad_speak)
+        self.vads, self._duplex = (vad_listen, vad_speak), duplex
         prev_vad = None
         while not stop_event.is_set():
             if self.state is State.DANCING:

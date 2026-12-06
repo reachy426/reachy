@@ -6,9 +6,9 @@ import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 
-from brain import tags
+from brain import tags, vision_tool
 from brain.chat_api import CloudClient, CloudStreamError
-from brain.search import SEARCH_UNAVAILABLE, WEB_SEARCH
+from brain.search import SEARCH_UNAVAILABLE
 from config import Settings
 
 
@@ -26,14 +26,17 @@ def _accumulate(calls: dict[int, dict], deltas: list[dict]) -> None:
 
 
 def _query(call: dict) -> str:
-    if call["function"]["name"] != "web_search":
+    """取工具的第一个字符串参数（web_search.query / see_camera.question）。"""
+    name = call["function"]["name"]
+    field = {"web_search": "query", "see_camera": "question"}.get(name)
+    if field is None:
         return ""
     try:
         parsed = json.loads(call["function"]["arguments"])
-        query = parsed.get("query") if isinstance(parsed, dict) else None
-        return query.strip() if isinstance(query, str) and len(query) <= 300 else ""
     except ValueError:
         return ""
+    value = parsed.get(field) if isinstance(parsed, dict) else None
+    return value.strip() if isinstance(value, str) and 0 < len(value) <= 300 else ""
 
 
 async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
@@ -43,7 +46,8 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
     deadline = loop.time() + settings.cloud_first_token_timeout
     prefix = ""
     visible = progress = False
-    tool_wait = max(settings.cloud_stall_timeout, settings.web_search_timeout + 1.5)
+    tool_wait = max(settings.cloud_stall_timeout, settings.web_search_timeout,
+                    settings.vlm_timeout) + 1.5  # 工具期取最慢工具 + 余量
     async with aclosing(chunks):
         while True:
             if visible:
@@ -79,14 +83,16 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
 async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settings, actions: bool,
                       on_search: Callable[[], None] | None) -> AsyncGenerator[str, None]:
     search = getattr(cloud, "search", None)
-    if search is None:
+    tools = cloud.tools() if hasattr(cloud, "tools") else []
+    tools = tools if isinstance(tools, list) else []  # 测试替身/旧客户端 → 纯文本路径
+    if not tools:
         async with aclosing(_timed(cloud.stream(messages), settings, actions)) as chunks:
             async for text in chunks:
                 yield text
         return
     calls: dict[int, dict] = {}
     preamble: list[str] = []
-    async with aclosing(_timed(cloud.events(messages, [WEB_SEARCH]), settings, actions,
+    async with aclosing(_timed(cloud.events(messages, tools), settings, actions,
                                calls=calls, on_search=on_search)) as chunks:
         async for text in chunks:
             preamble.append(text)
@@ -97,11 +103,14 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
     if any(not c["id"] or not c["function"]["name"] for c in ordered):
         raise CloudStreamError("incomplete tool call")
     query = _query(ordered[0])
-    result = await search.lookup(query) if query else SEARCH_UNAVAILABLE
+    if ordered[0]["function"]["name"] == "see_camera":
+        result = await vision_tool.look(query)
+    else:
+        result = await search.lookup(query) if query and search is not None else SEARCH_UNAVAILABLE
     results = [{"role": "tool", "tool_call_id": c["id"], "content": result if i == 0 else SEARCH_UNAVAILABLE}
                for i, c in enumerate(ordered)]
     assistant = {"role": "assistant", "tool_calls": ordered, "content": "".join(preamble) or None}
-    followup = cloud.events([*messages, assistant, *results], [WEB_SEARCH], final=True)
+    followup = cloud.events([*messages, assistant, *results], tools, final=True)
     async with aclosing(_timed(followup, settings, actions)) as chunks:
         async for text in chunks:
             yield text

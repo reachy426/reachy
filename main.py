@@ -2,6 +2,7 @@
 import asyncio
 import signal
 
+from brain import vision_tool
 from brain.chat_api import make_chat
 from brain.runtime import SPEAK_HANGOVER, SPEAK_START_FRAMES, ReachyFSM
 from brain.stt import STT
@@ -22,6 +23,7 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
     fsm = ReachyFSM(mini)
     vision = FaceTracker(config.camera_keywords, config.camera_index, fps=config.vision_fps,
                          lost_seconds=config.vision_lost_seconds) if config.vision_enabled else None
+    vision_tool.attach(vision)
     tasks: list[asyncio.Task] = []
     try:
         vad_listen = vad_listen or VAD(energy_threshold=0.013)   # 倾听门限

@@ -21,7 +21,6 @@ from brain.cloud_turn import timed_cloud
 from brain.hallucination import strip_hallucinations
 from brain.llm import SYSTEM_PROMPT
 from brain.memory import RECENT_MESSAGES, Memory
-from brain.search import SEARCH_PROMPT
 from brain.sentences import dup_user, norm, plain_text, render
 from config import config
 
@@ -50,9 +49,10 @@ class HybridChat:
         )
         self._system = {"role": "system", "content": prompt}
         self._cloud_system = self._system
-        if mode != "local" and cloud is not None and getattr(cloud, "search", None) is not None:
+        hint = getattr(cloud, "tool_prompt", "") if mode != "local" and cloud is not None else ""
+        if isinstance(hint, str) and hint:
             self._cloud_system = {"role": "system", "content": prompt.removesuffix("\n/no_think")
-                                  + "\n" + SEARCH_PROMPT + "\n/no_think"}
+                                  + "\n" + hint + "\n/no_think"}
         self._recent: list[dict] = memory.recent if memory else []
         self._failures, self._retry_at = 0, 0.0
         self._turn = asyncio.Lock()

@@ -57,6 +57,15 @@ class AffectTest(unittest.TestCase):
         self.assertLessEqual(dozing.pitch_offset, 12.0)
         self.assertLess(awake.pitch_offset, 0.0)       # 兴奋微抬头
 
+    def test_busy_states_freeze_doze_timer(self):
+        affect = Affect(doze_after=10)
+        for step in range(61):
+            affect.update(float(step), active=True)  # THINKING/SPEAKING：忙态不计空闲
+        self.assertFalse(affect.dozing)
+        affect.update(62.0)
+        affect.update(80.0)
+        self.assertTrue(affect.dozing)
+
     def test_doze_and_wake_print_state_transitions(self):
         affect = Affect(doze_after=5, arousal_tau=1)
         out = io.StringIO()
