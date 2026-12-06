@@ -5,10 +5,8 @@ import base64
 import json
 import os
 import pathlib
-import queue
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import AsyncIterator
 
@@ -16,70 +14,15 @@ if (_ROOT := str(pathlib.Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _ROOT)  # worker 子进程以脚本运行(sys.path[0]=brain/)，先插根目录再导 config
 import numpy as np
 
-from brain.tts_voice import clone_options, clone_ref, release_cache, synthesis_options
 from config import config
 
 CHUNK_SAMPLES, SAMPLE_RATE = 1600, 16000  # 与 robot/audio.py 对齐，避免 worker 依赖 sounddevice
 
 _MODEL_DIR = config.tts_model_dir
 _VENV_PY = config.mlx_audio_venv_py
+_WORKER = str(pathlib.Path(__file__).with_name("tts_worker.py"))
 
 
-def _resample(x: np.ndarray, in_rate: int, out_rate: int = SAMPLE_RATE) -> np.ndarray:
-    if in_rate == out_rate or x.size == 0:  return x.astype(np.float32)
-    n = x.shape[0]
-    out_n = max(1, int(n * out_rate / in_rate))
-    t_in = np.arange(n, dtype=np.float64) / in_rate
-    t_out = np.arange(out_n, dtype=np.float64) / out_rate
-    return np.interp(t_out, t_in, x).astype(np.float32)
-
-def _send_line(obj: dict) -> None:
-    out = sys.__stdout__
-    assert out is not None
-    print(json.dumps(obj, ensure_ascii=False), file=out, flush=True)
-
-def _worker_main() -> None:
-    sys.stdout = sys.stderr  # 库的 print 走 stderr，stdout 只留给 JSON 协议
-    from mlx_audio.tts.utils import load_model  # ty: ignore[import-not-found] — isolated worker venv
-    model = load_model(_MODEL_DIR)
-    ref = ref_text = None
-    if config.tts_voice_mode == "clone":
-        ref, ref_text = clone_ref(model)  # 启动预热，之后每轮零额外延迟
-    cancelled, inbox = set(), queue.Queue()
-    def _reader() -> None:
-        for line in sys.stdin:
-            try: req = json.loads(line)
-            except json.JSONDecodeError: continue
-            cancelled.add(req["turn_id"]) if req["type"] == "cancel" else inbox.put((req["type"], req))
-    threading.Thread(target=_reader, daemon=True).start()
-    _send_line({"type": "ready", "model": _MODEL_DIR, "voice": config.tts_voice_mode,
-                "size": config.tts_model_size})
-    while True:
-        kind, req = inbox.get()
-        if kind == "shutdown":
-            break
-        if kind == "idle":  # 播放完成 → 回空闲态，归还 Metal 缓存
-            release_cache(inbox.empty())
-            continue
-        if kind != "synth":
-            continue
-        tid, text = req["turn_id"], req["text"]
-        try:
-            if ref is None:
-                gen = model.generate_custom_voice(**synthesis_options(text))
-            else:
-                gen = model.generate(**clone_options(text, ref, ref_text or ""))
-            for r in gen:
-                if tid in cancelled:
-                    break
-                audio = _resample(np.array(r.audio, dtype=np.float32), r.sample_rate, SAMPLE_RATE)
-                _send_line({"type": "pcm", "turn_id": tid,
-                            "pcm": base64.b64encode(audio.astype(np.float32).tobytes()).decode()})
-            _send_line({"type": "done", "turn_id": tid})
-        except Exception as exc:  # noqa: BLE001
-            _send_line({"type": "error", "turn_id": tid, "error": f"{type(exc).__name__}: {exc}"})
-        finally:
-            _send_line({"type": "done", "turn_id": tid})
 _WORKERS: list[subprocess.Popen] = []
 
 def _stop_worker(p: subprocess.Popen) -> None:
@@ -103,7 +46,7 @@ class Qwen3TTS:
         env.pop("PYTHONPATH", None)  # 隔离主环境锁定的依赖
         env.setdefault("HF_HUB_OFFLINE", "1")
         self._proc = subprocess.Popen(
-            [_VENV_PY, os.path.abspath(__file__)],
+            [_VENV_PY, _WORKER],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
         assert self._proc.stdin is not None and self._proc.stdout is not None
         self._stdin, self._stdout = self._proc.stdin, self._proc.stdout
@@ -194,7 +137,3 @@ class Qwen3TTS:
                         await asyncio.to_thread(self._send, {"type": "idle"})
                     except (OSError, ValueError):
                         pass
-if __name__ == "__main__":
-    try: _worker_main()
-    except Exception as exc:  # noqa: BLE001
-        _send_line({"type": "error", "error": f"{type(exc).__name__}: {exc}"})

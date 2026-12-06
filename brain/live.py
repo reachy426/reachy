@@ -10,8 +10,8 @@ import base64
 import binascii
 import json
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import AsyncIterator
 
 import numpy as np
 from websockets.asyncio.client import ClientConnection, connect
@@ -42,7 +42,7 @@ def resample_24k_to_16k(pcm: bytes) -> bytes:
     x = np.frombuffer(pcm, dtype="<i2")
     if x.size == 0:
         return b""
-    n_out = int(round(x.size * IN_RATE / OUT_RATE))
+    n_out = round(x.size * IN_RATE / OUT_RATE)
     pos = np.arange(n_out) * (OUT_RATE / IN_RATE)
     y = np.interp(pos, np.arange(x.size), x.astype(np.float32))
     return np.clip(np.rint(y), -32768, 32767).astype("<i2").tobytes()

@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 from music.classifier import classify_dsp, classify_genres
+from music.genre_lookup import preset_for
 from music.metadata import Playback
 from music.presets import DEFAULT_PRESET
 
@@ -126,6 +127,9 @@ class Director:
             if best:
                 self._preset = best
                 return
+        if exact := preset_for(playback.artist):
+            self._preset = exact
+            return
         waited = now - self._started
         if waited < self.classify_wait:
             return

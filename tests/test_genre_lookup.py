@@ -40,9 +40,9 @@ class LookupTest(unittest.TestCase):
                 {"tags": [{"name": "heavy metal"}]},
             ]})
 
-        self.assertEqual(genre_lookup.lookup("AC/DC", "Thunderstruck", opener=opener),
+        self.assertEqual(genre_lookup.lookup("Unknown Band", "Thunderstruck", opener=opener),
                          ("hard rock", "rock", "heavy metal"))
-        self.assertEqual(genre_lookup.lookup("AC/DC", "Thunderstruck", opener=opener),
+        self.assertEqual(genre_lookup.lookup("Unknown Band", "Thunderstruck", opener=opener),
                          ("hard rock", "rock", "heavy metal"))
         self.assertEqual(len(calls), 1)  # 同曲缓存
         self.assertIn("musicbrainz.org", calls[0])

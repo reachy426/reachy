@@ -9,6 +9,7 @@ from contextlib import aclosing
 from brain import music as music_mode
 from brain import tags, vision_tool
 from brain.chat_api import CloudClient, CloudStreamError
+from brain.cloud_retry import is_transient, retry_delay
 from brain.search import SEARCH_UNAVAILABLE
 from config import Settings
 from music import player_control
@@ -160,3 +161,24 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
     async with aclosing(_timed(followup, settings, actions)) as chunks:
         async for text in chunks:
             yield text
+
+
+async def resilient_cloud(cloud: CloudClient, messages: list[dict], settings: Settings, actions: bool,
+                          on_search: Callable[[], None] | None) -> AsyncGenerator[str, None]:
+    """瞬时断连在本轮内最多重试一次；已经吐字则不重试，避免重复播报。"""
+    for attempt in (1, 2):
+        emitted = False
+        try:
+            async with aclosing(timed_cloud(cloud, messages, settings, actions, on_search)) as chunks:
+                async for text in chunks:
+                    emitted = True
+                    yield text
+            return
+        except CloudStreamError:
+            raise
+        except Exception as exc:
+            if emitted or attempt == 2 or not is_transient(exc):
+                raise
+            delay = retry_delay(exc, 1, settings)
+            print(f"[CLOUD] 连接中断({type(exc).__name__})，{delay:.1f}s 后本轮重试", flush=True)
+            await asyncio.sleep(delay)

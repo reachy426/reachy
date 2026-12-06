@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+
 try:
     from websockets.asyncio.server import serve
 except ImportError as exc:

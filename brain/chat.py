@@ -17,7 +17,8 @@ from brain.chat_api import (
     close_cloud_session,
     cloud_error,
 )
-from brain.cloud_turn import timed_cloud
+from brain.cloud_retry import retry_delay
+from brain.cloud_turn import resilient_cloud
 from brain.hallucination import strip_hallucinations
 from brain.llm import SYSTEM_PROMPT
 from brain.memory import RECENT_MESSAGES, Memory
@@ -60,9 +61,7 @@ class HybridChat:
 
     def _cloud_failed(self, exc: Exception) -> None:
         self._failures += 1
-        delay = config.cloud_retry_after
-        if self._failures >= 3:
-            delay = max(delay, config.cloud_recover_after)
+        delay = retry_delay(exc, self._failures, config)
         self._retry_at = asyncio.get_running_loop().time() + delay
         _LOG.warning("DeepSeek %s; failures=%d; retry in %.1fs", cloud_error(exc), self._failures, delay)
 
@@ -155,7 +154,7 @@ class HybridChat:
                     try:
                         actions = on_visible is not None and self._actions in {"auto", "1"}
                         async with aclosing(render(
-                            timed_cloud(cloud, [self._cloud_system, *req[1:]], config, actions, on_search), prior, sentences, on_visible, actions,
+                            resilient_cloud(cloud, [self._cloud_system, *req[1:]], config, actions, on_search), prior, sentences, on_visible, actions,
                         )) as reply:
                             async for seg in reply:
                                 delivered.append(seg)

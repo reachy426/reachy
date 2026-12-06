@@ -145,6 +145,8 @@ class Settings:
     cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 3.0))
     cloud_stall_timeout: float = max(0.05, _float("CLOUD_STALL_TIMEOUT", 4.5))
     cloud_retry_after: float = max(0.0, _float("CLOUD_RETRY_AFTER", 300.0))
+    cloud_transient_backoff: float = max(0.05, _float("CLOUD_TRANSIENT_BACKOFF", 1.5))
+    cloud_transient_max: float = max(0.05, _float("CLOUD_TRANSIENT_MAX", 8.0))
     cloud_recover_after: float = max(0.0, _float("CLOUD_RECOVER_AFTER", 900.0))
 
     # --- Reachy 连接 ---

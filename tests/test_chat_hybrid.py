@@ -89,23 +89,29 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(await self.ask()), 8)
         self.local.stream.assert_not_called()
 
-    async def test_three_failures_extend_cooldown_then_recover(self):
+    async def test_transient_disconnect_uses_short_backoff_then_recovers(self):
         async def disconnected(_):
-            if self.cloud.stream.call_count <= 3:
+            if self.cloud.stream.call_count <= 2:
                 raise httpx.ConnectError("offline")
             yield "网络恢复了。"
 
         self.cloud.stream.side_effect = disconnected
-        with patch("brain.chat.config", replace(config, cloud_retry_after=0, cloud_recover_after=900)):
-            for i in range(3):
-                self.assertEqual(await self.ask(f"问{i}"), ["本地回答。"] if i == 0 else [])
-            self.assertGreater(self.chat._retry_at - asyncio.get_running_loop().time(), 850)
-            self.assertEqual(await self.ask("冷却中"), [])
-            self.assertEqual(self.local.stream.call_count, 4)
-            self.assertEqual(self.cloud.stream.call_count, 3)
-            self.chat._retry_at = 0  # Simulate elapsed cooldown without sleeping.
-            self.assertEqual(await self.ask("半开试探"), ["网络恢复了。"])
+        with patch("brain.chat.config", replace(config, cloud_transient_backoff=0.05,
+                                                cloud_transient_max=0.1)):
+            assert await self.ask("问0") == ["本地回答。"]
+            cooldown = self.chat._retry_at - asyncio.get_running_loop().time()
+            self.assertLessEqual(cooldown, 0.1)          # 不再哑火 300s
+            assert await self.ask("问1") == []
+            self.chat._retry_at = 0                      # 模拟退避已过
+            assert await self.ask("半开试探") == ["网络恢复了。"]
         self.assertEqual((self.chat._failures, self.chat._retry_at), (0, 0.0))
+
+    async def test_service_error_keeps_long_cooldown(self):
+        from brain.chat_api import CloudStreamError
+
+        with patch("brain.chat.config", replace(config, cloud_retry_after=300)):
+            self.chat._cloud_failed(CloudStreamError("invalid SSE event"))
+        self.assertGreaterEqual(self.chat._retry_at - asyncio.get_running_loop().time(), 299)
 
     async def test_probe_failure_and_forced_modes(self):
         self.cloud.probe.side_effect = httpx.ConnectError("offline")

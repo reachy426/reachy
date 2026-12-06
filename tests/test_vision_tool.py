@@ -130,7 +130,8 @@ class VisionToolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text, "桌上有一个马克杯。")
         url, body = requests[0]
         self.assertEqual(url, "https://vlm.example/v1/chat/completions")
-        content = body["messages"][0]["content"]
+        self.assertIn("不要猜", body["messages"][0]["content"])  # 系统级反编造护栏
+        content = body["messages"][1]["content"]
         self.assertEqual(content[0]["text"], "桌上有什么")
         self.assertEqual(content[1]["image_url"]["url"], "data:image/jpeg;base64,QUJD")
         self.assertEqual(body["model"], "qwen-vl-plus")

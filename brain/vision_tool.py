@@ -16,6 +16,12 @@ from robot.frame import data_url
 
 UNAVAILABLE = "看不到画面（视觉不可用或未配置）。请说明无法查看，不要编造。"
 
+# 系统级护栏：只许描述客观可见内容，看不清就说看不清
+VISION_GUARD = ("你只描述画面里客观可见的东西：物体、颜色、光线、位置。"
+                "画面模糊、过暗、被遮挡、或没有明显物体时，直接回答「看不清」「画面较暗」或"
+                "「未看清」，不要猜。禁止编造笔记本、便签、文字内容、品牌型号等画面里没有的细节；"
+                "没有把握的物体不要列出来。回答不超过两句。")
+
 VISION_PROMPT = ("用户问到你看到了什么、手里拿着什么或桌面上有什么时，可调用 see_camera 抓拍一帧；"
                  "只在确实需要视觉信息时调用，闲聊不要调用。画面只发送这一次，不要描述无关隐私细节。"
                  "只要用户问的是当前画面或手里物品，每次都必须调用 see_camera 重新实时抓拍；"
@@ -103,9 +109,10 @@ async def look(question: str) -> str:
     if not jpeg:
         _say("see_camera 跳过：没有可用画面")
         return UNAVAILABLE
-    prompt = (question or "").strip()[:200] or "简要描述这一帧画面。"
+    prompt = (question or "").strip()[:200] or "简要描述这一帧画面里确实可见的东西。"
     body = {"model": "", "max_tokens": 120, "temperature": 0.2,
-            "messages": [{"role": "user", "content": [
+            "messages": [{"role": "system", "content": VISION_GUARD},
+                         {"role": "user", "content": [
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": data_url(jpeg)}},
             ]}]}
@@ -146,8 +153,8 @@ async def look(question: str) -> str:
         _say(f"响应解析失败：{type(exc).__name__}: {exc}（期望 choices[0].message.content）")
         return UNAVAILABLE
     text = " ".join(str(content).split())[:300]
-    if not text:
-        _say("服务返回空描述")
+    if len(text) < 2:
+        _say("服务返回空描述：按看不到处理，不伪造画面")
         return UNAVAILABLE
     _say(f"画面描述：{text[:60]}")
     return text

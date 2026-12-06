@@ -5,9 +5,9 @@ import unittest
 from brain.stt_sensevoice import parse_result
 from motion.affect import Affect
 from motion.hit_hold import HOLD, HitHold
-from motion.think import ThinkLayer
 from motion.life_moves import apply
 from motion.player import MovePlayer, catalog_tag
+from motion.think import ThinkLayer
 
 
 class CatalogTest(unittest.TestCase):
@@ -56,7 +56,7 @@ class LifeMoveTest(unittest.TestCase):
         self.assertEqual(fsm.moves._want, ("emotions", "wake-mini-up"))
         affect.doze_after = 10_000
         affect.update(200)
-        fsm._knocked = False
+        fsm.__dict__["_knocked"] = False
         apply(fsm, 200, face=None, idle=True, music_on=False)
         self.assertEqual(fsm.moves._want, ("emotions", "toc-toc-toc"))
         fsm.state = _State("SPEAKING")
@@ -82,6 +82,6 @@ class ThinkTest(unittest.TestCase):
             if layer.begin(0.0, "讲个笑话") == 1:
                 break
         tilt = layer.pose(1.0)
-        self.assertIsNotNone(tilt)
+        assert tilt is not None
         self.assertGreater(abs(tilt[1]), math.radians(4))
         self.assertIsNone(layer.pose(99.0))
