@@ -19,7 +19,6 @@ MIN_BPM, MAX_BPM, CONF_GATE, FALLBACK_BPM = 65.0, 160.0, 0.4, 95.0
 AMP_YAW, TRANSIENT_PITCH, TRANSIENT_ANTENNA, TRANSIENT_GAIN = (
     math.radians(7.0), math.radians(5.0), math.radians(8.0), 90.0)
 KICK_THRESHOLD, SNARE_THRESHOLD, HIT_REFRACTORY = 0.5, 0.5, 0.22
-SNARE_COOLDOWN = 1.8
 KICK_PITCH, KICK_ANTENNA = math.radians(11.0), math.radians(14.0)
 SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(11.0), math.radians(8.0), math.radians(13.0)
 TOM_ROLL, HAT_MICRO = math.radians(4.0), math.radians(7.0)
@@ -156,14 +155,13 @@ class Groove:
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
         rad = math.radians
         sine = 1.0 if (sway and config.music_bpm_motion) else 0.0
-        hits_on = config.music_snare_accent_enabled and style.low > 0 and style.accent_beats > 0
+        hits_on = config.music_snare_accent_enabled and style.low > 0
         kick = features.kick if hits_on and t - self._kick_at >= HIT_REFRACTORY else 0.0
         if kick >= KICK_THRESHOLD:
             self._kick_at = self._body_at = t
         else:
             kick = 0.0
-        gap = max(SNARE_COOLDOWN, style.accent_cooldown_sec)
-        snare = features.snare if hits_on and t - self._snare_at >= gap else 0.0
+        snare = features.snare if hits_on else 0.0
         if snare >= SNARE_THRESHOLD:
             self._snare_at = t
         else:

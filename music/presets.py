@@ -20,11 +20,12 @@ class Preset:
     head_lag: float         # 头部相对机身的滞后追随系数 0~1
     antenna: float          # 天线幅度（度）
     antenna_phase: bool = True   # True=双天线同相；False=反相
-    accent_cooldown_sec: float = 3.0  # 大动作冷却
-    accent_beats: int = 4        # 每几拍允许一次重拍（0=禁用）
-    accent_min_energy: float = 0.4  # 低于该张力不放大动作
-    accent_bar_beats: tuple[int, ...] = (0, 2)  # 4/4 小节内允许重拍的拍位（第 1/3 拍）
-    accent_gain: float = 2.0        # 重拍瞬态放大倍数
+    # 以下 accent_* 仅保留字段签名：小节/时长冷却门控已移除，鼓点按瞬态直接出动作
+    accent_cooldown_sec: float = 0.0  # 已废弃（不再限制大动作频率）
+    accent_beats: int = 0             # 已废弃
+    accent_min_energy: float = 0.4    # 已废弃
+    accent_bar_beats: tuple[int, ...] = (0, 2)  # 已废弃
+    accent_gain: float = 2.0          # 已废弃
 
 ANTENNA_GRAVITY_OFFSET_DEG = 10.0  # 天线基准重力偏置
 

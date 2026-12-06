@@ -21,7 +21,6 @@ HAT_ANTENNA = math.radians(7.0)   # 踩镲只动天线，反相 ±7°，不碰�
 ANTENNA_CAP = math.radians(35.0)
 TOM_ROLL = math.radians(4.0)
 THRESHOLD = 0.42      # 上升沿 + 低门槛：只认突刺起点，一个鼓点只触发一次
-SNARE_GAP = 1.8
 ANTENNA_KICK = math.radians(14.0)
 
 
@@ -51,7 +50,7 @@ class HitHold:
         if kick >= THRESHOLD and kick > prev_kick and now - self._kick_at >= 0.18:
             self._kick_at = now
             self._flip = -self._flip
-        if snare >= THRESHOLD and snare > prev_snare and now - self._snare_at >= SNARE_GAP:
+        if snare >= THRESHOLD and snare > prev_snare:
             self._snare_at = now
             self._flip = -self._flip
         if hat >= THRESHOLD and hat > prev_hat and now - self._hat_at >= 0.10:

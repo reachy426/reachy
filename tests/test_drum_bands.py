@@ -135,14 +135,15 @@ def _groove() -> Groove:
 
 
 class MapTest(unittest.TestCase):
-    def test_snare_cooldown_blocks_repeat(self):
+    def test_snare_is_not_throttled_by_bar_or_seconds(self):
+        """小节/时长冷却已移除：每次军鼓脉冲都直接出大动作。"""
         groove, style = _groove(), get("funk")
-        first = groove.pose_at(0.0, _feat(snare=1.0), style)
-        blocked = groove.pose_at(1.0, _feat(seq=2, snare=1.0), style)
-        again = groove.pose_at(1.8, _feat(seq=3, snare=1.0), style)
-        self.assertGreater(abs(first[1]), math.radians(2))
-        self.assertAlmostEqual(blocked[1] - groove.pose_at(1.0, _feat(seq=4), style)[1], 0.0, 5)
-        self.assertGreater(abs(again[1]), math.radians(2))
+        quiet = groove.pose_at(0.4, _feat(seq=9), style)
+        for step, at in enumerate((0.0, 0.2, 0.4)):
+            pose = groove.pose_at(at, _feat(seq=step + 1, snare=1.0), style)
+            self.assertGreater(abs(pose[1] - (quiet[1] if at == 0.4 else 0.0)),
+                               math.radians(2), f"t={at} 仍被节流")
+        self.assertAlmostEqual(groove._snare_at, 0.4)
 
     def test_hihat_moves_only_antennas(self):
         groove, style = _groove(), get("funk")
@@ -169,15 +170,13 @@ class MapTest(unittest.TestCase):
         mixed = hold.add((math.radians(20), 0.0, math.radians(25), 0.0, 0.0), 0.05)
         self.assertLessEqual(abs(mixed[0]) + abs(mixed[2]), math.radians(24) + 1e-9)
 
-    def test_hit_hold_snare_respects_cooldown(self):
+    def test_hit_hold_snare_has_no_cooldown(self):
         hold = HitHold()
-        hold.note(_feat(seq=1, snare=1.0), 0.0)      # 点火帧
-        hold.note(_feat(seq=2), 0.1)                 # 回落
-        hold.note(_feat(seq=3, snare=1.0), 1.0)      # 冷却期内：丢弃
-        self.assertAlmostEqual(hold._snare_at, 0.0)
-        hold.note(_feat(seq=4), 1.1)
-        hold.note(_feat(seq=5, snare=1.0), 1.8)      # 冷却结束：放行
-        self.assertAlmostEqual(hold._snare_at, 1.8)
+        for step, at in enumerate((0.0, 0.2, 0.4)):
+            hold.note(_feat(seq=step * 2 + 1, snare=1.0), at)   # 点火帧
+            hold.note(_feat(seq=step * 2 + 2), at + 0.05)      # 回落
+            self.assertAlmostEqual(hold._snare_at, at)          # 每次都放行
+        self.assertEqual(len(hold.add((0.0, 0.0, 0.0, 0.0, 0.0), 0.45)), 5)
 
 
 class BpmSwitchTest(unittest.TestCase):
