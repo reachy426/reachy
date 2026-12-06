@@ -141,14 +141,16 @@ class MusicRuntime:
         preset = style_for(decision.preset, volume)
         active = (music.enabled or self.mic_music) and decision.groove
         beat = ZERO
-        if features is not None and not features.paused and active:
+        if features is not None and not features.paused and active and config.music_bpm_sway:
             beat = groove.pose_at(t, features, preset, gain=gain * decision.arc,
                                   pitch_cap=7.0 if night else 20.0)
         bpm = estimate_bpm(groove)  # 用最近一次有效估算，冷启动才回退 95
         if decision.pulse:
             beat = (beat[0] + math.radians(2.0) * decision.pulse, *beat[1:])
-        body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
-                * 0.5 * gain * decision.arc)
+        body = 0.0
+        if config.music_bpm_sway:  # BPM 慢摆已默认关闭，只留底鼓带动的机身扭动
+            body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
+                    * 0.5 * gain * decision.arc)
         if active and groove.active:
             body += groove.body_offset(t, preset) * gain
         status = ""

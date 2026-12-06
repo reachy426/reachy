@@ -113,6 +113,8 @@ class Settings:
                                    _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
     local_llm_model: str = _env("LOCAL_LLM_MODEL", _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit"))
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
+    # BPM 慢摆默认关：只保留 kick/snare 击打 + 瞬时随机小动作，动作不再碎
+    music_bpm_sway: bool = _bool("MUSIC_BPM_SWAY", False)
     music_idle_exit_sec: float = max(1.0, _float("MUSIC_IDLE_EXIT_SEC", 20.0))
     music_sound_floor: float = max(0.0, _float("MUSIC_SOUND_FLOOR", 0.006))
     music_meta_source: str = _choice("MUSIC_META_SOURCE", "auto",

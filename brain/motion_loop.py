@@ -16,6 +16,7 @@ from config import config
 from motion.audio_dsp import Features
 from motion.groove import STATUS_INTERVAL, Groove
 from motion.hit_hold import HitHold
+from motion.jitter import Jitter
 from motion.life_moves import apply as life_moves
 from motion.mixer import library_limits
 from music.loop import MusicRuntime
@@ -47,7 +48,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
 
     groove = Groove(config.music_groove_enabled,
                     conf_gate=0.25 if not config.music_audio_device else 0.4)
-    hits = HitHold()
+    hits, jitter = HitHold(), Jitter()
     engine = MusicRuntime()
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
@@ -89,7 +90,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         beat, body_extra, status = engine.tick(now, t, features, groove)
         if music_on and features is not None:
             hits.note(features, now)
-            beat = hits.add(beat, now)
+            beat = jitter.add(hits.add(beat, now), features, now)
         if status:
             print(status, flush=True)
         face = vision.latest() if vision is not None else None
@@ -121,7 +122,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                 face=face, gaze_gain=gain, think=think,
                 groove=beat if (idle and (music.enabled or engine.mic_music)) else None,
                 music_pulse=getattr(engine, "pulse", 0.0) > 0.5)
-            body = body + (body_extra if (music.enabled or engine.mic_music) else 0.0)
+            if music.enabled or engine.mic_music:
+                body += body_extra + math.radians(7.0) * hits.kick_env(now)
             _yaw, body = clamp_neck(_head_yaw(head), body)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)
