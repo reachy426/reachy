@@ -139,6 +139,20 @@ class SpeechTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.04)
                 think.assert_not_called()
 
+    def test_extended_primitive_whitelist(self):
+        for name in ("nod", "agree", "shake", "tilt", "curious", "laugh",
+                     "surprise", "think", "shy", "perk", "doze"):
+            with self.subTest(name=name):
+                self.assertEqual(tags.split(f"[{name}]好。"), ("好。", name))
+                self.assertEqual(tags.strip(f"[{name}]好。"), "好。")
+        for bad in ("angry", "cry", "laugh2"):
+            with self.subTest(bad=bad):
+                self.assertEqual(tags.split(f"[{bad}]好。"), ("好。", None))
+
+    def test_only_one_primitive_per_segment(self):
+        self.assertEqual(tags.split("[nod][shy]你好。"), ("你好。", "shy"))
+        self.assertEqual(tags.split("[nod]你好。[shy]"), ("你好。", "shy"))
+
     def test_latest_action_and_thinking_obey_limits_and_return_to_neutral(self):
         overlay = GestureOverlay()
         overlay.trigger("shake", 0)

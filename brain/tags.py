@@ -1,5 +1,6 @@
 """Separate approved gestures from model text. Unknown/incomplete brackets stay silent."""
-ACTIONS = frozenset({"nod", "shake", "tilt", "perk"})
+ACTIONS = frozenset({"nod", "shake", "tilt", "perk", "laugh", "surprise", "think",
+                     "shy", "agree", "curious", "doze"})
 
 
 def split(text: str) -> tuple[str, str | None]:

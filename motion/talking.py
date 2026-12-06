@@ -43,9 +43,12 @@ class TalkingAnimation:
         return head, [left, right]
 
 
-# Shared hard caps for the overlay and the final composed head target.
-_GESTURES = {"nod": (0, 3, 0), "shake": (5, 0, 0), "tilt": (3, -2, 0),
-             "perk": (0, 0, 8), "thinking": (0, -1, 3), "heard": (2, 0, 0), "speak": (4, -3, 0)}
+# 语义原语：(yaw°, pitch°, 天线°, 时长s)。每轮最多一个标签，由首帧 PCM 触发。
+_GESTURES = {"nod": (0, 3, 0, 0.8), "shake": (5, 0, 0, 0.8), "tilt": (3, -2, 0, 1.0),
+             "perk": (0, 0, 8, 0.8), "thinking": (0, -1, 3, 0.8), "heard": (2, 0, 0, 0.8),
+             "speak": (4, -3, 0, 0.8), "laugh": (0, 2, 6, 0.6), "surprise": (0, -2.5, 9, 0.7),
+             "shy": (2, 3, -8, 1.4), "agree": (0, 2.5, 2, 0.7), "curious": (4, -1, 5, 1.5),
+             "think": (2, -1, 3, 1.2), "doze": (0, 4, -10, 1.6)}
 _BODY_CAP = math.radians(4)
 _BODY_RATE = math.radians(12)
 _YAW_CAP = min(HEAD_YAW_LIMIT, math.radians(6))
@@ -69,11 +72,12 @@ class GestureOverlay:
         self._action = None
 
     def update(self, now: float, dt: float) -> tuple[float, float, float]:
-        phase = (now - self._at) / 0.8
+        spec = _GESTURES.get(self._action or "", (0.0, 0.0, 0.0, 0.8))
+        phase = (now - self._at) / spec[3]
         if phase >= 1:
             self.reset()
         envelope = math.sin(math.pi * max(0.0, min(1.0, phase))) ** 2
-        yaw, pitch, antenna = (math.radians(a) * envelope for a in _GESTURES.get(self._action or "", (0, 0, 0)))
+        yaw, pitch, antenna = (math.radians(a) * envelope for a in spec[:3])
         if self._action == "shake":
             yaw *= math.sin(2 * math.pi * phase)
         step = _RATE * max(0.0, dt)

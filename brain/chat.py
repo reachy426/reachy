@@ -29,7 +29,8 @@ _LOG = logging.getLogger(__name__)
 _CLOUD_ERRORS = (TimeoutError, CloudStreamError, httpx.HTTPError)
 _LOCAL_DOWN = (APIConnectionError, TimeoutError, httpx.ConnectError,
                httpx.ConnectTimeout)
-_TAG_PROMPT = "\n动作可选：每句最多一个 [nod] [shake] [tilt] [perk]，不要念出标签。"
+_TAG_PROMPT = ("\n动作可选（每句最多一个）：[nod] [agree] [shake] [tilt] [curious] "
+               "[laugh] [surprise] [think] [shy] [perk] [doze]，不要念出标签。")
 
 
 class HybridChat:

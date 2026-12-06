@@ -83,6 +83,10 @@ class Settings:
     tts_ref_text: str = _env("TTS_REF_TEXT", "")
     tts_mixed_language: str = {"chinese": "Chinese", "auto": "Auto"}.get(
         _env("TTS_MIXED_LANGUAGE", "Auto").strip().lower(), "Auto")
+    affect_doze_after: float = max(1.0, _float("AFFECT_DOZE_AFTER", 900.0))
+    affect_valence_tau: float = max(1.0, _float("AFFECT_VALENCE_TAU", 90.0))
+    affect_arousal_tau: float = max(1.0, _float("AFFECT_AROUSAL_TAU", 120.0))
+    mixer_hz: float = min(60.0, max(20.0, _float("MIXER_HZ", 50.0)))
     tts_zh_temperature: float = _float("TTS_ZH_TEMPERATURE", 0.55)
     tts_en_temperature: float = _float("TTS_EN_TEMPERATURE", 0.5)
     tts_top_p: float = _float("TTS_TOP_P", 0.85)

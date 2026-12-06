@@ -4,17 +4,17 @@ import time
 from enum import Enum, auto
 
 import numpy as np
-from reachy_mini.utils import create_head_pose
 
 from brain.dialogue_log import append_turn
 from brain.hallucination import is_echo, norm_text
 from brain.speak import stream_speak
 from brain.unspoken import Unspoken
 from config import config
+from motion.affect import Affect
 from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
-from motion.safety import ANTENNA_LIMIT, clamp_sym
+from motion.mixer import MotionMixer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 from robot.vision import FaceTracker
 
@@ -49,6 +49,9 @@ class ReachyFSM:
         self.gaze = GazeController(config.vision_max_yaw, config.vision_max_pitch,
                                    config.vision_dead_zone, config.vision_ema, config.vision_rate,
                                    config.vision_invert_yaw, config.vision_invert_pitch)
+        self.affect = Affect(config.affect_doze_after, config.affect_valence_tau, config.affect_arousal_tau, now=time.monotonic())
+        self.mixer = MotionMixer(self._idle, self._talking, self.gaze, self.overlay, self.body,
+                                 self.head_limit, self.affect, hz=config.mixer_hz)
     def transition(self, new_state: State) -> None:
         if new_state is not self.state:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)
@@ -59,23 +62,17 @@ class ReachyFSM:
             now = time.monotonic()
             dt, last = min(now - last, 0.1), now
             t = now - t0
-            if self.state is State.SPEAKING:
-                head, antennas = self._talking.pose_at(t, self.current_rms)
-                body, gain = self.body.update(now, dt), config.dialogue_gain
-            elif self.state is State.DANCING:
+            self.affect.update(now)  # 情绪衰减/打盹判定
+            if self.state is State.DANCING:
                 head, antennas, body = self._dance.pose_at(t)
-                gain = 0.0  # 律动优先，暂停视觉覆盖
+                self.mini.set_target(head=self.head_limit.apply(head, dt), antennas=antennas, body_yaw=body)
             else:
-                head, antennas = self._idle._pose_at(t)
-                body = self.body.update(now, dt)
                 gain = config.idle_gain if self.state is State.IDLE else config.dialogue_gain
-            if vision is not None and gain > 0.0:
-                head = self.gaze.apply(head, vision.latest(), dt, gain)
-            yaw, pitch, perk = self.overlay.update(now, dt)
-            head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
-            antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT) for a, sign in zip(antennas, (1, -1), strict=True)]
-            self.mini.set_target(head=self.head_limit.apply(head, dt), antennas=antennas, body_yaw=body)
-            await asyncio.sleep(1.0 / 30.0)
+                head, antennas, body = self.mixer.compose(
+                    now, dt, t, speaking=self.state is State.SPEAKING, rms=self.current_rms,
+                    face=vision.latest() if vision is not None else None, gaze_gain=gain)
+                self.mini.set_target(head=head, antennas=antennas, body_yaw=body)
+            await asyncio.sleep(self.mixer.period)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
         self.vads = (vad_listen, vad_speak)
         prev_vad = None
@@ -104,7 +101,7 @@ class ReachyFSM:
                         prev_vad = vad_listen
                         frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
                         now = time.monotonic()
-                        self.overlay.trigger("heard", now); self.body.nudge(now, 2)
+                        self.overlay.trigger("heard", now); self.body.nudge(now, 2); self.affect.on_interrupt(now)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
@@ -151,10 +148,13 @@ class ReachyFSM:
             if self.state is State.THINKING:
                 self.overlay.trigger("thinking", time.monotonic())
 
+        def on_action(action: str) -> None:
+            self.overlay.trigger(action, time.monotonic()); self.affect.on_tag(action, time.monotonic())
+
         try:
             await stream_speak(turn, text, llm, tts, duplex, stop_event,
                                lambda: turn == self.turn_id, self._on_speech_start, self._set_rms,
-                               on_segment=note_segment, on_tag=lambda action: self.overlay.trigger(action, time.monotonic()),
+                               on_segment=note_segment, on_tag=on_action,
                                on_visible=self._reset_cues, on_thinking=thinking, interrupt=self._interrupt)
         except asyncio.CancelledError:
             if not self._interrupt.is_set():
@@ -175,7 +175,7 @@ class ReachyFSM:
                   f"reply={' '.join(reply.splitlines())[:40]}", flush=True)
 
     def _reset_cues(self) -> None:
-        self.overlay.reset()
+        self.overlay.reset(); self.affect.touch(time.monotonic())
         for detector in self.vads:
             detector.reset()
 
@@ -189,7 +189,7 @@ class ReachyFSM:
 
     def _on_speech_start(self) -> None:
         now = time.monotonic()
-        self.overlay.trigger("speak", now); self.body.nudge(now, 4)
+        self.overlay.trigger("speak", now); self.body.nudge(now, 4); self.affect.on_speech(now)
         self._unspoken.clear()
         self.transition(State.SPEAKING)
         self._speech_guard = True
