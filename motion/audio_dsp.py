@@ -81,6 +81,11 @@ class AudioDsp:
                               (now - self._last_loud) >= PAUSE_SEC)
         return self._last
 
+    def configure(self, low_band: tuple[float, float]) -> None:
+        """切换到无损/黑孔音源时改低频桶（60–150Hz）。"""
+        self.low_band = low_band
+        self._low = _band_bins(*low_band)
+
     def snapshot(self) -> Features:
         return self._last
 

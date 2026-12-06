@@ -74,7 +74,9 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         else:
             groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
                          and not paused and (music_on or not voice))
-            groove.update(features, now, voice=voice and not music_on, allowed=groove_ok)
+            snapshot = engine.worker.snapshot() if engine.worker is not None else None
+            groove.update(features, now, voice=voice and not music_on, allowed=groove_ok,
+                          prior_bpm=snapshot.prior_bpm if snapshot else None)
             if music_on:
                 music.note_sound(features.level, now)  # 有声即续期：间奏/人声不退出
                 if music.expired(now):

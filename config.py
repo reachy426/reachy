@@ -115,6 +115,9 @@ class Settings:
     music_meta_source: str = _choice("MUSIC_META_SOURCE", "auto",
                                      {"auto", "web", "applescript", "off"})
     music_audio_device: str = _env("MUSIC_AUDIO_DEVICE", "")
+    music_audio_source: str = _choice("MUSIC_AUDIO_SOURCE", "auto",
+                                      {"auto", "tap", "blackhole", "mic"})
+    music_audio_delay_ms: float = max(0.0, _float("MUSIC_AUDIO_DELAY_MS", 0.0))
     metadata_poll_sec: float = max(0.5, _float("METADATA_POLL_SEC", 3.0))
     spotify_client_id: str = _env("SPOTIFY_CLIENT_ID", "")
     proactive_greet_enabled: bool = _bool("PROACTIVE_GREET_ENABLED", True)

@@ -1,0 +1,188 @@
+"""music/tap.py — macOS Process Tap 抓音（编译 audio_tap 并读 16kHz PCM stdout）。
+
+失败/无权限 → 明确提示并返回 None，主程序自动降级 mic，绝不阻塞启动。
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+SWIFT = ROOT / "tools" / "audio_tap.swift"
+BINARY = Path(os.path.expanduser("~/.reachy-mini/bin/audio_tap"))
+FRAME_BYTES = 480 * 4
+BACKOFF_SEC = 3.0
+
+
+def ensure_binary() -> Path | None:
+    """有现成二进制直接用；否则 swiftc 编译一次。失败返回 None。"""
+    if BINARY.exists() and os.access(BINARY, os.X_OK):
+        return BINARY
+    swiftc = shutil.which("swiftc")
+    if swiftc is None or not SWIFT.exists():
+        print("[TAP] 缺少 swiftc 或 tools/audio_tap.swift，无法启用 Process Tap", flush=True)
+        return None
+    BINARY.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run([swiftc, "-O", str(SWIFT), "-o", str(BINARY)],
+                              capture_output=True, text=True, timeout=180, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[TAP] 编译失败：{type(exc).__name__}: {exc}", flush=True)
+        return None
+    if proc.returncode != 0:
+        reason = (proc.stderr or "").strip().splitlines()
+        print(f"[TAP] 编译失败：{reason[-1] if reason else proc.returncode}", flush=True)
+        return None
+    print(f"[TAP] 已编译：{BINARY}", flush=True)
+    return BINARY
+
+
+class StreamConverter:
+    """原生格式 float32 交错 PCM → 16kHz 单声道 480 帧，喂给 AudioDsp。"""
+
+    def __init__(self, dsp, rate: int = 48000, channels: int = 2,
+                 target: int = 16000, frame: int = 480) -> None:
+        self.dsp = dsp
+        self.step = max(1e-6, rate / target)
+        self.channels = max(1, channels)
+        self.frame = frame
+        self.pos = 0.0
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._out = np.zeros(0, dtype=np.float32)
+
+    def push(self, raw: bytes) -> None:
+        data = np.frombuffer(raw, dtype="<f4")
+        usable = data.size - data.size % self.channels
+        if usable <= 0:
+            return
+        mono = data[:usable].reshape(-1, self.channels).mean(axis=1).astype(np.float32)
+        self._buf = np.concatenate((self._buf, mono))
+        out = []
+        while self.pos + 1 < self._buf.size:
+            index = int(self.pos)
+            frac = self.pos - index
+            out.append(self._buf[index] * (1 - frac) + self._buf[index + 1] * frac)
+            self.pos += self.step
+        consumed = min(int(self.pos), max(0, self._buf.size - 1))
+        self._buf = self._buf[consumed:]
+        self.pos -= consumed
+        if not out:
+            return
+        self._out = np.concatenate((self._out, np.asarray(out, dtype=np.float32)))
+        while self._out.size >= self.frame:  # 只发整 480 样本帧
+            chunk, self._out = self._out[:self.frame], self._out[self.frame:]
+            self.dsp.feed(chunk, time.monotonic())
+
+
+class TapCapture:
+    def __init__(self, dsp, bundles: list[str] | None = None) -> None:
+        self.dsp = dsp
+        self.bundles = bundles or []
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._format: tuple[int, int] = (48000, 2)
+        self._ready = threading.Event()
+
+    def start(self) -> bool:
+        binary = ensure_binary()
+        if binary is None:
+            return False
+        self._thread = threading.Thread(target=self._run, args=(binary,), name="audio-tap", daemon=True)
+        self._thread.start()
+        return True
+
+    def _run(self, binary: Path) -> None:
+        failures = 0
+        while not self._stop.is_set():
+            try:
+                self._proc = subprocess.Popen([str(binary), *self.bundles], stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE)
+                self._ready.clear()
+                threading.Thread(target=self._read_stderr, args=(self._proc.stderr,),
+                                 name="audio-tap-log", daemon=True).start()
+            except OSError as exc:
+                print(f"[TAP] 启动失败：{type(exc).__name__}: {exc}", flush=True)
+                return
+            assert self._proc.stdout is not None
+            self._pump(self._proc.stdout)
+            code = self._proc.wait()
+            if self._stop.is_set():
+                return
+            failures += 1
+            if failures == 1:
+                detail = ""
+                if self._proc.stderr is not None:
+                    detail = (self._proc.stderr.read() or b"").decode(errors="ignore").strip()[:120]
+                print(f"[TAP] 流断开（exit {code}）{detail}，{BACKOFF_SEC:.0f}s 后重连", flush=True)
+            self._stop.wait(BACKOFF_SEC)  # Spotify/Music 重启后自动重连
+
+    def _read_stderr(self, stream) -> None:
+        if stream is None:
+            return
+        for raw in iter(stream.readline, b""):
+            line = raw.decode(errors="ignore").strip()
+            if not line:
+                continue
+            if "format sr=" in line:
+                parts = dict(p.split("=") for p in line.split() if "=" in p)
+                try:
+                    self._format = (int(parts.get("sr", 48000)), int(parts.get("ch", 2)))
+                except ValueError:
+                    self._format = (48000, 2)
+                self._ready.set()
+                continue
+            print(line, flush=True)
+        self._ready.set()
+
+    def _pump(self, stdout) -> None:
+        self._ready.wait(timeout=2.0)  # 等 Swift 报出原生采样率/声道
+        rate, channels = self._format
+        converter = StreamConverter(self.dsp, rate, channels)
+        block = FRAME_BYTES * channels // 2
+        while not self._stop.is_set():
+            chunk = stdout.read(block)
+            if not chunk:
+                return
+            converter.push(chunk)
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            self._thread = None
+
+
+def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str]:
+    """按 MUSIC_AUDIO_SOURCE 选择音源；失败返回 (None, 'mic')。"""
+    mode = (source or "auto").strip().lower()
+    if mode in ("auto", "tap"):
+        capture = TapCapture(dsp)
+        if capture.start():
+            print("[GROOVE] 音源=Process Tap（16kHz 无损）", flush=True)
+            return capture, "tap"
+        if mode == "tap":
+            print("[GROOVE] Process Tap 不可用，降级 mic", flush=True)
+            return None, "mic"
+    if mode in ("auto", "blackhole") and device:
+        from music.capture import start_capture
+
+        capture = start_capture(device, dsp)
+        if capture is not None:
+            print(f"[GROOVE] 音源=BlackHole({device})", flush=True)
+            return capture, "blackhole"
+    print("[GROOVE] 音源=Reachy 麦克风", flush=True)
+    return None, "mic"

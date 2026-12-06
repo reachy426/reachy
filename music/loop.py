@@ -7,6 +7,9 @@ from dataclasses import replace
 
 from brain.music import music
 from config import config
+from motion.groove import fold_bpm
+from music.bpm_lookup import lookup as deezer_bpm
+from music.delay import FeatureDelay
 from music.director import director
 from music.metadata import PlaybackWorker, build_source
 from music.presets import PRESETS, get, is_night, volume_gain
@@ -33,13 +36,14 @@ def format_status(preset: str, track: str, bpm: float, groove, features,
                   *, volume: int | None = None, gain: float = 0.85,
                   kind: str = "track") -> str:
     """状态行永远显示估算 BPM、音量倍率与内容类型，便于实机核对。"""
-    est = bpm if bpm > 0 else 95.0
+    prior = getattr(groove, "prior_bpm", None)
+    label = f"BPM={prior:.0f}(lock)" if prior else f"est=~{(bpm if bpm > 0 else 95.0):.0f} BPM"
     conf = getattr(groove, "confidence", 0.0)
     agc = getattr(features, "tension", 1.0) if features else 1.0
     rms = getattr(features, "level", 0.0) if features else 0.0
     vol = f"{volume}%" if volume is not None else "--"
     extra = "" if kind == "track" else f" type={kind}"
-    return (f"[GROOVE] 曲风={preset} 曲目={track or '-'}{extra} | est=~{est:.0f} BPM "
+    return (f"[GROOVE] 曲风={preset} 曲目={track or '-'}{extra} | {label} "
             f"(vol={vol}×{gain:.2f}, conf={conf:.2f}, agc={agc:.2f}, rms={rms:.3f})")
 
 
@@ -48,13 +52,16 @@ class MusicRuntime:
 
     def __init__(self) -> None:
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
-        self.worker = PlaybackWorker(build_source(api=api))
+        self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm)
         self.worker.start()
         self.preset_name = "indie"
         self._next_status = 0.0
         self.mic_music = False       # 无元数据时，麦克风稳定锁拍 ≥3s 后启用音乐态
         self._mic_since: float | None = None
         self._last_meta = ""
+        self.delay = FeatureDelay(config.music_audio_delay_ms)
+        self._prior_track = ""
+        self._prior_logged = ""
 
     def _track_meta(self, playback) -> None:
         if playback is None:
@@ -90,6 +97,17 @@ class MusicRuntime:
 
     def tick(self, now: float, t: float, features, groove) -> tuple[tuple, float, str]:
         playback = self.worker.snapshot()
+        features = self.delay.feed(features, now)  # AirPlay/HomePod 延迟补偿，0 时直通
+        track_key = f"{playback.name}|{playback.artist}" if playback is not None else ""
+        if track_key != self._prior_track:  # 切歌重置先验与延迟队列
+            self._prior_track = track_key
+            self.delay.reset()
+            self._prior_logged = ""
+        folded = fold_bpm(playback.prior_bpm if playback is not None else None)
+        if folded is not None and self._prior_logged != track_key:
+            self._prior_logged = track_key
+            name = playback.name if playback is not None else ""
+            print(f"[META] 静态 BPM 锁定：{name} → {folded:.0f} BPM (source=deezer)", flush=True)
         decision = director.tick(playback, features, now, bpm=groove.bpm,
                                  low_ratio=min(1.0, float(features.low_flux) * 20.0) if features else 0.0)
         self._apply_mode(decision, now)

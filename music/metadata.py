@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from config import config
 from music.applescript import AppleScriptSource
@@ -31,6 +31,7 @@ class Playback:
     progress_ms: int = 0
     duration_ms: int = 0
     device_type: str = ""
+    prior_bpm: float | None = None  # Deezer 静态 BPM 先验（仅曲目）
 
 
 class SpotifySource:
@@ -92,11 +93,23 @@ def build_source(mode: str | None = None, api=None) -> FailoverSource | None:
     return FailoverSource(web, apple)
 
 
+def _attach_prior(playback: Playback | None, lookup) -> Playback | None:
+    if playback is None or not playback.is_playing or lookup is None:
+        return playback
+    if playback.kind != "track" or not playback.name:
+        return playback
+    bpm = lookup(playback.artist, playback.name)
+    if bpm and bpm > 0:
+        return replace(playback, prior_bpm=float(bpm))
+    return playback
+
+
 class PlaybackWorker:
     """daemon 线程只投影快照；主线程每 tick 读 `snapshot()`，不加锁做 I/O。"""
 
-    def __init__(self, source, poll_sec: float | None = None) -> None:
+    def __init__(self, source, poll_sec: float | None = None, lookup=None) -> None:
         self.source = source
+        self.lookup = lookup
         self.poll_sec = max(0.5, poll_sec or config.metadata_poll_sec)
         self._snapshot: Playback | None = None
         self._started = False
@@ -120,7 +133,8 @@ class PlaybackWorker:
             if self._stop.wait(self.poll_sec):  # 先等一个周期：启动期不抢 I/O
                 return
             try:
-                self._snapshot = self.source.poll()
+                polled = self.source.poll()
+                self._snapshot = _attach_prior(polled, self.lookup) if polled else polled
             except Exception:  # noqa: BLE001 — worker 不因单次失败退出
                 self._snapshot = self._snapshot
             self._stop.wait(self.poll_sec)

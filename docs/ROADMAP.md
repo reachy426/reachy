@@ -80,6 +80,9 @@ VLM_ENABLED=1
 - **AppleScript 健壮性**：脚本用非保留变量名（`state_text` 等）并逐字段 try，`osacompile` 真机语法校验进 CI；`SPOTIFY_CLIENT_ID` 已配但缺 token/刷新失败时首次提示 `[META] Spotify Web API 未授权（请先运行 python -m music.spotify），已降级 AppleScript`。自相关所有下标经 `_at()` 钳位，任意缓冲长度不越界。
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。
 - **换风格口令**：听歌模式下「换一个动作 / 换个风格 / 换个跳法」不当歌词丢弃，直接按 funk→edm→rock→hiphop→indie→ambient 轮切并锁定当前曲目，打印 `[MUSIC] 手动切换曲风 → <preset>`。
+- **无损抓音（macOS 14.2+）**：`tools/audio_tap.swift` 用 `AudioHardwareCreateProcessTap` + 私有聚合设备抓 Spotify/Music 进程音频（不改系统音量），stdout 输出原生 float32 PCM，Python `music/tap.py` 按 stderr 报告的采样率/声道下混+重采样到 16kHz 480 帧；进程重启 3s 退避重连；`MUSIC_AUDIO_SOURCE=auto|tap|blackhole|mic`，失败自动降级 mic 并打印原因。Tap/BlackHole 激活时语音麦克风不再喂 DSP，低频桶切 60–150Hz、锁拍门槛 0.4。
+- **静态 BPM 先验**：`music/bpm_lookup.py` 在后台 worker 切歌时用 stdlib urllib 查 Deezer（search→track.bpm，3s 超时，按曲签名缓存，失败/0 静默 None）；`Groove` 把先验 ×2/÷2 折叠进 65–160 并锁定基底正弦，低频通量只做相位微调（PLL）与瞬态冲击，切歌清除先验；状态行显示 `BPM=118(lock)`。
+- **延迟补偿**：`MUSIC_AUDIO_DELAY_MS>0` 时用环形队列延后 `Features` 再送 Groove（AirPlay/HomePod 约 1.8–2.0s），0 时零开销直通。
 - **采音**：`MUSIC_AUDIO_DEVICE`（如 BlackHole）44.1/48kHz 独立采音只供 DSP，不占语音麦克风；走麦克风时低频桶 80–350Hz、锁拍门槛 0.25。状态行每 2.5s 恒显 `曲风/曲目/est BPM/conf/agc/rms`。
 
 ## 端到端基线工具

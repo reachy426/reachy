@@ -15,6 +15,21 @@ import numpy as np
 from motion.audio_dsp import Features
 from music.presets import Preset, get
 
+
+def fold_bpm(bpm: float | None) -> float | None:
+    """×2 / ÷2 折叠进 [65,160]；无解返回 None。"""
+    if not bpm or bpm <= 0:
+        return None
+    value = float(bpm)
+    for _ in range(4):
+        if value > MAX_BPM:
+            value /= 2.0
+        elif value < MIN_BPM:
+            value *= 2.0
+        else:
+            return value
+    return None
+
 WINDOW_SEC = 8.0
 
 
@@ -53,24 +68,49 @@ class Groove:
         self._announced = False
         self._printed_bpm = 0.0
         self._printed_at = -1e9
+        self.prior_bpm: float | None = None
+        self._phase = 0.0
+        self._last_peak = -1e9
         self._active_since = 0.0
 
-    def update(self, features: Features, now: float, *, voice: bool, allowed: bool) -> None:
+    def update(self, features: Features, now: float, *, voice: bool, allowed: bool,
+               prior_bpm: float | None = None) -> None:
         if features.seq == self._seq:
             return  # 同一帧被重复喂入：绝不让 50Hz 循环拉偏 BPM
         self._seq = features.seq
         self.tension = features.tension
         self._samples.append((now, features.low_flux))
+        if prior_bpm is None and self.prior_bpm is not None:  # 切歌：先验失效，重回自相关
+            self.prior_bpm, self.locked, self.bpm = None, False, 0.0
+        folded = fold_bpm(prior_bpm)
+        if folded is not None and folded != self.prior_bpm:
+            self.prior_bpm, self.bpm = folded, folded
+            self.locked, self.confidence = True, 1.0
+            self._phase, self._last_peak = 0.0, -1e9
         if not self.enabled or voice or not allowed or features.paused:
             self._fade(voice=voice, allowed=allowed, paused=features.paused)
             return
         while self._samples and now - self._samples[0][0] > WINDOW_SEC:
             self._samples.popleft()
         self.active = True
+        if self.prior_bpm is not None:
+            self._pll(features, now)  # 静态 BPM 已锁定：只做相位微调
+            return
         if now - self._last_estimate < 0.09:  # 约每 3 帧估一次，省 CPU
             return
         self._last_estimate = now
         self._estimate(now)
+
+    def _pll(self, features: Features, now: float) -> None:
+        """用低频通量峰值把基底正弦锁到真实鼓点（峰值对齐）。"""
+        if self.prior_bpm is None:
+            return
+        period = 60.0 / self.prior_bpm
+        if features.low_flux <= 0.02 or now - self._last_peak <= period * 0.4:
+            return
+        phase = (now + self._phase) % period
+        self._phase -= 0.15 * (phase if phase < period / 2 else phase - period)
+        self._last_peak = now
 
     def _estimate(self, now: float) -> None:
         if len(self._samples) < int(MIN_SEC / GRID):
@@ -118,6 +158,7 @@ class Groove:
 
     def _fade(self, *, voice: bool, allowed: bool, paused: bool) -> None:
         self._samples.clear()
+        self._phase = 0.0
         self._active_since = 0.0
         if self.active:
             reason = "暂停" if paused else ("人声" if voice else "非空闲态")
@@ -134,7 +175,7 @@ class Groove:
         style = preset if isinstance(preset, Preset) else get(preset)
         bpm = self.bpm if self.locked else FALLBACK_BPM
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension))
-        beat = 2 * math.pi * (bpm / 60.0) * t
+        beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
         level = amp * max(0.0, gain)
         pitch = (style.pitch * level * math.sin(beat)
