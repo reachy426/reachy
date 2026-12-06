@@ -62,6 +62,12 @@ def _query(call: dict) -> str:
     return value.strip() if isinstance(value, str) and 0 < len(value) <= 300 else ""
 
 
+_CONTROL_FNS = {"next_track": player_control.next_track,
+                "previous_track": player_control.previous_track,
+                "pause_playback": player_control.pause_playback,
+                "resume_playback": player_control.resume_playback}
+
+
 async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
                  calls: dict[int, dict] | None = None,
                  on_search: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
@@ -133,6 +139,13 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
         print(f"[TOOL] 调用 play_spotify_track {args.get('query', '')!r}", flush=True)
         result = await asyncio.to_thread(player_control.play_track, args.get("query", ""),
                                          args.get("artist"))
+    elif name == "set_volume":
+        args = _json_args(ordered[0])
+        print("[TOOL] 调用 set_volume", flush=True)
+        result = await asyncio.to_thread(player_control.set_volume, args.get("volume", 0))
+    elif name in _CONTROL_FNS:
+        print(f"[TOOL] 调用 {name}", flush=True)
+        result = await asyncio.to_thread(_CONTROL_FNS[name])
     elif name == "set_music_mode":
         print(f"[TOOL] 调用 set_music_mode enabled={_flag(ordered[0])}", flush=True)
         result = music_mode.music.set(_flag(ordered[0]))

@@ -16,6 +16,7 @@ from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
+from music import player_control
 from robot.vision import FaceTracker
 
 
@@ -119,6 +120,7 @@ class ReachyFSM:
                         if guard:  # 仅真实打断播报才算交互；空闲杂音不重置打盹计时
                             self.affect.on_interrupt(now)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
+                        asyncio.create_task(asyncio.to_thread(player_control.duck_on_speech))
                     continue
                 frames.append(frame)
                 silent = 0 if vad_listen.is_speech(frame) else silent + 1

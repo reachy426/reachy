@@ -52,7 +52,8 @@ class MusicRuntime:
 
     def __init__(self) -> None:
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
-        self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm)
+        self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm,
+                                     interval_fn=self._poll_interval)
         self.worker.start()
         self.preset_name = "indie"
         self._next_status = 0.0
@@ -90,6 +91,13 @@ class MusicRuntime:
         elif features is not None and features.paused:
             self._mic_since, self.mic_music = None, False
 
+    @staticmethod
+    def _poll_interval(playback) -> float:
+        """暂停/停止时退避到 8s，播放中回到 3s。"""
+        if playback is None or not playback.is_playing:
+            return config.metadata_paused_poll_sec
+        return config.metadata_poll_sec
+
     def _apply_mode(self, decision, now: float) -> None:
         if decision.music_mode is True and not music.enabled:
             music.enter(now)
@@ -116,6 +124,8 @@ class MusicRuntime:
         self._apply_mode(decision, now)
         self._track_meta(playback)
         self._update_mic_music(playback, features, groove, now)
+        if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
+            self.worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
         self.preset_name = decision.preset
         volume = playback.volume if playback is not None else None
         gain = volume_gain(volume)

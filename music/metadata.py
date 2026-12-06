@@ -13,7 +13,13 @@ from dataclasses import dataclass, replace
 from config import config
 from music.applescript import AppleScriptSource
 
-RETRY_BACKOFF = 60.0
+RETRY_BACKOFF = 15.0  # 网络/握手超时的短退避（失败即降级 AppleScript）
+_REFRESH = threading.Event()
+
+
+def request_refresh() -> None:
+    """播放控制后立即唤醒 worker 刷新一次（跨线程安全）。"""
+    _REFRESH.set()
 
 
 
@@ -107,8 +113,10 @@ def _attach_prior(playback: Playback | None, lookup) -> Playback | None:
 class PlaybackWorker:
     """daemon 线程只投影快照；主线程每 tick 读 `snapshot()`，不加锁做 I/O。"""
 
-    def __init__(self, source, poll_sec: float | None = None, lookup=None) -> None:
+    def __init__(self, source, poll_sec: float | None = None, lookup=None,
+                 interval_fn=None) -> None:
         self.source = source
+        self.interval_fn = interval_fn
         self.lookup = lookup
         self.poll_sec = max(0.5, poll_sec or config.metadata_poll_sec)
         self._snapshot: Playback | None = None
@@ -130,11 +138,15 @@ class PlaybackWorker:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if self._stop.wait(self.poll_sec):  # 先等一个周期：启动期不抢 I/O
+            if _REFRESH.wait(self.poll_sec):  # 控制后立即刷新，否则等一个周期
+                _REFRESH.clear()
+            elif self._stop.is_set():
                 return
             try:
                 polled = self.source.poll()
                 self._snapshot = _attach_prior(polled, self.lookup) if polled else polled
+                if self.interval_fn is not None:
+                    self.poll_sec = max(0.5, float(self.interval_fn(self._snapshot)))
             except Exception:  # noqa: BLE001 — worker 不因单次失败退出
                 self._snapshot = self._snapshot
             self._stop.wait(self.poll_sec)
