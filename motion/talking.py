@@ -115,9 +115,11 @@ class HeadLimiter:
     def __init__(self) -> None:
         self.yaw = self.pitch = 0.0
 
-    def apply(self, head, dt: float):
-        yaw = clamp_sym(math.atan2(head[1, 0], head[0, 0]), _YAW_CAP)
-        pitch = clamp_sym(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])), _PITCH_CAP)
+    def apply(self, head, dt: float, *, pitch_cap: float | None = None,
+              yaw_cap: float | None = None):
+        yaw = clamp_sym(math.atan2(head[1, 0], head[0, 0]), yaw_cap or _YAW_CAP)
+        pitch = clamp_sym(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])),
+                          pitch_cap or _PITCH_CAP)
         dy, dp = yaw - self.yaw, pitch - self.pitch
         distance = math.hypot(dy, dp)
         scale = min(1.0, _RATE * max(0.0, dt) / distance) if distance else 0.0

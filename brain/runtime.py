@@ -93,7 +93,8 @@ class ReachyFSM:
                     vad.reset()
                     prev_vad, run = vad, 0
                 if not started:
-                    run = run + 1 if vad.is_speech(frame) else 0
+                    loud = float(np.sqrt(np.mean(np.square(frame)))) >= config.vad_min_rms
+                    run = run + 1 if vad.is_speech(frame) and loud else 0
                     if run >= need:
                         started = True
                         self.turn_id = turn = self.turn_id + 1
@@ -101,7 +102,9 @@ class ReachyFSM:
                         prev_vad = vad_listen
                         frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
                         now = time.monotonic()
-                        self.overlay.trigger("heard", now); self.body.nudge(now, 2); self.affect.on_interrupt(now)
+                        self.overlay.trigger("heard", now); self.body.nudge(now, 2)
+                        if guard:  # 仅真实打断播报才算交互；空闲杂音不重置打盹计时
+                            self.affect.on_interrupt(now)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
@@ -116,6 +119,7 @@ class ReachyFSM:
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
+                    self.affect.on_speech(time.monotonic())  # 仅有效文本唤醒/重置打盹
                     self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         while not stop_event.is_set():
@@ -126,11 +130,8 @@ class ReachyFSM:
             if turn < self.turn_id:
                 continue  # 过期轮，直接丢弃
             if is_dance_command(text):
-                self.transition(State.DANCING)
-                self.interrupt_turn(duplex)
-                self.gaze.reset()
-                await self._dance.session(duplex, stop_event)
-                duplex.drain()
+                self.transition(State.DANCING); self.interrupt_turn(duplex); self.gaze.reset()
+                await self._dance.session(duplex, stop_event); duplex.drain()
                 continue
             await self._generate_and_speak(turn, text, llm, tts, duplex, stop_event)
     async def _generate_and_speak(self, turn, text, llm, tts, duplex, stop_event) -> None:
@@ -163,8 +164,7 @@ class ReachyFSM:
         finally:
             if stop_event.is_set() and not self._interrupt.is_set():
                 self.interrupt_turn(duplex)
-            if self._speech_guard:
-                self._guard_until = time.monotonic() + SPEAK_HANGOVER
+            self._guard_until = time.monotonic() + SPEAK_HANGOVER if self._speech_guard else self._guard_until
             self._speech_guard = False
             reply = "".join(self._reply_parts)
             if not reply and turn == self.turn_id and not self._interrupt.is_set():
@@ -175,7 +175,7 @@ class ReachyFSM:
                   f"reply={' '.join(reply.splitlines())[:40]}", flush=True)
 
     def _reset_cues(self) -> None:
-        self.overlay.reset(); self.affect.touch(time.monotonic())
+        self.overlay.reset()
         for detector in self.vads:
             detector.reset()
 

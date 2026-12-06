@@ -7,8 +7,10 @@ import os
 
 import httpx
 
+from config import config
+
 _LOG = logging.getLogger(__name__)
-SEARCH_TIMEOUT = 3.5
+SEARCH_TIMEOUT = config.web_search_timeout  # 默认 5.0s，WEB_SEARCH_TIMEOUT 覆盖
 SEARCH_UNAVAILABLE = "搜索不可用。请说明无法核实，不要编造实时信息。"
 SEARCH_PROMPT = ("涉及 2026 年最新动态、近期新闻、具体发售日期或实时事实时主动调用 web_search；"
                  "日常闲聊、常识与观点讨论直接回答。仅发送必要关键词，不发送画像、凭证或个人资料。"

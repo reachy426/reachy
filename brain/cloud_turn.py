@@ -43,9 +43,15 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
     deadline = loop.time() + settings.cloud_first_token_timeout
     prefix = ""
     visible = progress = False
+    tool_wait = max(settings.cloud_stall_timeout, settings.web_search_timeout + 1.5)
     async with aclosing(chunks):
         while True:
-            read_deadline = loop.time() + settings.cloud_stall_timeout if visible or progress else deadline
+            if visible:
+                read_deadline = loop.time() + settings.cloud_stall_timeout
+            elif progress:  # 工具参数正在流式到达，不能被普通 stall 提前截断
+                read_deadline = loop.time() + tool_wait
+            else:
+                read_deadline = deadline
             try:
                 async with asyncio.timeout_at(read_deadline):
                     delta = await anext(chunks)

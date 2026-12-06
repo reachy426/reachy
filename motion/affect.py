@@ -12,7 +12,7 @@ import math
 NEUTRAL_AROUSAL = 0.35     # 清醒平静时的基准唤醒
 DOZE_AROUSAL = 0.05        # 打盹目标
 WAKE_AROUSAL = 0.55        # 唤醒瞬间的唤醒度下限
-ANTENNA_CAP = 25.0         # 天线情绪基线硬限（度）
+ANTENNA_CAP = 40.0         # 天线情绪基线硬限（度）；打盹垂到 -35°
 
 # 标签 → (Δvalence, Δarousal)。每轮最多一个标签，由首帧 PCM 触发。
 TAG_EFFECTS: dict[str, tuple[float, float]] = {
@@ -56,8 +56,11 @@ class Affect:
     def wake(self, now: float) -> None:
         self._now = max(self._now, now)
         self._touch_at = now
+        was_dozing = self.dozing
         self.dozing = False
         self.arousal = max(self.arousal, WAKE_AROUSAL)
+        if was_dozing:
+            print("[AFFECT] 唤醒", flush=True)
 
     def on_speech(self, now: float) -> None:
         """VAD 起音：立即醒来并抬高唤醒度。"""
@@ -85,8 +88,10 @@ class Affect:
         idle = self._now - self._touch_at
         if not self.dozing and idle >= self.doze_after:
             self.dozing = True
+            print(f"[AFFECT] 进入打盹（空闲 {idle:.0f}s ≥ {self.doze_after:.0f}s）", flush=True)
         if self.dozing and idle < self.doze_after:
             self.dozing = False
+            print("[AFFECT] 唤醒", flush=True)
         target = DOZE_AROUSAL if self.dozing else NEUTRAL_AROUSAL
         self.arousal += (target - self.arousal) * (1.0 - math.exp(-dt / self.arousal_tau))
         self.valence *= math.exp(-dt / self.valence_tau)  # 回中性
@@ -102,18 +107,20 @@ class Affect:
     @property
     def antenna_base(self) -> float:
         """天线共同基线（度，正=上扬）：情绪上扬、专注微抬、打盹低垂。"""
+        if self.dozing:
+            return -35.0  # 双天线垂落，肉眼可辨
         base = 18.0 * self.valence + 8.0 * (self.arousal - NEUTRAL_AROUSAL)
-        return _clamp(base - (16.0 if self.dozing else 0.0), -ANTENNA_CAP, ANTENNA_CAP)
+        return _clamp(base, -ANTENNA_CAP, ANTENNA_CAP)
 
     @property
     def gaze_gain(self) -> float:
-        """追踪灵敏度系数：困倦时迟钝，兴奋时跟得紧。"""
-        return 0.35 + 0.65 * self.arousal
+        """追踪灵敏度系数：困倦时归零(不打盹时被脸拉回抬头)，兴奋时跟得紧。"""
+        return 0.0 if self.dozing else 0.35 + 0.65 * self.arousal
 
     @property
     def pitch_offset(self) -> float:
         """头部俯仰偏置（度，正=低头）：打盹微低头，兴奋微抬头。"""
-        return 3.5 if self.dozing else -0.6 * (self.arousal - NEUTRAL_AROUSAL)
+        return 10.5 if self.dozing else -0.6 * (self.arousal - NEUTRAL_AROUSAL)
 
     def snapshot(self) -> str:
         return (f"[AFFECT] v={self.valence:+.2f} a={self.arousal:.2f} "

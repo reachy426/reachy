@@ -49,8 +49,19 @@ class MixerTest(unittest.TestCase):
         tired.update(120)
         self.assertTrue(tired.dozing)
         calm_pitch = self._settle(self._mixer(calm))
-        tired_pitch = self._settle(self._mixer(tired))
-        self.assertGreater(tired_pitch, calm_pitch)  # 打盹低头
+        tired_pitch, tired_antennas = self._settle_pose(self._mixer(tired))
+        self.assertGreater(tired_pitch, calm_pitch + 5.0)  # 打盹低头肉眼可见
+        self.assertGreater(tired_pitch, 8.0)
+        self.assertAlmostEqual(math.degrees(tired_antennas[0]), -35.0, delta=4.0)
+        self.assertAlmostEqual(math.degrees(tired_antennas[1]), -35.0, delta=4.0)
+
+    def _settle_pose(self, mixer):
+        last = (0.0, (0.0, 0.0))
+        for step in range(80):
+            head, antennas, _body = mixer.compose(step * 0.02, 0.02, step * 0.02,
+                                                  speaking=False, rms=0.0, face=None, gaze_gain=0.0)
+            last = (_yaw_pitch(head)[1], tuple(antennas))
+        return last
 
     def _settle(self, mixer):
         pitch = 0.0
@@ -69,6 +80,22 @@ class MixerTest(unittest.TestCase):
             poses.append(_yaw_pitch(head) + tuple(antennas))
         self.assertTrue(any(abs(p[0]) + abs(p[1]) > 0.01 for p in poses))   # 呼吸/微扫
         self.assertTrue(any(abs(p[2]) + abs(p[3]) > 0.001 for p in poses))  # 天线轻抖
+
+    def test_dozing_ignores_face_and_keeps_rate_limit(self):
+        tired = Affect(doze_after=60)
+        tired.update(120)
+        self.assertTrue(tired.dozing)
+        mixer = self._mixer(tired)
+        last = (0.0, 0.0)
+        for step in range(200):
+            head, _a, _b = mixer.compose(step * 0.02, 0.02, step * 0.02, speaking=False,
+                                        rms=0.0, face=(1.0, 1.0), gaze_gain=1.0)
+            now = _yaw_pitch(head)
+            self.assertLessEqual(math.dist(last, now), 12.0 * 0.02 + 1e-6)
+            self.assertLessEqual(abs(now[0]), 6.0 + 1e-6)
+            self.assertGreaterEqual(now[1], -1e-6)  # 不会因追脸抬头（pitch 正=低头）
+            last = now
+        self.assertGreater(last[1], 8.0)  # 最终确实低头
 
     def test_gaze_and_affect_compose_and_period_follows_hz(self):
         affect = Affect()

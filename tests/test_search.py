@@ -93,7 +93,14 @@ class SearchTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([s async for s in chat.stream_sentences("来个离线回答")], ["这是本地离线回答。"])
         self.assertIn("HTTP 503", logs.output[0])
 
-    async def test_search_providers_and_3_5s_timeout(self):
+    async def test_search_providers_and_5s_timeout(self):
+        from brain.search import SEARCH_TIMEOUT
+        from config import _float
+
+        self.assertEqual(SEARCH_TIMEOUT, 5.0)
+        self.assertEqual(config.web_search_timeout, 5.0)
+        with patch.dict("os.environ", {"WEB_SEARCH_TIMEOUT": "2.5"}):
+            self.assertEqual(_float("WEB_SEARCH_TIMEOUT", 5.0), 2.5)
         for provider in ("tavily", "brave"):
             with self.subTest(provider=provider):
                 def handler(req, provider=provider):

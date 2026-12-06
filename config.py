@@ -99,6 +99,7 @@ class Settings:
     stt_initial_prompt: str = _env("STT_INITIAL_PROMPT", "")
 
     vad_silence_frames: int = max(1, _int("VAD_SILENCE_FRAMES", 19))
+    vad_min_rms: float = max(0.0, _float("VAD_MIN_RMS", 0.0))
     vad_max_speech_sec: float = max(1.0, _float("VAD_MAX_SPEECH_SEC", 15.0))
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
 
@@ -109,6 +110,7 @@ class Settings:
     llm_mode: str = _env("LLM_MODE", "auto").strip().lower()
     cloud_model: str = _env("DEEPSEEK_MODEL", "deepseek-chat")
     web_search_enabled: bool = _bool("WEB_SEARCH_ENABLED", True)
+    web_search_timeout: float = max(0.5, _float("WEB_SEARCH_TIMEOUT", 5.0))
     cloud_temperature: float = _float("CLOUD_TEMPERATURE", 0.65)
     local_temperature: float = _float("LOCAL_TEMPERATURE", 0.5)
     cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 3.0))

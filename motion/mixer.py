@@ -26,6 +26,7 @@ _ANTENNA_SHIMMER = math.radians(3.0)  # 天线轻抖幅度
 _SACCADE_DEG = 2.0                    # 视线微扫幅度（相对 L0 基准，度）
 _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
+_DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
 
 
 class MotionMixer:
@@ -72,4 +73,5 @@ class MotionMixer:
         head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
         antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT)
                     for a, sign in zip(antennas, (1, -1), strict=True)]
-        return self.limiter.apply(head, dt), antennas, self.body.update(now, dt)
+        cap = _DOZE_PITCH_CAP if self.affect.dozing else None
+        return self.limiter.apply(head, dt, pitch_cap=cap), antennas, self.body.update(now, dt)
