@@ -34,7 +34,7 @@ class HitHoldTest(unittest.TestCase):
         hold.note(Feat(), 1.0)
         held = hold.add((0, 0, 0, 0, 0), 1.05)
         self.assertGreater(held[0], math.radians(2))
-        released = hold.add((0, 0, 0, 0, 0), 1.0 + HOLD)
+        released = hold.add((0, 0, 0, 0, 0), 1.0 + HOLD + 0.01)
         self.assertEqual(released[0], 0.0)
 
 

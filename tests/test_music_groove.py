@@ -80,7 +80,7 @@ class PresetDetailTest(unittest.TestCase):
                     pitch, _yaw, roll, right, left = groove.pose_at(
                         t, _features(1, 1.0, 1.0, 1.0), get(name), gain=1.2)
                     self.assertLessEqual(abs(pitch), math.radians(20) + 1e-9)
-                    self.assertLessEqual(abs(roll), math.radians(15) + 1e-9)
+                    self.assertLessEqual(abs(roll), math.radians(25) + 1e-9)
                     self.assertLessEqual(abs(right), math.radians(35) + 1e-9)
                     self.assertLessEqual(abs(left), math.radians(35) + 1e-9)
 
@@ -101,9 +101,9 @@ class MixerCapTest(unittest.TestCase):
                         math.radians(35), math.radians(-35)))
             yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
-            self.assertLessEqual(abs(yaw), 15.0 + 1e-6)
+            self.assertLessEqual(abs(yaw), 22.0 + 1e-6)
             self.assertLessEqual(abs(pitch), 20.0 + 1e-6)
-            self.assertLessEqual(math.dist(last, (yaw, pitch)), 45.0 * dt + 1e-6)
+            self.assertLessEqual(math.dist(last, (yaw, pitch)), 200.0 * dt + 1e-6)
             last = (yaw, pitch)
             self.assertLessEqual(
                 abs(math.degrees(math.atan2(head[1, 0], head[0, 0])) - math.degrees(body)), 60.0)

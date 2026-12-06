@@ -21,10 +21,10 @@ from music.presets import ANTENNA_GRAVITY_OFFSET_DEG, Preset, get
 WINDOW_SEC, MIN_SEC, GRID = 8.0, 4.0, 0.03
 MIN_BPM, MAX_BPM, CONF_GATE, FALLBACK_BPM = 65.0, 160.0, 0.4, 95.0
 AMP_YAW, TRANSIENT_PITCH, TRANSIENT_ANTENNA, TRANSIENT_GAIN = (
-    math.radians(4.0), math.radians(3.5), math.radians(5.0), 90.0)
+    math.radians(7.0), math.radians(5.0), math.radians(8.0), 90.0)
 KICK_THRESHOLD, SNARE_THRESHOLD, HIT_REFRACTORY = 0.5, 0.5, 0.22
-KICK_PITCH, KICK_ANTENNA = math.radians(7.0), math.radians(9.0)
-SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(7.0), math.radians(5.0), math.radians(8.0)
+KICK_PITCH, KICK_ANTENNA = math.radians(11.0), math.radians(14.0)
+SNARE_ROLL, SNARE_YAW, SNARE_ANTENNA = math.radians(11.0), math.radians(8.0), math.radians(13.0)
 STATUS_INTERVAL = 2.5
 
 
@@ -184,7 +184,7 @@ class Groove:
         left = base + shake if style.antenna_phase else base - shake
         antenna_cap = math.radians(35)
         return (max(-cap, min(cap, pitch)), yaw,
-                max(-math.radians(15), min(math.radians(15), roll)),
+                max(-math.radians(25), min(math.radians(25), roll)),
                 max(-antenna_cap, min(antenna_cap, right)),
                 max(-antenna_cap, min(antenna_cap, left)))
 
@@ -193,7 +193,7 @@ class Groove:
         rad = math.radians
         preset = style if isinstance(style, Preset) else get(style)
         energy = math.exp(-(t - self._body_at) / 0.35) if t >= self._body_at else 0.0
-        return rad(preset.body_yaw * 1.8) * energy * math.sin(2 * math.pi * 0.5 * t)
+        return rad(preset.body_yaw * 2.2) * energy * math.sin(2 * math.pi * 0.5 * t)
 
     def status_line(self, features: Features) -> str:
         label = f"锁拍 ~{self.bpm:.0f} BPM" if self.locked else "瞬态/保底"

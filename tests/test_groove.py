@@ -13,7 +13,7 @@ from motion.audio_dsp import AudioDsp, Features
 from motion.gaze import GazeController
 from motion.groove import Groove, _at
 from motion.idle import IdleAnimation
-from motion.mixer import MotionMixer
+from motion.mixer import MotionMixer, library_limits
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 
 RATE = 16000
@@ -147,6 +147,9 @@ class GrooveMixTest(unittest.TestCase):
     def test_music_layer_stays_inside_relaxed_caps(self):
         mixer = MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),
                             GestureOverlay(), BodyCue(), HeadLimiter(), Affect(), seed=3)
+        limits = library_limits()
+        rate = math.degrees(limits["rate"])
+        yaw_cap = math.degrees(limits["yaw_cap"])
         last = (0.0, 0.0)
         for step in range(80):
             dt = 0.02
@@ -156,9 +159,9 @@ class GrooveMixTest(unittest.TestCase):
                                        math.radians(7), math.radians(30)))
             yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
-            self.assertLessEqual(abs(yaw), 15.0 + 1e-6)
+            self.assertLessEqual(abs(yaw), yaw_cap + 1e-6)
             self.assertLessEqual(abs(pitch), 20.0 + 1e-6)
-            self.assertLessEqual(math.dist(last, (yaw, pitch)), 45.0 * dt + 1e-6)
+            self.assertLessEqual(math.dist(last, (yaw, pitch)), rate * dt + 1e-6)
             last = (yaw, pitch)
         self.assertGreater(last[1], 4.0)
 

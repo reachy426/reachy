@@ -17,6 +17,7 @@ from motion.audio_dsp import Features
 from motion.groove import STATUS_INTERVAL, Groove
 from motion.hit_hold import HitHold
 from motion.life_moves import apply as life_moves
+from motion.mixer import library_limits
 from music.loop import MusicRuntime
 from music.presets import clamp_neck
 
@@ -106,11 +107,11 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             clip = moves.sample(now)
         if fsm.state is State.DANCING:
             head, antennas, body = fsm._dance.pose_at(t)
-            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt),
+            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt, **library_limits()),
                                 antennas=antennas, body_yaw=body)
         elif clip is not None:
             head, antennas, body = clip
-            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt),
+            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt, **library_limits()),
                                 antennas=list(antennas), body_yaw=float(body))
         else:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain

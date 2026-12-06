@@ -30,9 +30,16 @@ _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°
 # 音乐态放开到自然舒展的幅度（仍低于硬件物理上限，颈部线束另有 60° 约束）
 _MUSIC_PITCH_CAP = math.radians(20.0)  # 音乐态放开到物理上限
 _MUSIC_PULSE_PITCH_CAP = math.radians(20.0)
-_MUSIC_ROLL_CAP = math.radians(15.0)
-_MUSIC_YAW_CAP = math.radians(15.0)
-_MUSIC_RATE = math.radians(45.0)       # 非音乐态仍 12°/s
+_MUSIC_ROLL_CAP = math.radians(25.0)   # 官方 dances 库侧倾实测最大 ±25°
+_MUSIC_YAW_CAP = math.radians(22.0)
+# 官方库 simple_nod 峰值 239°/s / yeah_nod 748°/s；45°/s 会把击打全部磨平
+_MUSIC_RATE = math.radians(200.0)      # 非音乐态仍 12°/s
+
+
+def library_limits() -> dict[str, float]:
+    """官方动作库/舞蹈剪辑共用的幅度与限速（剪辑走同一个 HeadLimiter）。"""
+    return {"pitch_cap": _MUSIC_PITCH_CAP, "yaw_cap": _MUSIC_YAW_CAP,
+            "roll_cap": _MUSIC_ROLL_CAP, "rate": _MUSIC_RATE}
 
 
 class MotionMixer:
