@@ -1,20 +1,17 @@
-"""motion/audio_dsp.py — 16 kHz 双窗鼓组瞬态 + 母类混音模板（纯 numpy）。
+"""motion/audio_dsp.py — legacy 鼓件感知（8 母类 × 6 窄频段，纯 numpy）。
 
-低频 kick / tom / 鼓腔走 1024 点；锤头、响弦、hihat 走半帧重叠的两个 256 点
-短窗（16ms）。仿真前先按模板把干扰频段置零（808 拖尾 / 吉他墙 / 合成器铺底），
-再让 6 个鼓件各持慢基线与峰值、独立归一化到 0–1：弱频段不被抹零，同拍可并发。
-kick = 低频 + 锤头；snare = 鼓腔 + 响弦 + 平坦度 + 鼓腔支撑门；四通道过峰点火。
+DRUM_ENGINE=v2 时切到 motion/drums.py 的 spectral→onsets→classify 新链路。
 """
-
 from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
 
 import numpy as np
 
+from motion.drum_events import Features  # 统一数据结构（legacy 与 v2 共用）
 from motion.drum_profiles import profile_for
+from motion.drums import DrumEngine
 
 SAMPLE_RATE = 16000
 LOW_N, HIGH_N = 1024, 256
@@ -26,23 +23,10 @@ RISE_MIN, PEAK_DECAY = 0.35, 0.98          # 增长率门槛（稳态长音不�
 FLAT = (0.05, 0.16)                        # 高频谱平坦度软门限
 BODY_MIN = 0.35                            # 军鼓必须有的鼓腔支撑
 FIRE, REARM = 0.30, 0.45                   # 峰值点火门槛 / 回武装比例
-# 最小能量占比（同窗分组内）：只挡稳态长音泄漏，不做主频段互斥；hihat 不限
 SHARE = {"kick": 0.10, "tom": 0.20, "snare_body": 0.04,
          "kick_click": 0.02, "snare_snap": 0.03}
 SILENT_FLOOR, PAUSE_SEC = 0.004, 1.5
-
-
-@dataclass(frozen=True)
-class Features:
-    seq: int
-    level: float
-    low_flux: float
-    tension: float
-    paused: bool
-    snare: float = 0.0
-    kick: float = 0.0
-    hat: float = 0.0
-    tom: float = 0.0
+from config import config as _cfg
 
 
 def _bins(lo: float, hi: float, n_fft: int) -> tuple[int, int]:
@@ -107,7 +91,8 @@ class _Peak:
 
 
 class AudioDsp:
-    def __init__(self, low_band: tuple[float, float] = LOW_BAND) -> None:
+    def __init__(self, low_band: tuple[float, float] = LOW_BAND, *, rate: int = SAMPLE_RATE) -> None:
+        self._v2 = DrumEngine(rate) if _cfg.drum_engine == "v2" else None
         self._low_win = np.hanning(LOW_N)[:LOW_WIN].copy()
         self._high_win = np.hanning(HIGH_N)
         self.low_band = low_band
@@ -121,6 +106,10 @@ class AudioDsp:
 
     def set_genre(self, genre: str) -> None:
         """热切换混音模板：重建 6 个鼓件频段、门限、死区与切除频段。"""
+        if self._v2 is not None:
+            self._v2.set_genre(genre)
+            self.genre = self._v2.genre
+            return
         prof = profile_for(genre)
         self.genre = prof.name
         b, t, d = prof.bands, prof.thr, prof.dead_ms
@@ -137,6 +126,8 @@ class AudioDsp:
         self._cut_high = [_bins(lo, hi, HIGH_N) for lo, hi in prof.cut]
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
+        if self._v2 is not None:
+            return self._v2.feed(frame, now)
         # 消费一帧 PCM float32：两路 rfft + numpy，无 I/O
         self._seq += 1
         signal = np.asarray(frame, dtype=np.float32).ravel()

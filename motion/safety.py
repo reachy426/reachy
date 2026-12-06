@@ -40,3 +40,21 @@ def stewart_clamp(pitch: float, roll: float) -> tuple[float, float]:
         scale = STEWART_SUM / total
         p, r = p * scale, r * scale
     return p, r
+
+
+# --- v2.0 软膝与斜率 ---
+def soft_knee(value: float, max_angle: float, knee_frac: float = 0.75) -> float:
+    """超过 knee 后用 tanh 平缓压到 max_angle，保留强弱层次而不是硬截断。"""
+    knee = max_angle * knee_frac
+    mag = abs(value)
+    if mag <= knee:
+        return value
+    span = max(1e-9, max_angle - knee)
+    out = knee + span * math.tanh((mag - knee) / span)
+    return math.copysign(out, value)
+
+
+def slew(current: float, target: float, dt: float, rate: float) -> float:
+    """角速度斜率限制：每帧最多走 rate·dt。"""
+    step = max(0.0, rate) * max(0.0, dt)
+    return current + clamp_sym(target - current, step)
