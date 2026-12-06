@@ -2,7 +2,7 @@
 
 门限只看最近 1.2s：T = median + k·MAD + δ_min，对突发脉冲不敏感，静音时靠 δ_min
 兜底；强度 = clip((F - T) / (3·MAD), 0, 1)。点火机严格 REARM < FIRE，
-并带 10ms 峰值确认延迟与 BPM 联动的最小死区。
+并用 ±1 帧局部峰值确认（NMS）避免同一击打多帧重复出击。
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ WINDOW = 120          # 1.2s @ 100Hz
 DELTA_MIN = 0.015
 SPAN = 3.0           # 归一化分母
 FIRE, REARM = 0.32, 0.16
-PEAK_CONFIRM = 1      # 帧
 DEAD_FRACTION = 0.35  # 死区 ≤ 0.35 个十六分音符
 
 
@@ -46,15 +45,19 @@ class BandOnsets:
 
 
 class Trigger:
-    """单鼓件迟滞点火：FIRE 后需回落到 REARM 才重新武装。"""
+    """单鼓件点火：±1 帧局部峰值确认（NMS）+ FIRE/REARM 迟滞 + 固定死区。
 
+    只在「上一帧严格高于再前一帧、且不低于当前帧」时点火，也就是上一帧是局部峰；
+    事件时间戳用峰值帧，所以确认本身不引入额外延迟（只是晚一帧发出）。
+    """
     def __init__(self, dead_s: float) -> None:
         self.base_dead = dead_s
         self._last = -1e9
         self._armed = True
-        self._pending = 0.0
-        self._peak_at = 0.0
-        self._confirm = 0
+        self._prev2 = 0.0      # t-2 帧得分
+        self._prev = 0.0       # t-1 帧得分
+        self._prev_at = 0.0    # t-1 帧时刻
+        self._last_peak = 0.0
 
     def dead_time(self, bpm: float) -> float:
         period = 60.0 / bpm if bpm and bpm > 0 else 0.5
@@ -62,27 +65,18 @@ class Trigger:
 
     def fired_at(self) -> float:
         """上一次点火对应的峰值时刻（用于把事件时间戳前移到起音点）。"""
-        return self._last if self._last > -1e8 else 0.0
+        return max(0.0, self._last_peak)
 
     def update(self, score: float, now: float, bpm: float = 0.0) -> float:
-        """返回点火时的强度（0 表示本帧不点火）。"""
+        """返回点火时的强度（0 表示本帧不点火）；判定的是上一帧是否为局部峰。"""
         score = float(score)
-        if not self._armed:
-            if score <= REARM:
-                self._armed = True
-            return 0.0
-        if now - self._last < self.dead_time(bpm):
-            return 0.0
-        if score > self._pending:          # 仍在上升：只记峰（并记住峰值时刻）
-            self._pending = score
-            self._peak_at = now
-            self._confirm = 0
-            return 0.0
-        self._confirm += 1
-        if self._confirm < PEAK_CONFIRM:
-            return 0.0
-        peak, self._pending, self._confirm = self._pending, 0.0, 0
-        if peak >= FIRE:
-            self._last, self._armed = now, False
-            return peak
-        return 0.0
+        if not self._armed and score <= REARM and self._prev <= REARM:
+            self._armed = True
+        out = 0.0
+        peak = self._prev
+        if (self._armed and now - self._last >= self.dead_time(bpm)
+                and peak > self._prev2 and peak >= score and peak >= FIRE):
+            self._last, self._last_peak, self._armed = now, self._prev_at, False
+            out = peak
+        self._prev2, self._prev, self._prev_at = self._prev, score, now
+        return out

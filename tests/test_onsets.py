@@ -36,20 +36,29 @@ class TriggerTest(unittest.TestCase):
     def test_one_fire_per_pulse(self):
         trig = Trigger(0.05)
         fired = [trig.update(score, i * 0.01) for i, score in
-                 enumerate((0.4, 0.8, 0.9, 0.7, 0.5, 0.3, 0.3))]
+                 enumerate((0.0, 0.4, 0.9, 0.7, 0.5, 0.3, 0.3))]
+        # ±1 帧 NMS：只在上一帧是局部峰时点火（晚一帧发出，时间戳仍是峰值帧）
         self.assertEqual(len([v for v in fired if v > 0]), 1)
         self.assertGreaterEqual(max(fired), FIRE)
+        self.assertAlmostEqual(trig.fired_at(), 0.02, places=6)
+
+    def test_plateau_and_rising_edge_do_not_double_fire(self):
+        trig = Trigger(0.05)
+        fired = [trig.update(score, i * 0.01) for i, score in
+                 enumerate((0.0, 0.5, 0.6, 0.6, 0.55, 0.2, 0.0))]
+        self.assertEqual(len([v for v in fired if v > 0]), 1)
 
     def test_requires_rearm_before_second_fire(self):
         trig = Trigger(0.02)
-        for score in (0.4, 0.9, 0.5):
-            trig.update(score, 0.0)
-        # 未回落到 REARM 以下，即使又冲高也不点火
-        self.assertEqual(trig.update(0.9, 1.0), 0.0)
-        trig.update(REARM / 2, 1.1)
-        for score in (0.4, 0.9, 0.5):
-            out = trig.update(score, 1.2)
-        self.assertGreater(out, 0.0)
+        for index, score in enumerate((0.0, 0.4, 0.9, 0.5)):
+            trig.update(score, index * 0.01)
+        # 未回落到 REARM 以下：即使又出现峰值也不点火
+        for index, score in enumerate((0.9, 0.4), start=5):
+            self.assertEqual(trig.update(score, index * 0.01), 0.0)
+        # 需要连续低帧回到 REARM 以下才重新武装，之后的新峰才点火
+        fired = [trig.update(score, (index + 10) * 0.01)
+                 for index, score in enumerate((REARM / 2, REARM / 2, 0.4, 0.9, 0.5))]
+        self.assertGreater(max(fired), 0.0)
 
     def test_dead_time_shrinks_with_bpm_and_never_exceeds_base(self):
         trig = Trigger(0.06)
