@@ -12,7 +12,11 @@ import time
 from brain.music import music
 from brain.proactive import Greeter
 from config import config
-from motion.groove import Groove
+from motion.audio_dsp import Features
+from motion.groove import STATUS_INTERVAL, Groove
+
+STATUS_SEC = STATUS_INTERVAL
+_EMPTY = Features(0, 0.0, 0.0, 1.0, True)
 
 
 async def _speak_canned(fsm, text: str) -> None:
@@ -38,9 +42,15 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     next_status = 0.0
     while not stop_event.is_set():
         now = time.monotonic()
-        dt, last = min(now - last, 0.1), now
+        dt = now - last
+        if dt > fsm.mixer.period * 3:  # 被上游阻塞：跳到当前时刻，不连续追帧
+            dt = fsm.mixer.period
+        last = now
         t = now - t0
+        dsp = getattr(fsm, "dsp", None)
+        features = dsp.snapshot() if dsp is not None else None
         music_on = music.enabled
+        paused = bool(features and features.paused)
         busy = music_on or fsm.state in (State.THINKING, State.SPEAKING)
         fsm.affect.update(now, active=busy)  # 忙态/听歌冻结空闲计时：不打盹
         eyes = getattr(vision, "_eyes", None) if vision is not None else None
@@ -48,21 +58,21 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             fsm.react_gesture(eyes.poll(now), now)
         idle = fsm.state in (State.IDLE, State.LISTENING)
         voice = now < getattr(fsm, "_voice_until", 0.0)
-        groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
-                     and (music_on or not voice))  # 听歌时歌词算音乐，不算人声
-        mic_rms = getattr(fsm, "mic_rms", 0.0)
-        groove.update(mic_rms, now, voice=voice and not music_on, allowed=groove_ok,
-                      low_rms=getattr(fsm, "mic_low_rms", mic_rms))
-        if music_on:
-            music.note_sound(mic_rms, now)  # 有声即续期：间奏/人声段不退出
-            if music.expired(now):
-                music.exit("音乐停止，恢复对话")
-        beat = groove.pose_at(t)
-        if music_on and not any(abs(v) > 1e-6 for v in beat):
-            beat = groove.fallback_pose(t, mic_rms)  # 轻柔歌曲没锁拍也要动
-        if (music_on or groove.active) and now >= next_status:  # 2.5s 节流：BPM/能量
-            print(groove.status_line(mic_rms, getattr(fsm, "mic_low_rms", mic_rms)), flush=True)
-            next_status = now + 2.5
+        if features is None:
+            groove.update(_EMPTY, now, voice=voice, allowed=False)
+            beat = (0.0, 0.0, 0.0, 0.0)
+        else:
+            groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
+                         and not paused and (music_on or not voice))
+            groove.update(features, now, voice=voice and not music_on, allowed=groove_ok)
+            if music_on:
+                music.note_sound(features.level, now)  # 有声即续期：间奏/人声不退出
+                if music.expired(now):
+                    music.exit("音乐停止，恢复对话")
+            beat = groove.pose_at(t, features)
+        if (music_on or groove.active) and now >= next_status:  # 2.5s 节流状态行
+            print(groove.status_line(features or _EMPTY), flush=True)
+            next_status = now + STATUS_SEC
         face = vision.latest() if vision is not None else None
         greeting = greeter.update(now, face is not None, idle)
         if greeting:

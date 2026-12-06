@@ -1,0 +1,98 @@
+"""motion/audio_dsp.py — 三频段频谱通量 + 15s AGC（纯 numpy，无额外依赖）。
+
+按帧输入（16kHz、480 采样）：汉宁窗 + 1024 点 rfft → 低频段(60–150Hz)
+半波整流频谱通量 → 非对称 EMA 包络（快攻 0.65 / 慢放 0.12）。15s 滑动窗
+给出相对张力（AGC），摆脱绝对音量阈值；同时给真静音判定。
+每帧带自增 seq，供上层按帧去重，避免 50Hz 控制循环重复消费同一帧。
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+
+SAMPLE_RATE = 16000
+FFT_SIZE = 1024
+ATTACK, RELEASE = 0.65, 0.12
+AGC_SEC = 15.0
+AGC_MAX = 512
+LOW_BAND = (60.0, 150.0)
+MID_BAND = (250.0, 2000.0)
+HIGH_BAND = (2000.0, 6000.0)
+SILENT_FLOOR = 0.004          # 绝对静音底线（与音箱音量无关的“真静音”）
+PAUSE_SEC = 1.5               # 静音超过该时长视为暂停（不是退出）
+
+
+@dataclass(frozen=True)
+class Features:
+    seq: int
+    level: float
+    low_flux: float
+    tension: float
+    paused: bool
+
+
+def _band_bins(lo: float, hi: float) -> tuple[int, int]:
+    step = SAMPLE_RATE / FFT_SIZE
+    return max(1, int(lo / step)), max(2, int(hi / step) + 1)
+
+
+_LOW = _band_bins(*LOW_BAND)
+_MID = _band_bins(*MID_BAND)
+_HIGH = _band_bins(*HIGH_BAND)
+
+
+class AudioDsp:
+    def __init__(self) -> None:
+        self._window = np.hanning(FFT_SIZE)[: int(SAMPLE_RATE * 0.03)].copy()
+        self._prev = np.zeros(FFT_SIZE // 2 + 1)
+        self._env = 0.0
+        self._seq = 0
+        self._agc: deque[float] = deque(maxlen=AGC_MAX)
+        self._last_loud = 0.0
+        self._last = Features(0, 0.0, 0.0, 1.0, True)
+
+    def feed(self, frame: np.ndarray, now: float) -> Features:
+        """消费一帧 PCM float32 → 最新特征（seq 自增，可去重）。"""
+        self._seq += 1
+        signal = np.asarray(frame, dtype=np.float32).ravel()
+        if signal.size == 0:
+            return self._last
+        level = float(np.sqrt(np.mean(np.square(signal))))
+        n = min(signal.size, self._window.size)
+        windowed = signal[-n:] * self._window[-n:]
+        spectrum = np.abs(np.fft.rfft(windowed, n=FFT_SIZE))
+        flux = float(np.maximum(0.0, spectrum[_LOW[0]:_LOW[1]] - self._prev[_LOW[0]:_LOW[1]]).sum())
+        self._prev = spectrum
+        alpha = ATTACK if flux > self._env else RELEASE
+        self._env += alpha * (flux - self._env)
+        self._agc.append(level)
+        reference = float(np.percentile(np.asarray(self._agc), 90)) if self._agc else 0.0
+        tension = min(2.0, level / max(SILENT_FLOOR, reference))
+        if level >= SILENT_FLOOR:
+            self._last_loud = now
+        self._last = Features(self._seq, level, self._env, tension,
+                              (now - self._last_loud) >= PAUSE_SEC)
+        return self._last
+
+    def snapshot(self) -> Features:
+        return self._last
+
+
+def band_energy(spectrum: np.ndarray, band: tuple[int, int]) -> float:
+    """测试/调试用：取某频段能量。"""
+    return float(spectrum[band[0]:band[1]].sum())
+
+
+BANDS = {"low": _LOW, "mid": _MID, "high": _HIGH}
+
+
+def bpm_from_lag(lag_sec: float) -> float:
+    return 60.0 / max(1e-6, lag_sec)
+
+
+def hz_label(bpm: float) -> str:
+    return f"{bpm:.0f} BPM" if math.isfinite(bpm) else "n/a"

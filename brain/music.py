@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 from config import config
@@ -15,9 +16,9 @@ MUSIC_PROMPT = ("用户只要提到「放首歌 / 放音乐 / 跟着这首歌动
                 "每次都必须调用 set_music_mode(enabled=True)，不要假设当前仍在听歌模式；"
                 "说「退出听歌 / 别动了 / 停」时调用 set_music_mode(enabled=False)。"
                 "听歌期间只跟节拍律动，不要回应歌词。")
-ENTER_PHRASES = ("进入听歌模式", "进入音乐模式", "打开音乐模式", "听歌模式", "音乐模式",
-                 "跟着音乐晃", "跟着节奏晃", "跟着动", "跟着这首歌", "放首歌给你听",
-                 "放歌给你听", "放首歌", "放音乐", "听歌吧")
+# 意图组合（不是死板子串）：放/播/听 + 0~4 字 + 歌/音乐/曲；跟着 + 节奏类；模式词。
+_ENTER = re.compile(r"(放|播|听).{0,4}(歌|音乐|曲)|跟着.{0,4}(音乐|节奏|节拍|动|晃|摇)|(音乐|听歌)模式")
+_NEGATIVE = re.compile(r"别|不要|停止|停下|退出|关闭|不听")
 SET_MUSIC = {"type": "function", "function": {
     "name": "set_music_mode",
     "description": "开关听歌模式：开启后只跟节拍律动，不回应歌词；关闭后恢复正常对话。",
@@ -67,9 +68,11 @@ class MusicMode:
         return self.enabled and now - self._last_sound >= self.idle_exit_sec
 
     def enter_phrase(self, text: str) -> bool:
-        """用户明确要求进入听歌模式时的本地直通（模型漏调工具也能开启）。"""
+        """本地直通：命中意图组合且不含否定/退出词。"""
         folded = text.casefold().replace(" ", "")
-        return any(phrase in folded for phrase in ENTER_PHRASES)
+        if _NEGATIVE.search(folded):
+            return False
+        return bool(_ENTER.search(folded))
 
     def filter_text(self, text: str) -> str | None:
         """听歌模式下：唤醒词放行并退出，其余歌词丢弃（只打印，不进 LLM）。"""

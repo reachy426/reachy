@@ -1,8 +1,8 @@
-"""motion/groove.py — 纯 numpy 音乐节拍跟踪（零 GPU、零模型）。
+"""motion/groove.py — 音乐律动：8s 自相关 BPM + 低频瞬态直驱 + 保底基底。
 
-只看麦克风 RMS 序列：滑动能量均值 + 峰值 onset + 中位间隔估 BPM。仅在
-IDLE/LISTENING、无人声、且连续稳定 ~2.5s 后才激活；人声/对话/音乐停立刻淡出。
-输出极小幅度，交给 mixer → HeadLimiter（6°/4°/12°/s）硬限幅。
+输入 `motion.audio_dsp.Features`（含 seq 去重）：高置信（≥0.4）用真实 BPM 正弦，
+低置信用 ~95 BPM 温和基底；低频快攻包络始终直接叠加到点头/天线，保证底鼓
+一响就踩点。输出 (pitch, yaw, roll, antenna)，由 mixer → HeadLimiter 限幅。
 """
 
 from __future__ import annotations
@@ -12,100 +12,118 @@ from collections import deque
 
 import numpy as np
 
-WINDOW = 200              # ~6s @30ms 帧
-MIN_STABLE = 2.5          # 连续稳定节拍秒数
-ONSET_RATIO = 1.6         # 当前能量 / 滑动均值 ≥ 该倍数算鼓点
-MIN_BPM, MAX_BPM = 65.0, 160.0  # 有效节拍范围（人声顿挫常见 175–233，直接排除）
-CV_LIMIT = 0.30           # 间隔变异系数上限：兼容真实外放 + 混响的轻微抖动
-FALLBACK_BPM = 95.0       # 听歌模式保底节奏（未锁出 BPM 时轻晃）
-SOUND_FLOOR = 0.006       # 底噪门限：高于它才认为还有音乐
-MIN_ENERGY = 0.004        # 静音门限（RMS）
-AMP_PITCH = math.radians(9.0)     # 音乐态头部目标幅度（限幅器音乐态放宽到 9°）
+from motion.audio_dsp import Features
+
+WINDOW_SEC = 8.0
+MIN_SEC = 4.0                 # 冷启动：真实音频不足 4s 时置信度记 0
+MIN_BPM, MAX_BPM = 65.0, 160.0
+CONF_GATE = 0.4
+FALLBACK_BPM = 95.0
+GRID = 0.03                   # 30ms 帧网格
+AMP_PITCH = math.radians(9.0)
 AMP_YAW = math.radians(4.0)
 AMP_ROLL = math.radians(7.0)
 AMP_ANTENNA = math.radians(8.0)
-STATUS_INTERVAL = 2.5             # 终端 BPM/能量打印节流
+TRANSIENT_PITCH = math.radians(3.5)
+TRANSIENT_ANTENNA = math.radians(5.0)
+TRANSIENT_GAIN = 90.0         # 通量包络 → 瞬态幅度
+STATUS_INTERVAL = 2.5
 
 
 class Groove:
     def __init__(self, enabled: bool = True) -> None:
         self.enabled = enabled
         self.active = False
+        self.locked = False
         self.bpm = 0.0
-        self.level = 0.0
-        self._rms: deque[float] = deque(maxlen=WINDOW)
-        self._onsets: deque[float] = deque(maxlen=16)
-        self._last_onset = -1e9
-        self._stable_since = 0.0
+        self.confidence = 0.0
+        self.tension = 1.0
+        self._seq = -1
+        self._samples: deque[tuple[float, float]] = deque(maxlen=int(WINDOW_SEC / GRID) + 2)
+        self._last_estimate = -1e9
+        self._active_since = 0.0
 
-    def update(self, rms: float, now: float, *, voice: bool, allowed: bool,
-               low_rms: float | None = None) -> None:
-        if not self.enabled or voice or not allowed:
-            self._fade(now, reason="人声" if voice else "非空闲态")
+    def update(self, features: Features, now: float, *, voice: bool, allowed: bool) -> None:
+        if features.seq == self._seq:
+            return  # 同一帧被重复喂入：绝不让 50Hz 循环拉偏 BPM
+        self._seq = features.seq
+        self.tension = features.tension
+        self._samples.append((now, features.low_flux))
+        if not self.enabled or voice or not allowed or features.paused:
+            self._fade(voice=voice, allowed=allowed, paused=features.paused)
             return
-        self._rms.append(max(0.0, float(rms if low_rms is None else low_rms)))
-        if len(self._rms) < 12:
+        while self._samples and now - self._samples[0][0] > WINDOW_SEC:
+            self._samples.popleft()
+        self.active = True
+        if now - self._last_estimate < 0.09:  # 约每 3 帧估一次，省 CPU
             return
-        mean = float(np.mean(self._rms))
-        if mean < MIN_ENERGY:
-            self._fade(now, reason="安静")
-            return
-        if self._rms[-1] > mean * ONSET_RATIO and now - self._last_onset > 0.15:
-            self._onsets.append(now)
-            self._last_onset = now
-        self.level = min(1.0, mean * 60.0)
-        recent = [t for t in self._onsets if now - t <= 4.0]
-        if len(recent) < 4:
-            return
-        gaps = np.diff(recent)
-        period = float(np.median(gaps))
-        bpm = 60.0 / period if period > 0 else 0.0
-        spread = float(np.std(gaps) / max(1e-6, float(np.mean(gaps))))
-        if not MIN_BPM <= bpm <= MAX_BPM or spread > CV_LIMIT:  # 人声顿挫不规则 → 不算节拍
-            self._stable_since = 0.0
-            return
-        self.bpm = bpm
-        if self.active:
-            return
-        if self._stable_since == 0.0:
-            self._stable_since = now
-        if now - self._stable_since >= MIN_STABLE:
-            self.active = True
-            print(f"[GROOVE] 跟随节拍 ~{self.bpm:.0f} BPM", flush=True)
+        self._last_estimate = now
+        self._estimate(now)
 
-    def _fade(self, now: float, *, reason: str) -> None:
-        self._rms.clear()
-        self._onsets.clear()
-        self._stable_since = 0.0
-        self.level = 0.0
+    def _estimate(self, now: float) -> None:
+        if len(self._samples) < int(MIN_SEC / GRID):
+            self.confidence = 0.0
+            self.locked = False
+            return
+        times = np.fromiter((t for t, _ in self._samples), dtype=np.float64, count=len(self._samples))
+        values = np.fromiter((v for _, v in self._samples), dtype=np.float64, count=len(self._samples))
+        grid = np.arange(now - WINDOW_SEC, now, GRID)
+        series = np.interp(grid, times, values)
+        series -= series.mean()
+        energy = float(np.dot(series, series))
+        if energy < 1e-9:
+            self.confidence, self.locked = 0.0, False
+            return
+        corr = np.correlate(series, series, mode="full")[len(series) - 1:]
+        lo = max(1, round((60.0 / MAX_BPM) / GRID))
+        hi = min(len(corr) - 2, round((60.0 / MIN_BPM) / GRID))
+        if hi <= lo:
+            self.confidence, self.locked = 0.0, False
+            return
+        k = lo + int(np.argmax(corr[lo:hi]))
+        lag = float(k)
+        prev, cur, nxt = float(corr[k - 1]), float(corr[k]), float(corr[k + 1])
+        denom = prev - 2.0 * cur + nxt
+        if abs(denom) > 1e-12:  # 抛物线插值：亚帧精度，避免 30ms 网格量化
+            lag += 0.5 * (prev - nxt) / denom
+        if lag / 2 >= 60.0 / MAX_BPM and corr[round(lag / 2)] > 0.8 * cur:
+            lag /= 2.0  # 自相关峰常落在 2× 周期：快歌优先取半拍
+        peak = cur / energy
+        bpm = 60.0 / (lag * GRID)
+        self.confidence = float(min(1.0, max(0.0, peak)))
+        # 允许 ±2 BPM 的插值误差，超出即判为非节拍
+        self.locked = (self.confidence >= CONF_GATE
+                       and MIN_BPM - 2.0 <= bpm <= MAX_BPM + 2.0)
+        if self.locked:
+            self.bpm = min(MAX_BPM, max(MIN_BPM, bpm))
+            self._active_since = self._active_since or now
+            print(f"[GROOVE] 锁拍 ~{bpm:.0f} BPM (conf={self.confidence:.2f})", flush=True)
+
+    def _fade(self, *, voice: bool, allowed: bool, paused: bool) -> None:
+        self._samples.clear()
+        self._active_since = 0.0
         if self.active:
-            self.active = False
+            reason = "暂停" if paused else ("人声" if voice else "非空闲态")
             print(f"[GROOVE] 让位（{reason}）", flush=True)
+        self.active = self.locked = False
+        self.confidence = 0.0
 
-    def fallback_pose(self, t: float, rms: float) -> tuple[float, float, float, float]:
-        """听歌模式保底：没锁住 BPM 也按 ~95 BPM 轻晃，音量决定幅度。"""
-        if not self.enabled or rms < SOUND_FLOOR:
+    def pose_at(self, t: float, features: Features) -> tuple[float, float, float, float]:
+        if not self.active:
             return 0.0, 0.0, 0.0, 0.0
-        amp = min(1.0, rms * 50.0) * 0.55
-        beat = 2 * math.pi * (FALLBACK_BPM / 60.0) * t
-        return (AMP_PITCH * amp * math.sin(beat),
-                AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
-                AMP_ROLL * amp * math.sin(beat / 4),
-                AMP_ANTENNA * amp * math.sin(beat))
+        bpm = self.bpm if self.locked else FALLBACK_BPM
+        amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension))
+        beat = 2 * math.pi * (bpm / 60.0) * t
+        transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
+        pitch = AMP_PITCH * amp * math.sin(beat) + TRANSIENT_PITCH * transient
+        yaw = AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2)
+        roll = AMP_ROLL * amp * math.sin(beat / 4)
+        antenna = AMP_ANTENNA * amp * math.sin(beat) + TRANSIENT_ANTENNA * transient
+        return (max(-AMP_PITCH, min(AMP_PITCH, pitch)), yaw, roll,
+                max(-AMP_ANTENNA, min(AMP_ANTENNA, antenna)))
 
-    def status_line(self, rms: float, low_rms: float) -> str:
-        """终端节流状态：锁拍显示真实 BPM，保底显示 95 BPM。"""
-        if self.active and self.bpm > 0.0:
-            return f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM (rms={rms:.4f}, low={low_rms:.4f})"
-        return f"[GROOVE] 保底 ~{FALLBACK_BPM:.0f} BPM (rms={rms:.4f}, low={low_rms:.4f})"
-
-    def pose_at(self, t: float) -> tuple[float, float, float, float]:
-        """返回 (pitch, yaw, roll, antenna) 偏移；未激活全零。"""
-        if not self.active or self.level <= 0.01 or self.bpm <= 0.0:
-            return 0.0, 0.0, 0.0, 0.0
-        beat = 2 * math.pi * (self.bpm / 60.0) * t
-        amp = min(1.0, self.level)
-        return (AMP_PITCH * amp * math.sin(beat),
-                AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
-                AMP_ROLL * amp * math.sin(beat / 4),
-                AMP_ANTENNA * amp * math.sin(beat))
+    def status_line(self, features: Features) -> str:
+        if self.locked:
+            return (f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM "
+                    f"(conf={self.confidence:.2f}, agc={features.tension:.2f})")
+        return f"[GROOVE] 瞬态/保底 (conf={self.confidence:.2f}, agc={features.tension:.2f})"

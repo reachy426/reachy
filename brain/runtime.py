@@ -10,6 +10,7 @@ from brain.music import music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
+from motion.audio_dsp import AudioDsp
 from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
@@ -39,6 +40,7 @@ class ReachyFSM:
         self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._duplex = None
+        self.dsp = AudioDsp()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
         self.overlay, self.body, self.head_limit = GestureOverlay(), BodyCue(), HeadLimiter()
@@ -89,9 +91,7 @@ class ReachyFSM:
                 if frame is None:
                     continue
                 self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
-                low = getattr(self, "_low_state", None)  # 一阶低通，聚焦鼓点低频能量
-                self._low_state = frame if low is None else 0.85 * low + 0.15 * frame
-                self.mic_low_rms = float(np.sqrt(np.mean(np.square(self._low_state))))
+                self.dsp.feed(frame, time.monotonic())  # 三频段 flux + AGC，按帧去重
                 preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
                 if guard:

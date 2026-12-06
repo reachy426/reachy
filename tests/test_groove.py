@@ -1,163 +1,141 @@
-"""音乐律动：节拍估计、人声让位、叠加不越界。"""
+"""律动引擎：三频段 flux + AGC + 自相关 BPM、瞬态、去重与限幅。"""
 import contextlib
 import io
 import math
+import random
 import unittest
 from unittest.mock import Mock
 
+import numpy as np
+
 from motion.affect import Affect
+from motion.audio_dsp import AudioDsp, Features
 from motion.gaze import GazeController
 from motion.groove import Groove
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 
-
-def _drive(groove, bpm=120.0, seconds=5.0, voice=False, allowed=True, step=0.02, start=0.0):
-    period = 60.0 / bpm
-    out = []
-    t = start
-    while t < start + seconds:
-        on_beat = ((t - start) % period) < step
-        groove.update(0.2 if on_beat else 0.01, t, voice=voice, allowed=allowed)
-        out.append(groove.active)
-        t += step
-    return out
+RATE = 16000
+FRAME = 480
 
 
-class GrooveTest(unittest.TestCase):
-    def test_detects_stable_beat_then_follows_bpm(self):
-        groove = Groove()
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            active = _drive(groove)
-        self.assertTrue(any(active))
-        self.assertTrue(groove.active)
+def _frame(kick: bool, level: float = 0.02) -> np.ndarray:
+    t = np.arange(FRAME) / RATE
+    signal = level * np.sin(2 * np.pi * 400 * t)
+    if kick:
+        signal = signal + 0.6 * np.sin(2 * np.pi * 80 * t)
+    return signal.astype(np.float32)
+
+
+def _track(bpm: float, seconds: float = 12.0, *, jitter: float = 0.0, seed: int = 7):
+    """合成 80Hz 底鼓点击轨：返回 (groove, dsp)。"""
+    rng = random.Random(seed)
+    dsp, groove = AudioDsp(), Groove()
+    period, t, next_beat = 60.0 / bpm, 0.0, 0.0
+    with contextlib.redirect_stdout(io.StringIO()):
+        while t < seconds:
+            hit = t >= next_beat
+            if hit:
+                next_beat += period + rng.uniform(-jitter, jitter)
+            groove.update(dsp.feed(_frame(hit), t), t, voice=False, allowed=True)
+            t += 0.03
+    return groove, dsp
+
+
+class TempoTest(unittest.TestCase):
+    def test_locks_120_bpm_with_confidence(self):
+        groove, dsp = _track(120.0)
+        self.assertTrue(groove.locked)
         self.assertAlmostEqual(groove.bpm, 120.0, delta=8.0)
-        self.assertIn("[GROOVE] 跟随节拍", buffer.getvalue())
-        poses = [groove.pose_at(t) for t in (0.0, 0.1, 0.2, 0.3)]
-        self.assertTrue(all(len(pose) == 4 for pose in poses))
-        self.assertTrue(all(abs(pose[0]) <= math.radians(9.0) + 1e-9 for pose in poses))
-        self.assertTrue(all(abs(pose[2]) <= math.radians(7.0) + 1e-9 for pose in poses))
-        self.assertTrue(any(abs(pose[0]) > 0 for pose in poses))
-
-    def test_voice_or_busy_state_yields_immediately(self):
-        groove = Groove()
-        with contextlib.redirect_stdout(io.StringIO()):
-            _drive(groove)
+        self.assertGreaterEqual(groove.confidence, 0.4)
         self.assertTrue(groove.active)
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            groove.update(0.3, 9.0, voice=True, allowed=True)
-        self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(9.0), (0.0, 0.0, 0.0, 0.0))
-        self.assertIn("让位（人声）", buffer.getvalue())
+        self.assertGreater(dsp.snapshot().low_flux, 0.0)
+
+    def test_boundaries_and_out_of_range_rejected(self):
+        for bpm in (65.0, 160.0):
+            groove, _ = _track(bpm, seconds=14.0)
+            self.assertTrue(groove.locked, f"{bpm} 应被接受")
+            self.assertGreaterEqual(groove.bpm, 65.0)
+            self.assertLessEqual(groove.bpm, 160.0)
+        for bpm in (58.0, 175.0, 200.0):
+            groove, _ = _track(bpm, seconds=14.0)
+            self.assertFalse(groove.locked, f"{bpm} 应被拒绝")
+
+    def test_irregular_speech_onsets_never_lock(self):
+        rng = random.Random(3)
+        dsp, groove = AudioDsp(), Groove()
+        t, next_hit = 0.0, 0.0
         with contextlib.redirect_stdout(io.StringIO()):
-            _drive(groove, start=10.0, seconds=5.0)
-        self.assertTrue(groove.active)
-        with contextlib.redirect_stdout(io.StringIO()):
-            groove.update(0.3, 30.0, voice=False, allowed=False)
-        self.assertFalse(groove.active)
-
-    def test_disabled_never_activates(self):
-        groove = Groove(enabled=False)
-        _drive(groove)
-        self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0, 0.0))
-
-
-def _spikes(groove, times, duration=5.0, step=0.02):
-    t, idx, active = 0.0, 0, []
-    while t < duration:
-        hit = idx < len(times) and abs(t - times[idx]) < step / 2
-        if hit:
-            idx += 1
-        groove.update(0.2 if hit else 0.01, t, voice=False, allowed=True)
-        active.append(groove.active)
-        t += step
-    return active
-
-
-class GrooveTuningTest(unittest.TestCase):
-    def test_bpm_bounds_are_65_to_160(self):
-        for bpm in (65.0, 120.0, 160.0):
-            groove = Groove()
-            with contextlib.redirect_stdout(io.StringIO()):
-                _drive(groove, bpm=bpm, seconds=8.0)
-            self.assertTrue(groove.active, f"{bpm} BPM 应被接受")
-            self.assertAlmostEqual(groove.bpm, bpm, delta=8.0)
-        for bpm in (60.0, 170.0, 175.0, 200.0):
-            groove = Groove()
-            with contextlib.redirect_stdout(io.StringIO()):
-                _drive(groove, bpm=bpm, seconds=8.0)
-            self.assertFalse(groove.active, f"{bpm} BPM 应被拒绝")
-
-    def test_irregular_speech_onsets_are_rejected(self):
-        groove = Groove()
-        # 说话顿挫：间隔忽长忽短，变异系数远超阈值
-        times = [0.30, 0.85, 1.10, 1.75, 2.00, 2.70, 3.00, 3.80, 4.10, 5.00]
-        with contextlib.redirect_stdout(io.StringIO()):
-            _spikes(groove, times)
-        self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0, 0.0))
-
-
-class LowBandRealMusicTest(unittest.TestCase):
-    def test_low_band_music_with_jitter_locks_65_to_160(self):
-        import random
-
-        rng = random.Random(11)
-        groove = Groove()
-        period, t, next_beat = 0.5, 0.0, 0.0   # 120 BPM
-        with contextlib.redirect_stdout(io.StringIO()):
-            while t < 9.0:
-                jitter = next_beat + rng.uniform(-0.03, 0.03)  # 真实外放的小幅抖动
-                hit = t >= jitter
+            while t < 12.0:
+                hit = t >= next_hit
                 if hit:
-                    next_beat += period
-                groove.update(0.25 if hit else 0.02, t, voice=False, allowed=True,
-                              low_rms=0.22 if hit else 0.05)
-                t += 0.02
-        self.assertTrue(groove.active)
-        self.assertTrue(65.0 <= groove.bpm <= 160.0, groove.bpm)
+                    next_hit += rng.uniform(0.12, 0.9)
+                groove.update(dsp.feed(_frame(hit, 0.05), t), t, voice=False, allowed=True)
+                t += 0.03
+        self.assertFalse(groove.locked)
+        self.assertLess(groove.confidence, 0.4)
 
-    def test_talking_still_blocks_groove(self):
-        groove = Groove()
+    def test_duplicate_frames_do_not_drift_bpm(self):
+        groove, dsp = _track(120.0)
+        locked_bpm = groove.bpm
+        sample = dsp.snapshot()
+        for _ in range(200):  # 同一帧被 50Hz 循环重复喂 200 次
+            groove.update(sample, 12.0, voice=False, allowed=True)
+        self.assertAlmostEqual(groove.bpm, locked_bpm, delta=0.01)
+        self.assertTrue(groove.locked)
+
+    def test_voice_or_pause_fades_out(self):
+        groove, dsp = _track(120.0)
+        sample = dsp.feed(_frame(True), 12.01)
         with contextlib.redirect_stdout(io.StringIO()):
-            _drive(groove, voice=True)
+            groove.update(sample, 12.01, voice=True, allowed=True)
+        self.assertFalse(groove.active)
+        seq = sample.seq
+        paused = Features(seq + 1, 0.0, 0.0, 1.0, True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            groove.update(paused, 14.0, voice=False, allowed=True)
         self.assertFalse(groove.active)
 
-    def test_fallback_pose_keeps_music_alive_without_bpm(self):
-        groove = Groove(enabled=False)
-        self.assertEqual(groove.fallback_pose(1.0, 0.05), (0.0, 0.0, 0.0, 0.0))  # 未开听歌模式
-        groove.enabled = True
-        pitch, yaw, roll, _antenna = groove.fallback_pose(1.0, 0.05)
-        self.assertLessEqual(abs(pitch), math.radians(9.0) + 1e-9)
-        self.assertLessEqual(abs(yaw), math.radians(4.0) + 1e-9)
-        self.assertLessEqual(abs(roll), math.radians(7.0) + 1e-9)
-        self.assertNotEqual((pitch, yaw, roll), (0.0, 0.0, 0.0))
+
+class TransientTest(unittest.TestCase):
+    def test_low_frequency_burst_drives_pitch_and_antenna(self):
+        groove = Groove()
+        groove.active = True
+        quiet = groove.pose_at(0.0, Features(1, 0.03, 0.0, 1.0, False))
+        burst = groove.pose_at(0.0, Features(2, 0.20, 0.6, 1.4, False))
+        self.assertLessEqual(abs(quiet[0]), math.radians(9.0) + 1e-9)
+        self.assertGreater(abs(burst[0]), abs(quiet[0]))
+        self.assertLessEqual(abs(burst[0]), math.radians(9.0) + 1e-9)
+        self.assertGreater(abs(burst[3]), abs(quiet[3]))
+
+    def test_status_lines(self):
+        groove = Groove()
+        self.assertEqual(groove.status_line(Features(1, 0.1, 0.2, 0.8, False)),
+                         "[GROOVE] 瞬态/保底 (conf=0.00, agc=0.80)")
+        groove.locked, groove.bpm, groove.confidence, groove.tension = True, 118.0, 0.62, 1.25
+        self.assertEqual(groove.status_line(Features(2, 0.1, 0.2, 1.25, False)),
+                         "[GROOVE] 锁拍 ~118 BPM (conf=0.62, agc=1.25)")
 
 
 class GrooveMixTest(unittest.TestCase):
-    def test_music_layer_stays_inside_hard_caps(self):
+    def test_music_layer_stays_inside_relaxed_caps(self):
         mixer = MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),
                             GestureOverlay(), BodyCue(), HeadLimiter(), Affect(), seed=3)
         last = (0.0, 0.0)
-        worst = math.radians(999)
         for step in range(80):
             dt = 0.02
-            head, _antennas, _body = mixer.compose(
+            head, _a, _b = mixer.compose(
                 step * dt, dt, step * dt, speaking=False, rms=0.0, face=(1.0, 1.0),
                 gaze_gain=1.0, groove=(math.radians(9), math.radians(6),
                                        math.radians(7), math.radians(30)))
             yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
             self.assertLessEqual(abs(yaw), 6.0 + 1e-6)
-            self.assertLessEqual(abs(pitch), 9.0 + 1e-6)  # 音乐态放宽到 9°
-            worst = min(worst, 28.0 * dt - math.dist(last, (yaw, pitch)))
+            self.assertLessEqual(abs(pitch), 9.0 + 1e-6)
+            self.assertLessEqual(math.dist(last, (yaw, pitch)), 28.0 * dt + 1e-6)
             last = (yaw, pitch)
-        self.assertGreaterEqual(worst, -1e-6)
-        self.assertGreater(last[1], 4.0)  # 确实超出非音乐态 4° 上限
+        self.assertGreater(last[1], 4.0)
 
 
 if __name__ == "__main__":
