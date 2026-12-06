@@ -23,6 +23,9 @@ LOW_BAND = (80.0, 350.0)   # 默认走 Reachy 小麦克风：拓宽低频桶
 BLACKHOLE_BAND = (60.0, 150.0)  # BlackHole 44.1k 独立采音：聚焦底鼓
 MID_BAND = (250.0, 2000.0)
 HIGH_BAND = (2000.0, 6000.0)
+SNARE_ATTACK, SNARE_RELEASE = 0.55, 0.10
+SNARE_BASELINE = 0.02         # 慢基线时间常数（≈1.5s）
+SNARE_RATIO_BASE = 1.6        # 快/慢超过该倍数才算突刺
 SILENT_FLOOR = 0.004          # 绝对静音底线（与音箱音量无关的“真静音”）
 PAUSE_SEC = 1.5               # 静音超过该时长视为暂停（不是退出）
 
@@ -34,6 +37,7 @@ class Features:
     low_flux: float
     tension: float
     paused: bool
+    snare: float = 0.0          # 军鼓瞬态强度 0–1（高频突刺 vs 慢基线）
 
 
 def _band_bins(lo: float, hi: float) -> tuple[int, int]:
@@ -53,6 +57,8 @@ class AudioDsp:
         self._low = _band_bins(*low_band)
         self._prev = np.zeros(FFT_SIZE // 2 + 1)
         self._env = 0.0
+        self._snare_env = 0.0
+        self._snare_base = 0.0
         self._seq = 0
         self._agc: deque[float] = deque(maxlen=AGC_MAX)
         self._last_loud = 0.0
@@ -69,16 +75,24 @@ class AudioDsp:
         windowed = signal[-n:] * self._window[-n:]
         spectrum = np.abs(np.fft.rfft(windowed, n=FFT_SIZE))
         flux = float(np.maximum(0.0, spectrum[self._low[0]:self._low[1]] - self._prev[self._low[0]:self._low[1]]).sum())
+        high = float(np.maximum(0.0, spectrum[_HIGH[0]:_HIGH[1]] - self._prev[_HIGH[0]:_HIGH[1]]).sum())
         self._prev = spectrum
         alpha = ATTACK if flux > self._env else RELEASE
         self._env += alpha * (flux - self._env)
+        snare_alpha = SNARE_ATTACK if high > self._snare_env else SNARE_RELEASE
+        self._snare_env += snare_alpha * (high - self._snare_env)
+        self._snare_base += SNARE_BASELINE * (self._snare_env - self._snare_base)
+        ratio = self._snare_env / max(1e-6, self._snare_base)
+        snare = 0.0
+        if level >= SILENT_FLOOR and ratio > SNARE_RATIO_BASE:
+            snare = min(1.0, (ratio - SNARE_RATIO_BASE) / 3.0)
         self._agc.append(level)
         reference = float(np.percentile(np.asarray(self._agc), 90)) if self._agc else 0.0
         tension = min(2.0, level / max(SILENT_FLOOR, reference))
         if level >= SILENT_FLOOR:
             self._last_loud = now
         self._last = Features(self._seq, level, self._env, tension,
-                              (now - self._last_loud) >= PAUSE_SEC)
+                              (now - self._last_loud) >= PAUSE_SEC, snare)
         return self._last
 
     def configure(self, low_band: tuple[float, float]) -> None:

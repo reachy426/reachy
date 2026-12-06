@@ -12,16 +12,16 @@ from collections import deque
 
 import numpy as np
 
+from config import config
 from motion.audio_dsp import Features
 from motion.beat_math import at as _at
 from motion.beat_math import energy_gain, fold_bpm
 from music.presets import ANTENNA_GRAVITY_OFFSET_DEG, Preset, get
 
 WINDOW_SEC, MIN_SEC, GRID = 8.0, 4.0, 0.03
-MIN_BPM, MAX_BPM = 65.0, 160.0
-CONF_GATE, FALLBACK_BPM = 0.4, 95.0
-AMP_YAW, TRANSIENT_PITCH = math.radians(4.0), math.radians(3.5)
-TRANSIENT_ANTENNA, TRANSIENT_GAIN = math.radians(5.0), 90.0
+MIN_BPM, MAX_BPM, CONF_GATE, FALLBACK_BPM = 65.0, 160.0, 0.4, 95.0
+AMP_YAW, TRANSIENT_PITCH, TRANSIENT_ANTENNA, TRANSIENT_GAIN = (
+    math.radians(4.0), math.radians(3.5), math.radians(5.0), 90.0)
 STATUS_INTERVAL = 2.5
 
 
@@ -42,7 +42,8 @@ class Groove:
         self._printed_at = -1e9
         self.prior_bpm: float | None = None
         self._accent_at = -1e9
-        self._accent_beat = -10**6  # 首次不受“跨 4 拍”限制
+        self._accent_beat = -10**6
+        self._snare_at = -1e9  # 首次不受“跨 4 拍”限制
         self._phase = 0.0
         self._last_peak = -1e9
         self._active_since = 0.0
@@ -76,11 +77,9 @@ class Groove:
         self._estimate(now)
 
     def _pll(self, features: Features, now: float) -> None:
-        """用低频通量峰值把基底正弦锁到真实鼓点（峰值对齐）。"""
-        if self.prior_bpm is None:
-            return
-        period = 60.0 / self.prior_bpm
-        if features.low_flux <= 0.02 or now - self._last_peak <= period * 0.4:
+        """用低频峰值把基底正弦锁到真实鼓点（峰值对齐）。"""
+        period = 60.0 / (self.prior_bpm or 0.0)
+        if not self.prior_bpm or features.low_flux <= 0.02 or now - self._last_peak <= period * 0.4:
             return
         phase = (now + self._phase) % period
         self._phase -= 0.15 * (phase if phase < period / 2 else phase - period)
@@ -131,8 +130,7 @@ class Groove:
                 print(f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM (conf={self.confidence:.2f})", flush=True)
 
     def _fade(self, *, voice: bool, allowed: bool, paused: bool) -> None:
-        self._samples.clear()
-        self._phase = 0.0
+        self._samples.clear(); self._phase = 0.0
         self._active_since = 0.0
         if self.active:
             reason = "暂停" if paused else ("人声" if voice else "非空闲态")
@@ -152,7 +150,7 @@ class Groove:
         amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension)) * macro
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
-        accent_scale = self._accent_scale(t, bpm, style, transient, macro)
+        accent_scale = self._accent_scale(t, bpm, style, transient, macro, features.snare)
         boost = max(0.0, accent_scale - 0.2) * transient  # 重拍额外摆幅
         rad = math.radians
         level = amp * max(0.0, gain)
@@ -174,24 +172,29 @@ class Groove:
                 max(-antenna_cap, min(antenna_cap, left)))
 
     def _accent_scale(self, t: float, bpm: float, style: Preset,
-                      transient: float, macro: float) -> float:
+                      transient: float, macro: float, snare: float = 0.0) -> float:
         """4/4 小节重拍（第 1/3 拍）+ 冷却（≥1.8s 且跨 4 拍）才放大一次。"""
         if style.accent_beats <= 0 or style.low <= 0 or style.accent_gain <= 0:
             return 0.0  # ambient 等：禁用瞬态
         if transient <= 0:
             return 0.2
-        bars = max(1, style.accent_beats)
         beat_index = int((t + self._phase) * bpm / 60.0)
-        on_bar = (beat_index % bars) in style.accent_bar_beats
+        on_bar = (beat_index % max(1, style.accent_beats)) in style.accent_bar_beats
         cooled = (t - self._accent_at) >= max(1.8, style.accent_cooldown_sec)
         if (cooled and on_bar and macro >= style.accent_min_energy
                 and beat_index - self._accent_beat >= 4):
             self._accent_at, self._accent_beat = t, beat_index
             return style.accent_gain
+        # 军鼓：独立突刺，共用冷却/上限，避免 2/4 拍连发
+        snare_ok = (config.music_snare_accent_enabled and snare >= 0.5
+                    and style.low > 0 and style.accent_beats > 0
+                    and t - self._accent_at >= max(1.8, style.accent_cooldown_sec)
+                    and t - self._snare_at >= config.music_snare_cooldown_sec)
+        if snare_ok:
+            self._snare_at = self._accent_at = t
+            return style.accent_gain
         return 0.2
 
     def status_line(self, features: Features) -> str:
-        if self.locked:
-            return (f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM "
-                    f"(conf={self.confidence:.2f}, agc={features.tension:.2f})")
-        return f"[GROOVE] 瞬态/保底 (conf={self.confidence:.2f}, agc={features.tension:.2f})"
+        label = f"锁拍 ~{self.bpm:.0f} BPM" if self.locked else "瞬态/保底"
+        return f"[GROOVE] {label} (conf={self.confidence:.2f}, agc={features.tension:.2f})"
