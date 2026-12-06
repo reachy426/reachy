@@ -13,43 +13,20 @@ from collections import deque
 import numpy as np
 
 from motion.audio_dsp import Features
-from music.presets import Preset, get
-
-
-def fold_bpm(bpm: float | None) -> float | None:
-    """×2 / ÷2 折叠进 [65,160]；无解返回 None。"""
-    if not bpm or bpm <= 0:
-        return None
-    value = float(bpm)
-    for _ in range(4):
-        if value > MAX_BPM:
-            value /= 2.0
-        elif value < MIN_BPM:
-            value *= 2.0
-        else:
-            return value
-    return None
+from motion.beat_math import at as _at
+from motion.beat_math import energy_gain, fold_bpm
+from music.presets import ANTENNA_GRAVITY_OFFSET_DEG, Preset, get
 
 WINDOW_SEC = 8.0
-
-
-def _at(array: np.ndarray, index: float) -> float:
-    """把任意插值下标钳到 [0, len-1]，保证任何缓冲长度下都不越界。"""
-    if array.size == 0:
-        return 0.0
-    return float(array[max(0, min(array.size - 1, round(index)))])
-MIN_SEC = 4.0                 # 冷启动：真实音频不足 4s 时置信度记 0
+MIN_SEC = 4.0
 MIN_BPM, MAX_BPM = 65.0, 160.0
 CONF_GATE = 0.4
 FALLBACK_BPM = 95.0
-GRID = 0.03                   # 30ms 帧网格
-AMP_PITCH = math.radians(9.0)
+GRID = 0.03
 AMP_YAW = math.radians(4.0)
-AMP_ROLL = math.radians(7.0)
-AMP_ANTENNA = math.radians(8.0)
 TRANSIENT_PITCH = math.radians(3.5)
 TRANSIENT_ANTENNA = math.radians(5.0)
-TRANSIENT_GAIN = 90.0         # 通量包络 → 瞬态幅度
+TRANSIENT_GAIN = 90.0
 STATUS_INTERVAL = 2.5
 
 
@@ -69,6 +46,8 @@ class Groove:
         self._printed_bpm = 0.0
         self._printed_at = -1e9
         self.prior_bpm: float | None = None
+        self._accent_at = -1e9
+        self._accent_beat = -1
         self._phase = 0.0
         self._last_peak = -1e9
         self._active_since = 0.0
@@ -169,28 +148,47 @@ class Groove:
 
     def pose_at(self, t: float, features: Features, preset: Preset | str | None = None,
                 *, gain: float = 1.0,
-                pitch_cap: float = 20.0) -> tuple[float, float, float, float]:
+                pitch_cap: float = 20.0) -> tuple[float, float, float, float, float]:
         if not self.active:
-            return 0.0, 0.0, 0.0, 0.0
+            return 0.0, 0.0, 0.0, 0.0, 0.0
         style = preset if isinstance(preset, Preset) else get(preset)
         bpm = self.bpm if self.locked else FALLBACK_BPM
-        amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension))
+        macro = energy_gain(self.tension)  # 主歌 0.4 → 副歌 1.0
+        amp = min(1.0, 0.45 + 0.55 * min(1.0, self.tension)) * macro
         beat = 2 * math.pi * (bpm / 60.0) * (t + self._phase)
         transient = min(1.0, features.low_flux * TRANSIENT_GAIN) if not features.paused else 0.0
+        accent_scale = self._accent_scale(t, bpm, style, transient, macro)
+        rad = math.radians
         level = amp * max(0.0, gain)
-        pitch = (style.pitch * level * math.sin(beat)
-                 + TRANSIENT_PITCH * style.low * transient * gain
-                 + style.offset * level * 0.5)
+        pitch = (rad(style.pitch) * level * math.sin(beat)
+                 + TRANSIENT_PITCH * style.low * transient * gain * accent_scale
+                 + rad(style.pitch_offset) * macro)
         yaw = AMP_YAW * level * math.sin(beat / 2 + math.pi / 2)
-        roll = style.roll * level * math.sin(beat / 4)
-        antenna = (style.antenna * level * math.sin(beat)
-                   + TRANSIENT_ANTENNA * style.low * transient * gain)
-        if style.antenna_flip:
-            antenna = -antenna
-        cap = min(math.radians(20), math.radians(max(1.0, pitch_cap)))
+        roll = rad(style.roll) * level * math.sin(beat / 4) + rad(style.roll_offset) * macro
+        base = rad(style.antenna) * level * math.sin(beat) + rad(ANTENNA_GRAVITY_OFFSET_DEG)
+        shake = TRANSIENT_ANTENNA * style.low * transient * gain * accent_scale
+        cap = min(math.radians(13), math.radians(max(1.0, pitch_cap)))
+        right = base + shake
+        left = base + shake if style.antenna_phase else base - shake
+        antenna_cap = math.radians(30)
         return (max(-cap, min(cap, pitch)), yaw,
-                max(-math.radians(20), min(math.radians(20), roll)),
-                max(-math.radians(30), min(math.radians(30), antenna)))
+                max(-math.radians(9), min(math.radians(9), roll)),
+                max(-antenna_cap, min(antenna_cap, right)),
+                max(-antenna_cap, min(antenna_cap, left)))
+
+    def _accent_scale(self, t: float, bpm: float, style: Preset,
+                      transient: float, macro: float) -> float:
+        """低频瞬态门控：只在重拍 + 冷却结束后放行，否则压到 0.2×。"""
+        if style.accent_beats <= 0 or style.low <= 0 or transient <= 0:
+            return 0.0 if style.accent_beats <= 0 else 0.2
+        beat_index = int((t + self._phase) * bpm / 60.0)
+        cooled = (t - self._accent_at) >= style.accent_cooldown_sec
+        on_beat = beat_index % style.accent_beats == 0
+        loud = macro >= style.accent_min_energy
+        if cooled and on_beat and loud and beat_index != self._accent_beat:
+            self._accent_beat, self._accent_at = beat_index, t
+            return 1.0
+        return 0.2
 
     def status_line(self, features: Features) -> str:
         if self.locked:

@@ -62,6 +62,7 @@ class MusicRuntime:
         self.delay = FeatureDelay(config.music_audio_delay_ms)
         self._prior_track = ""
         self._prior_logged = ""
+        self.pulse = 0.0
 
     def _track_meta(self, playback) -> None:
         if playback is None:
@@ -103,6 +104,7 @@ class MusicRuntime:
             self._prior_track = track_key
             self.delay.reset()
             self._prior_logged = ""
+        self.pulse = 0.0
         folded = fold_bpm(playback.prior_bpm if playback is not None else None)
         if folded is not None and self._prior_logged != track_key:
             self._prior_logged = track_key
@@ -110,6 +112,7 @@ class MusicRuntime:
             print(f"[META] 静态 BPM 锁定：{name} → {folded:.0f} BPM (source=deezer)", flush=True)
         decision = director.tick(playback, features, now, bpm=groove.bpm,
                                  low_ratio=min(1.0, float(features.low_flux) * 20.0) if features else 0.0)
+        self.pulse = decision.pulse
         self._apply_mode(decision, now)
         self._track_meta(playback)
         self._update_mic_music(playback, features, groove, now)
@@ -124,6 +127,8 @@ class MusicRuntime:
             beat = groove.pose_at(t, features, preset, gain=gain * decision.arc,
                                   pitch_cap=7.0 if night else 20.0)
         bpm = estimate_bpm(groove)  # 用最近一次有效估算，冷启动才回退 95
+        if decision.pulse:
+            beat = (beat[0] + math.radians(2.0) * decision.pulse, *beat[1:])
         body = (math.radians(preset.body_yaw) * math.sin(2 * math.pi * (bpm / 60.0) * t)
                 * 0.5 * gain * decision.arc)
         status = ""

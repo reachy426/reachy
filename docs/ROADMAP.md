@@ -64,6 +64,9 @@ VLM_ENABLED=1
 - **克制主动欢迎**（`brain/proactive.py`，`PROACTIVE_GREET_ENABLED=1`）：离开 `PROACTIVE_AWAY_SEC`（默认 600s）→ 人脸重新稳定 1s → 空闲态 → 距上次 ≥ `PROACTIVE_COOLDOWN_SEC`（默认 1800s）才触发一次 `perk`/`nod`；`PROACTIVE_SPEAK=1` 时补一句「回来啦」。日志 `[PROACTIVE] 触发欢迎`。
 - **听歌模式**（Tool `set_music_mode`，或竖掌 `stop` 退出）：开启后 VAD/STT 照常，但歌词片段只打印 `[MUSIC] 忽略歌词片段：…`、不进 LLM、不打断律动；命中「小瑞/大瑞/瑞/停/别动/退出/别唱」才退出并处理该句；`MUSIC_IDLE_EXIT_SEC`（默认 20s）按**音频能量**判定：RMS ≥ `MUSIC_SOUND_FLOOR`（默认 0.006）即续期，间奏/人声段没锁住拍子也不退出，持续安静满时长才退出；其间冻结打盹计时。
 - **音频前端**：`motion/audio_dsp.py` 汉宁窗 + 1024 点 rfft → 低频 60–150Hz 半波整流频谱通量 → 快攻 0.65 / 慢放 0.12 包络；15s 滑动 AGC 给相对张力（脱离绝对音量阈值），`SILENT_FLOOR=0.004` 判真静音，每帧 `seq` 去重。`Groove` 用 8s 归一化自相关估 BPM（65–160，冷启动 4s 内 conf=0，抛物线插值 + 半拍纠正），`conf≥0.4` 锁拍走真实 BPM，低置信用 95 BPM 基底，低频瞬态直接叠加点头/天线。
+- **音乐态收敛**：常规限幅 pitch 11° / roll 9° / yaw 12° / 26°/s（单次重拍脉冲可短时 13°），保留 `|head_yaw-body_yaw| ≤ 60°` 颈部保护；非音乐态与打盹不变。
+- **大动作门控**：低频瞬态按预设 `accent_beats`（4 或 8 拍）对齐小节重拍，触发后进入 `accent_cooldown_sec`（2.5–3.5s）冷却，冷却期内瞬态压到 0.2× 只留基底正弦；15s AGC 张力按 `ENERGY_VERSE=0.4 → ENERGY_CHORUS=1.0` 映射整体动幅（主歌克制、副歌展开）。
+- **预设细节**：新增 `pitch_offset/roll_offset/head_lag/antenna_phase/accent_cooldown_sec/accent_beats/accent_min_energy` 与 `ANTENNA_GRAVITY_OFFSET_DEG=10°`；funk 反相天线+每 4 拍轻脉冲、edm 仅高张力（≥0.8）重拍、rock −3° 微仰角+每 8 拍、hiphop +3° 歪头+慢半拍、indie 中频柔和低瞬态、ambient 禁用瞬态。
 - **律动表现**：音乐态头部幅度放宽到 pitch 9° / roll 7°，角速度上限 28°/s（非音乐态仍 6°/4°/12°/s）；每 2.5s 打印 `[GROOVE] 锁拍 ~N BPM (conf=…, agc=…)` 或 `[GROOVE] 瞬态/保底 (conf=…, agc=…)`。静音 >1.5s 只淡出回呼吸（保留听歌模式），复声立即恢复，满 `MUSIC_IDLE_EXIT_SEC` 才退出。`motion_loop` 落后超过 3 帧直接对齐当前时刻，不追帧。
 - **律动收紧**：有效 BPM 限定 65–160，并要求相邻节拍间隔变异系数 ≤0.30（对输入 RMS 做一阶低通聚焦鼓点低频，兼容带人声/混响的外放），65–160 之外的人声顿挫（实测 175–233 BPM）与非稳定脉冲不再误触；听歌模式未锁出 BPM 时用 ~95 BPM 低幅保底轻晃；VAD 正在收音或打盹态（非听歌模式）时不更新律动。
 - **TTS 口音稳定**：混说文本 `TTS_MIXED_LANGUAGE` 默认 `Chinese`（不再 `Auto` 漂移）；无标签的 2–4 字短句在送 0.6B 模型前先合并到下一句。

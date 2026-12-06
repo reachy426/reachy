@@ -11,24 +11,37 @@ class Preset:
     sway_hz: float          # 基底正弦频率（相对节拍的慢摆）
     pitch: float            # 基底点头幅度（度）
     roll: float             # 基底侧倾幅度（度）
-    offset: float           # 头部俯仰偏置（度，正=低头）
+    pitch_offset: float     # 俯仰姿态偏置（度，正=低头）
+    roll_offset: float      # 侧倾姿态偏置（度）
     low: float              # 低频（鼓点）增益
     mid: float              # 中频（人声/旋律）增益
     high: float             # 高频（镲片）增益
     body_yaw: float         # 机身随拍摆幅（度）
     head_lag: float         # 头部相对机身的滞后追随系数 0~1
     antenna: float          # 天线幅度（度）
-    antenna_flip: bool = False  # True=双天线反相（funk 甩头）
+    antenna_phase: bool = True   # True=双天线同相；False=反相
+    accent_cooldown_sec: float = 3.0  # 大动作冷却
+    accent_beats: int = 4        # 每几拍允许一次重拍（0=禁用）
+    accent_min_energy: float = 0.4  # 低于该张力不放大动作
+
+ANTENNA_GRAVITY_OFFSET_DEG = 10.0  # 天线基准重力偏置
 
 
 PRESETS: dict[str, Preset] = {
-    # sway, pitch, roll, offset, low, mid, high, body, lag, antenna, flip
-    "funk": Preset(0.42, 6.5, 8.0, 0.0, 1.35, 1.00, 0.80, 8.0, 0.60, 14.0, True),
-    "edm": Preset(0.55, 9.0, 3.0, 0.0, 1.70, 0.60, 1.10, 6.0, 0.50, 16.0),
-    "rock": Preset(0.36, 7.0, 6.0, -2.0, 1.20, 1.15, 1.00, 5.0, 0.75, 12.0),
-    "hiphop": Preset(0.30, 10.0, 2.0, 3.0, 1.80, 0.70, 0.45, 4.0, 0.35, 8.0),
-    "indie": Preset(0.26, 5.0, 4.5, 0.5, 0.90, 1.10, 0.60, 4.0, 0.65, 7.0),
-    "ambient": Preset(0.16, 2.5, 2.0, 0.0, 0.50, 0.60, 0.30, 1.5, 0.30, 4.0),
+    # sway, pitch, roll, pitch_off, roll_off, low, mid, high, body, lag, antenna,
+    # phase, cooldown, beats, min_energy
+    "funk": Preset(0.42, 5.0, 8.0, 0.0, 0.0, 1.25, 1.00, 0.80, 8.0, 0.60, 12.0,
+                   False, 2.5, 4, 0.4),
+    "edm": Preset(0.55, 9.0, 3.0, 0.0, 0.0, 1.45, 0.60, 1.10, 6.0, 0.50, 14.0,
+                  True, 3.0, 4, 0.8),   # 仅副歌高张力才重拍
+    "rock": Preset(0.36, 6.5, 6.0, -3.0, 0.0, 1.15, 1.15, 1.00, 5.0, 0.75, 11.0,
+                   True, 3.5, 8, 0.4),
+    "hiphop": Preset(0.30, 8.5, 2.5, 2.0, 3.0, 1.40, 0.70, 0.45, 4.0, 0.35, 8.0,
+                     True, 2.5, 4, 0.4),
+    "indie": Preset(0.26, 4.5, 4.0, 0.5, 0.0, 0.35, 1.15, 0.50, 4.0, 0.65, 7.0,
+                    True, 3.0, 4, 0.6),
+    "ambient": Preset(0.16, 2.5, 2.0, 0.0, 0.0, 0.0, 0.60, 0.25, 1.5, 0.30, 4.0,
+                      True, 99.0, 0, 2.0),  # 禁用瞬态脉冲
 }
 DEFAULT_PRESET = "indie"
 ORDER = ("funk", "edm", "rock", "hiphop", "indie", "ambient")

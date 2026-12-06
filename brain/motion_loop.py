@@ -101,7 +101,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             head, antennas, body = fsm.mixer.compose(
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
                 face=face, gaze_gain=gain,
-                groove=beat if (idle and (music.enabled or engine.mic_music)) else None)
+                groove=beat if (idle and (music.enabled or engine.mic_music)) else None,
+                music_pulse=getattr(engine, "pulse", 0.0) > 0.5)
             body = body + (body_extra if (music.enabled or engine.mic_music) else 0.0)
             _yaw, body = clamp_neck(_head_yaw(head), body)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)

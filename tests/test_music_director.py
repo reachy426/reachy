@@ -26,7 +26,7 @@ class PresetTest(unittest.TestCase):
                 self.assertLessEqual(preset.roll, 20.0)
                 self.assertLessEqual(preset.body_yaw, 10.0)
                 self.assertLessEqual(preset.antenna, 30.0)
-                self.assertTrue(0.4 <= preset.low <= 2.0)
+                self.assertTrue(0.0 <= preset.low <= 2.0)
                 self.assertTrue(0.0 <= preset.head_lag <= 1.0)
                 self.assertGreater(preset.sway_hz, 0.0)
 

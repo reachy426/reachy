@@ -27,10 +27,11 @@ _SACCADE_DEG = 2.0                    # 视线微扫幅度（相对 L0 基准，
 _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
 _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
-_MUSIC_PITCH_CAP = math.radians(20.0)  # 音乐律动态允许明显点头
-_MUSIC_ROLL_CAP = math.radians(20.0)
-_MUSIC_YAW_CAP = math.radians(15.0)
-_MUSIC_RATE = math.radians(45.0)       # 音乐律动态放宽角速度，非音乐态仍 12°/s
+_MUSIC_PITCH_CAP = math.radians(11.0)  # 桌面伴侣区间：点头不超过 11°
+_MUSIC_PULSE_PITCH_CAP = math.radians(13.0)  # 单次重拍脉冲可短时触及 13°
+_MUSIC_ROLL_CAP = math.radians(9.0)
+_MUSIC_YAW_CAP = math.radians(12.0)
+_MUSIC_RATE = math.radians(26.0)       # 音乐态角速度，非音乐态仍 12°/s
 
 
 class MotionMixer:
@@ -64,14 +65,16 @@ class MotionMixer:
 
     def compose(self, now: float, dt: float, t: float, *, speaking: bool, rms: float,
                 face, gaze_gain: float,
-                groove: tuple[float, float, float, float] | None = None):
+                groove: tuple[float, ...] | None = None, music_pulse: bool = False):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
         music = groove is not None and any(abs(v) > 1e-6 for v in groove)
         if music:  # 音乐律动层：允许更大的点头/侧摆
-            pitch, yaw, roll, antenna = groove
+            pitch, yaw, roll = groove[0], groove[1], groove[2]
+            right = groove[3]
+            left = groove[4] if len(groove) > 4 else groove[3]
             head = head @ create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
-            antennas = [clamp_sym(a + antenna, ANTENNA_LIMIT) for a in antennas]
+            antennas = [clamp_sym(a + b, ANTENNA_LIMIT) for a, b in zip(antennas, (right, left))]
         if speaking:
             talk_head, talk_antennas = self.talking.pose_at(t, rms)   # L2 说话层
             head = head @ talk_head
@@ -87,7 +90,8 @@ class MotionMixer:
             return (self.limiter.apply(head, dt, pitch_cap=_DOZE_PITCH_CAP), antennas,
                     self.body.update(now, dt))
         if music:
-            return (self.limiter.apply(head, dt, pitch_cap=_MUSIC_PITCH_CAP,
+            pitch_cap = _MUSIC_PULSE_PITCH_CAP if music_pulse else _MUSIC_PITCH_CAP
+            return (self.limiter.apply(head, dt, pitch_cap=pitch_cap,
                                       yaw_cap=_MUSIC_YAW_CAP, roll_cap=_MUSIC_ROLL_CAP,
                                       rate=_MUSIC_RATE),
                     antennas, self.body.update(now, dt))

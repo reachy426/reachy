@@ -152,12 +152,13 @@ class PresetExpressionTest(unittest.TestCase):
             with self.subTest(preset=name):
                 preset = style_for(name, 100)
                 for t in (0.0, 0.4, 1.1):
-                    pitch, yaw, roll, antenna = groove.pose_at(t, features, preset,
-                                                               gain=volume_gain(100) * 1.0)
-                    self.assertLessEqual(abs(pitch), math.radians(20) + 1e-9)
+                    pitch, yaw, roll, right, left = groove.pose_at(
+                        t, features, preset, gain=volume_gain(100))
+                    self.assertLessEqual(abs(pitch), math.radians(13) + 1e-9)
                     self.assertLessEqual(abs(yaw), math.radians(20) + 1e-9)
-                    self.assertLessEqual(abs(roll), math.radians(20) + 1e-9)
-                    self.assertLessEqual(abs(antenna), math.radians(30) + 1e-9)
+                    self.assertLessEqual(abs(roll), math.radians(9) + 1e-9)
+                    self.assertLessEqual(abs(right), math.radians(30) + 1e-9)
+                    self.assertLessEqual(abs(left), math.radians(30) + 1e-9)
                     head, body = clamp_neck(math.radians(20), math.radians(preset.body_yaw))
                     self.assertLessEqual(abs(math.degrees(head) - math.degrees(body)),
                                          NECK_LIMIT + 1e-9)
@@ -165,11 +166,13 @@ class PresetExpressionTest(unittest.TestCase):
     def test_presets_are_physically_distinct(self):
         self.assertGreater(PRESETS["funk"].roll, PRESETS["hiphop"].roll)
         self.assertGreater(PRESETS["edm"].low, PRESETS["ambient"].low)
-        self.assertLess(PRESETS["rock"].offset, 0.0)  # 微仰角
-        self.assertGreater(PRESETS["hiphop"].offset, 0.0)
+        self.assertLess(PRESETS["rock"].pitch_offset, 0.0)  # 微仰角
+        self.assertGreater(PRESETS["hiphop"].pitch_offset, 0.0)
+        self.assertGreater(PRESETS["hiphop"].roll_offset, 0.0)  # 微歪头
         self.assertLess(PRESETS["ambient"].sway_hz, PRESETS["edm"].sway_hz)
-        self.assertTrue(PRESETS["funk"].antenna_flip)
-        self.assertFalse(PRESETS["indie"].antenna_flip)
+        self.assertFalse(PRESETS["funk"].antenna_phase)  # 反相
+        self.assertTrue(PRESETS["indie"].antenna_phase)
+        self.assertEqual(PRESETS["ambient"].accent_beats, 0)  # 禁用瞬态
 
 
 class StatusVolumeTest(unittest.TestCase):
