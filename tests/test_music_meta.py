@@ -1,4 +1,4 @@
-"""元数据链路：AppleScript 解析、Failover 退避、403 跳过、Worker 不阻塞。"""
+"""元数据链路：AppleScript 解析、Failover 退避、Worker 不阻塞。"""
 import contextlib
 import io
 import shutil
@@ -10,7 +10,6 @@ from unittest import mock
 
 from music.applescript import SCRIPT, AppleScriptSource, parse_applescript
 from music.metadata import FailoverSource, Playback, PlaybackWorker, SpotifySource
-from music.spotify import RetryAfter, SpotifyWebApi
 
 
 class AppleScriptParseTest(unittest.TestCase):
@@ -103,7 +102,8 @@ class SpotifyConnectedLogTest(unittest.TestCase):
                "album": "Album", "track_id": "t1", "kind": "track"}
         api = mock.Mock()
         api.currently_playing.return_value = raw
-        api.artist_genres.return_value = ["funk"]
+        api.genre_rows.return_value = {"a1": ["funk"]}
+        raw["artists"] = [{"id": "a1", "name": "Artist"}]
         from music.metadata import SpotifySource
 
         source = SpotifySource(api)
@@ -179,29 +179,6 @@ class WorkerTest(unittest.TestCase):
         worker.stop()
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertFalse(worker._thread and worker._thread.is_alive())
-
-
-class _ArtistApi(SpotifyWebApi):
-    def __init__(self):
-        super().__init__("client")
-        self.calls = 0
-
-    def _get(self, path, params=None, *, allow_401=True):
-        self.calls += 1
-        raise PermissionError(path)
-
-
-class Spotify403Test(unittest.TestCase):
-    def test_403_caches_and_skips_artist_permanently(self):
-        api = _ArtistApi()
-        self.assertEqual(api.artist_genres("artist-1"), [])
-        self.assertIn("artist-1", api.genres_403)
-        self.assertEqual(api.artist_genres("artist-1"), [])
-        self.assertEqual(api.calls, 1)  # 第二次直接跳过
-
-    def test_retry_after_carries_delay(self):
-        error = RetryAfter(7.0)
-        self.assertAlmostEqual(error.seconds, 7.0)
 
 
 class AppleScriptSourceTest(unittest.TestCase):

@@ -15,8 +15,7 @@ from pathlib import Path
 
 TOKEN_PATH = Path(os.path.expanduser(os.getenv("SPOTIFY_TOKEN_PATH", "~/.reachy-mini/spotify.json")))
 REDIRECT = "http://127.0.0.1:8888/callback"
-SCOPES = ("user-read-playback-state user-read-currently-playing "
-          "user-modify-playback-state")
+SCOPES = ("user-read-playback-state user-read-currently-playing user-modify-playback-state")
 TIMEOUT = 3.0
 AUTH = "https://accounts.spotify.com"
 API = "https://api.spotify.com/v1"
@@ -49,7 +48,8 @@ def authorize_url(client_id: str, challenge: str, state: str) -> str:
 
 def _post_form(url: str, form: dict) -> dict:
     body = urllib.parse.urlencode(form).encode()
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    request = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return json.loads(response.read().decode() or "{}")
 
@@ -87,8 +87,6 @@ class SpotifyWebApi:
     def __init__(self, client_id: str) -> None:
         self.client_id = client_id
         self._token = load_token()
-        self.genres_403: set[str] = set()
-        self._genre_cache: dict[str, tuple[float, list[str]]] = {}
 
     def _expired(self) -> bool:
         obtained = float(self._token.get("obtained") or 0.0)
@@ -116,7 +114,8 @@ class SpotifyWebApi:
         headers = {"Authorization": f"Bearer {self._ensure_token()}"}
         if data is not None:
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        request = urllib.request.Request(url, data=data, headers=headers,
+                                         method=method)
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 raw = response.read().decode()
@@ -134,8 +133,8 @@ class SpotifyWebApi:
                 raise PermissionError(path) from exc
             raise SpotifyError(f"HTTP {exc.code}") from exc
 
-    def _get(self, path: str, params: dict | None = None, *, allow_401: bool = True) -> dict:
-        return self._call("GET", path, params=params, allow_401=allow_401)[1]
+    def _get(self, path: str, params: dict | None = None) -> dict:
+        return self._call("GET", path, params=params)[1]
 
     def currently_playing(self) -> dict | None:
         payload = self._get("/me/player")
@@ -143,37 +142,54 @@ class SpotifyWebApi:
         if not item:
             return None
         artists = item.get("artists") or [{}]
+        show = item.get("show") or {}
         kind = str(item.get("type") or "track").lower()
-        if kind not in ("track", "episode"):
-            kind = "track"
         # Spotify 的广告在 /me/player 里通常 item 为空、is_playing 仍为 True
         device = payload.get("device") or {}
         return {"is_playing": bool(payload.get("is_playing")),
                 "track_id": item.get("id") or "",
-                "name": item.get("name") or item.get("show", {}).get("name", "") or "",
-                "artist": artists[0].get("name") or item.get("show", {}).get("publisher", "") or "",
-                "album": (item.get("album") or {}).get("name") or (item.get("show") or {}).get("name", "") or "",
-                "artist_id": artists[0].get("id") or "",
-                "kind": "ad" if payload.get("currently_playing_type") == "ad" else kind,
+                "name": item.get("name") or show.get("name", "") or "",
+                "artist": artists[0].get("name") or show.get("publisher", "") or "",
+                "album": (item.get("album") or {}).get("name") or show.get("name", "") or "",
+                "artist_id": str(artists[0].get("id") or "").rsplit(":", 1)[-1],
+                "artists": tuple((str(a.get("id") or "").rsplit(":", 1)[-1],
+                                  str(a.get("name") or ""))
+                                 for a in artists if a.get("name")),
+                "kind": "ad" if payload.get("currently_playing_type") == "ad" else (
+                    kind if kind in ("track", "episode") else "track"),
                 "volume": payload.get("device", {}).get("volume_percent"),
                 "progress_ms": int(payload.get("progress_ms") or 0),
                 "duration_ms": int(item.get("duration_ms") or 0),
                 "device_type": device.get("type") or ""}
 
-    def artist_genres(self, artist_id: str) -> list[str]:
-        if not artist_id or artist_id in self.genres_403:
-            return []
-        cached = self._genre_cache.get(artist_id)
-        if cached and time.time() - cached[0] < 3600:
-            return list(cached[1])
+    def genre_rows(self, artist_ids: list[str]) -> dict[str, list[str]]:
+        """批量 GET /v1/artists?ids=：一次拿全部合作艺人的原生 genres。"""
+        ids = [i for i in artist_ids if i][:50]
+        if not ids:
+            return {}
         try:
-            payload = self._get(f"/artists/{artist_id}")
+            payload = self._call("GET", "/artists", params={"ids": ",".join(ids)},
+                                 allow_404=True)[1]
         except PermissionError:
-            self.genres_403.add(artist_id)  # 403 永久跳过，改走 DSP 兜底
+            return {}
+        return {str(row["id"]): [str(g) for g in row.get("genres") or []]
+                for row in payload.get("artists") or [] if row.get("id")}
+
+    def search_genres(self, name: str, artist_id: str = "") -> list[str]:
+        """同源兜底：GET /v1/search?type=artist，按名字或 ID 精确认领。"""
+        if not name:
             return []
-        genres = [str(g) for g in payload.get("genres") or []]
-        self._genre_cache[artist_id] = (time.time(), genres)
-        return list(genres)
+        try:
+            payload = self._get("/search", {"q": f'artist:"{name}"',
+                                            "type": "artist", "limit": 3})
+        except (SpotifyError, PermissionError, OSError):
+            return []
+        for row in (payload.get("artists") or {}).get("items") or []:
+            same_id = artist_id and str(row.get("id") or "") == artist_id
+            same_name = str(row.get("name") or "").casefold() == name.casefold()
+            if same_id or same_name:
+                return [str(g) for g in row.get("genres") or []]
+        return []
 
 
 if __name__ == "__main__":

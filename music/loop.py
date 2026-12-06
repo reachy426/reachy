@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from brain.music import music
 from config import config
+from motion.drum_profiles import profile_for
 from motion.groove import fold_bpm
 from music.bpm_lookup import lookup as deezer_bpm
 from music.delay import FeatureDelay
@@ -52,7 +53,9 @@ def format_status(preset: str, track: str, bpm: float, groove, features,
 class MusicRuntime:
     """持有后台 worker + 导演；每 tick 输出 (律动偏移, 机身附加角, 状态行)。"""
 
-    def __init__(self) -> None:
+    def __init__(self, dsp=None) -> None:
+        self.dsp = dsp                        # AudioDsp：切歌时热切换混音模板
+        self._dsp_key = ""
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
         if api is None:
             print("[META] 未配置 SPOTIFY_CLIENT_ID：Spotify 控制降级 AppleScript；"
@@ -71,6 +74,14 @@ class MusicRuntime:
         self._prior_track = ""
         self._prior_logged = ""
         self.pulse = 0.0
+
+    def _apply_template(self, preset: str) -> None:
+        """曲风变化时热切换 8 大混音母类模板（干扰切除 + 鼓件门限/死区）。"""
+        if self.dsp is None or preset == self._dsp_key:
+            return
+        self._dsp_key = preset
+        self.dsp.set_genre(preset)
+        print(f"[MIX] 混音模板={profile_for(preset).name} (预设={preset})", flush=True)
 
     def _beat_log(self, features, now: float) -> None:
         """[BEAT] 四路鼓点触发与强度，150ms 节流，便于实机核对分离效果。"""
@@ -150,6 +161,7 @@ class MusicRuntime:
         if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
             self.worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
         self.preset_name = decision.preset
+        self._apply_template(decision.preset)
         volume = playback.volume if playback is not None else None
         gain = volume_gain(volume)
         night = is_night(volume)

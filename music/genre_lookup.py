@@ -121,6 +121,15 @@ def lookup(artist: str, name: str, *, opener=urllib.request.urlopen) -> tuple[st
     if local := fallback(artist):
         _CACHE[key] = local
         return local
+    tags = musicbrainz(artist, name, opener=opener)
+    _CACHE[key] = tags
+    return tags
+
+
+def musicbrainz(artist: str, name: str, *, opener=urllib.request.urlopen) -> tuple[str, ...]:
+    """只查 MusicBrainz（不含本地词典），供 Spotify 原生空结果时兜底。"""
+    if not artist or not name:
+        return ()
     tags: list[str] = []
     try:
         query = urllib.parse.urlencode({
@@ -140,9 +149,7 @@ def lookup(artist: str, name: str, *, opener=urllib.request.urlopen) -> tuple[st
                     tags.append(value)
     except Exception:  # noqa: BLE001 — 网络/解析失败一律回退空标签
         tags = []
-    result = tuple(tags)
-    _CACHE[key] = result
-    return result
+    return tuple(tags)
 
 
 def clear_cache() -> None:

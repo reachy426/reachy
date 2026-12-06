@@ -21,13 +21,16 @@ class _Api(SpotifyWebApi):
         self.playing_type = playing_type
         self.calls = []
 
-    def _get(self, path, params=None, *, allow_401=True):
+    def _call(self, method, path, *, params=None, body=None, allow_401=True,
+              allow_404=False):
         self.calls.append(path)
-        data = dict(self.payload, currently_playing_type=self.playing_type)
-        return data
+        return 200, dict(self.payload, currently_playing_type=self.playing_type)
 
-    def artist_genres(self, artist_id):
-        return ["funk"]
+    def genre_rows(self, artist_ids):
+        return {artist_id: ["funk"] for artist_id in artist_ids}
+
+    def search_genres(self, name, artist_id=""):
+        return []
 
 
 def _payload(item_type="track", volume=70):

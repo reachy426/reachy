@@ -49,7 +49,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     groove = Groove(config.music_groove_enabled,
                     conf_gate=0.25 if not config.music_audio_device else 0.4)
     hits, jitter = HitHold(), Jitter()
-    engine = MusicRuntime()
+    engine = MusicRuntime(getattr(fsm, "dsp", None))
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
     t0 = last = time.monotonic()

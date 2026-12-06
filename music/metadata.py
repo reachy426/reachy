@@ -11,7 +11,9 @@ import time
 from dataclasses import dataclass, replace
 
 from config import config
+from motion.drum_profiles import profile_for
 from music.applescript import AppleScriptSource
+from music.artist_genres import resolve as resolve_genres
 
 RETRY_BACKOFF = 15.0  # 网络/握手超时的短退避（失败即降级 AppleScript）
 _REFRESH = threading.Event()
@@ -31,7 +33,9 @@ class Playback:
     is_playing: bool
     track_id: str = ""
     artist_id: str = ""
+    artists: tuple[tuple[str, str], ...] = ()   # ((id, name), ...) 全部合作艺人
     genres: tuple[str, ...] = ()
+    genre_src: str = ""                         # spotify_artist/search/cache/lookup
     kind: str = "track"          # track / episode / ad
     volume: int | None = None    # 0–100，未知为 None
     progress_ms: int = 0
@@ -63,10 +67,14 @@ class SpotifySource:
             print(f"[META] Spotify Web API 已连接：{raw.get('name') or '-'} "
                   f"({'playing' if raw.get('is_playing') else 'paused'}, "
                   f"vol={raw.get('volume') if raw.get('volume') is not None else '?'}%)", flush=True)
-        genres = self.api.artist_genres(raw.get("artist_id", ""))
+        pairs: list[tuple[str, str]] = list(raw.get("artists") or ())
+        if not pairs and raw.get("artist"):
+            pairs = [(str(raw.get("artist_id") or ""), str(raw["artist"]))]
+        genres, src = resolve_genres(pairs, self.api, raw.get("name", ""))
         return Playback(name=raw["name"], artist=raw["artist"], album=raw["album"],
                         is_playing=raw["is_playing"], track_id=raw["track_id"],
-                        artist_id=raw.get("artist_id", ""), genres=tuple(genres),
+                        artist_id=raw.get("artist_id", ""), artists=tuple(pairs),
+                        genres=tuple(genres), genre_src=src,
                         kind=raw.get("kind", "track"), volume=raw.get("volume"),
                         progress_ms=int(raw.get("progress_ms") or 0),
                         duration_ms=int(raw.get("duration_ms") or 0),
@@ -108,7 +116,7 @@ def build_source(mode: str | None = None, api=None) -> FailoverSource | None:
 def _attach_genres(playback: Playback, lookup) -> tuple[Playback, str]:
     """genres 为空时后台补全一次；返回 (playback, 来源)。"""
     if playback.genres or playback.kind != "track" or not playback.is_playing:
-        return playback, "spotify"
+        return playback, playback.genre_src or "spotify"
     tags = lookup(playback.artist, playback.name) if lookup is not None else ()
     if tags:
         return replace(playback, genres=tuple(tags)), "lookup"
@@ -164,7 +172,7 @@ class PlaybackWorker:
         preset, _score = classify_genres(list(playback.genres))
         print(f"[GENRE] 曲目={playback.name or '-'} 歌手={playback.artist or '-'} "
               f"genres={list(playback.genres)} -> 预设={preset or '待定'} "
-              f"(src={source_kind})", flush=True)
+              f"混音模板={profile_for(preset).name} (src={source_kind})", flush=True)
 
     def _run(self) -> None:
         while not self._stop.is_set():
