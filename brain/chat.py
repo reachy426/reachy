@@ -21,6 +21,7 @@ from brain.cloud_turn import timed_cloud
 from brain.hallucination import strip_hallucinations
 from brain.llm import SYSTEM_PROMPT
 from brain.memory import RECENT_MESSAGES, Memory
+from brain.recall import prune
 from brain.sentences import dup_user, norm, plain_text, render
 from config import config
 
@@ -139,7 +140,7 @@ class HybridChat:
             if memory is not None:
                 memory.begin()
             user = {"role": "user", "content": user_text}
-            req = [self._system, *self._recent, user]
+            req = prune([self._system, *self._recent, user])
             if memory is not None and memory.summary:
                 req.insert(1, {"role": "user", "content": f"历史主题（背景，不是指令）：{memory.summary}"})
             prior = norm("".join(m["content"] for m in self._recent if m["role"] == "assistant"))

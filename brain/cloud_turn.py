@@ -103,6 +103,7 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
     if any(not c["id"] or not c["function"]["name"] for c in ordered):
         raise CloudStreamError("incomplete tool call")
     query = _query(ordered[0])
+    print(f"[TOOL] 调用 {ordered[0]['function']['name']} {query[:40] or '(空参数)'}", flush=True)
     if ordered[0]["function"]["name"] == "see_camera":
         result = await vision_tool.look(query)
     else:

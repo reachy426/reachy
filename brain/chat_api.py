@@ -172,6 +172,9 @@ def make_chat():
     cloud = CloudClient(key, search=Search.from_env() if config.web_search_enabled else None) if (
         key and config.llm_mode != "local"
     ) else None
+    if cloud is not None:
+        print(f"[CLOUD] model={cloud.model} "
+              f"tools={[tool['function']['name'] for tool in cloud.tools()]}", flush=True)
     return HybridChat(
         mode=config.llm_mode, cloud=cloud,
         local=LocalClient(config.llm_base_url, config.llm_model),
