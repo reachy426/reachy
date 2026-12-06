@@ -1,9 +1,6 @@
-"""scripts/eval_drums.py — 离线鼓件评测（v2.0 §7 验收口径）。
+"""scripts/eval_drums.py — 离线鼓件评测：F1@±30ms、FP、逐类 velocity r、延迟、Stewart。
 
-默认用 numpy 合成 8 大母类的鼓组 stem（真值已知、零依赖、可进 CI）：
-  python scripts/eval_drums.py                 # 合成集
-  python scripts/eval_drums.py --stems DIR     # 真实分轨：DIR/<母类>/<鼓件>.wav 或任意 wav + 同名 .txt 标注
-指标：F1@±30ms、误报率、velocity Pearson r、平均延迟、Stewart 违例次数。
+  python scripts/eval_drums.py --stems DIR --genre edm [--no-backing] [--json]
 """
 from __future__ import annotations
 
@@ -39,13 +36,12 @@ def _read_wav(path: Path) -> np.ndarray:
     data = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
     if channels > 1:
         data = data.reshape(-1, channels).mean(axis=1)
-    if rate != RATE:  # 线性重采样到 16k，保持与 DSP 一致的 10ms 帧
-        n_out = max(1, int(data.size * RATE / rate))
-        data = np.interp(np.arange(n_out), np.arange(data.size) * rate / RATE, data)
+    if rate != RATE:  # 线性重采样到 16k：xp 是源采样位置（秒×16k），不是 rate/RATE
+        n_out = max(1, round(data.size * RATE / rate))
+        data = np.interp(np.arange(n_out) * rate / RATE, np.arange(data.size), data)
     return data.astype(np.float32)
 
-
-def _load_stem_dir(folder: Path):
+def _load_stem_dir(folder: Path, *, backing: bool = True):
     """真实分轨：<鼓件>.wav 混音 + 可选 backing.wav 干扰 + 可选 drums.mid 真值。
 
     真值优先级：drums.mid（GM 映射，精确）> <鼓件>.txt（手工标注）。
@@ -54,13 +50,16 @@ def _load_stem_dir(folder: Path):
     tracks = [_read_wav(folder / f"{cls}.wav") for cls in CLASSES if (folder / f"{cls}.wav").exists()]
     if not tracks:
         raise SystemExit(f"{folder} 里没有找到 <鼓件>.wav")
-    backing = folder / "backing.wav"
-    if backing.exists():
-        tracks.append(_read_wav(backing) * 1.0)   # 干扰轨：与鼓同响度进入 DSP
+    extra = folder / "backing.wav"
+    if backing and extra.exists():
+        tracks.append(_read_wav(extra))            # 干扰轨：与鼓同响度进入 DSP
     size = max(track.size for track in tracks)
     pcm = np.zeros(size, dtype=np.float32)
     for track in tracks:
         pcm[:track.size] += track
+    peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+    if peak > 0.98:                                 # 统一缩放到安全余量，不硬裁剪
+        pcm = pcm * (0.95 / peak)
     truth: dict[tuple[str, float], float] = {}
     midi = folder / "drums.mid"
     if midi.exists():
@@ -78,8 +77,9 @@ def _load_stem_dir(folder: Path):
     return pcm, truth, 120.0
 
 
-def detect(pcm, bpm: float = 120.0):
+def detect(pcm, bpm: float = 120.0, genre: str = "pop"):
     engine = DrumEngine(RATE)
+    engine.set_genre(genre)
     engine.bpm = bpm
     fps = RATE / FRAME
     hits: list[tuple[str, float, float]] = []
@@ -89,7 +89,6 @@ def detect(pcm, bpm: float = 120.0):
         for event in feats.events:
             hits.append((event.drum_class, event.t, event.velocity))
     return hits
-
 
 def _match(hits, truth, cls: str):
     """单类 1-to-1 最优匹配：按时间差全局升序配对（与同类真值独立，互不影响）。"""
@@ -118,8 +117,8 @@ def _match(hits, truth, cls: str):
     return f1, precision, recall, latency, pairs
 
 
-def evaluate(pcm, truth, bpm: float = 120.0) -> dict:
-    hits = detect(pcm, bpm)
+def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
+    hits = detect(pcm, bpm, genre)
     report: dict[str, dict] = {}
     pairs: list[tuple[float, float]] = []
     per_class_pairs: dict[str, list[tuple[float, float]]] = {c: [] for c in CLASSES}
@@ -170,10 +169,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stems", type=Path, help="真实分轨目录（<鼓件>.wav + .txt）")
     parser.add_argument("--no-gate", action="store_true", help="不按验收线返回非零")
+    parser.add_argument("--genre", default="pop", help="混音母类（edm/rock/…），默认 pop")
+    parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav 干扰轨")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    pcm, truth, bpm = _load_stem_dir(args.stems) if args.stems else synth()
-    report = evaluate(pcm, truth, bpm)
+    if args.stems:
+        pcm, truth, bpm = _load_stem_dir(args.stems, backing=not args.no_backing)
+    else:
+        pcm, truth, bpm = synth()
+    report = evaluate(pcm, truth, bpm, genre=args.genre)
     report["stewart_violations"] = stewart_violations()
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -1,4 +1,4 @@
-"""L4 软证据分类 v3：频段 dB 余量判身份、起音形状门、模板加分、分数有界。"""
+"""L4 软证据分类 v4：起音帧能量增量占比判身份、dB 存在性门、模板加分。"""
 import unittest
 
 from motion.drum_classify import (
@@ -22,9 +22,19 @@ def _db(**bumps: float) -> tuple[float, ...]:
     return tuple(values)
 
 
-def _score(db, *, strengths=(1.0,) * 12, sfm_hi=0.6, **kwargs):
+def _delta(**bumps: float) -> tuple[float, ...]:
+    from motion.spectral import IDX
+
+    values = [0.0] * 12
+    for name, value in bumps.items():
+        values[IDX[name]] = value
+    return tuple(values)
+
+
+def _score(db, delta=ZERO, *, strengths=(1.0,) * 12, sfm_hi=0.6, **kwargs):
     return classify(strengths, ZERO, sfm_hi=sfm_hi, decay_hi=0.4,
-                    profile=weights_for("pop"), sfm_low=0.5, sustain=db, **kwargs)
+                    profile=weights_for("pop"), sfm_low=0.5, sustain=db,
+                    delta=delta, **kwargs)
 
 
 class WeightsTest(unittest.TestCase):
@@ -55,41 +65,45 @@ class ClassifyTest(unittest.TestCase):
                 self.assertGreaterEqual(value, 0.0)
                 self.assertLessEqual(value, 1.0)
 
-    def test_kick_needs_strong_low_end(self):
-        kick = _db(sub=15, kick_body=15, low_tom=13, snare_body=9)
-        scores = _score(kick)
-        self.assertGreater(scores.kick, 0.9)
-        quiet = _db(snare_body=7.5, metallic=12)
-        self.assertLess(_score(quiet).kick, 0.2)
+    def test_kick_needs_low_end_onset_increment(self):
+        db = _db(sub=8, kick_body=8)
+        kick = _delta(sub=3.0, kick_body=6.0, low_tom=1.0, snare_body=1.0)
+        self.assertGreater(_score(db, kick).kick, 0.9)
+        quiet = _delta(snare_body=3.0, metallic=4.0)
+        self.assertLess(_score(db, quiet).kick, 0.2)
 
     def test_hihat_needs_metal_without_low_end(self):
-        hat = _db(metallic=12, snare_snap=11, snare_body=5, kick_body=1, sub=0)
-        scores = _score(hat)
-        self.assertGreater(scores.hat, 0.5)
-        kick_click = _db(metallic=10, kick_body=15, sub=15)
-        self.assertEqual(_score(kick_click).hat, 0.0)
+        db = _db(metallic=8, snare_snap=7)
+        hat = _delta(metallic=4.0, snare_snap=3.0)
+        self.assertGreater(_score(db, hat).hat, 0.5)
+        kick = _delta(sub=4.0, kick_body=6.0, metallic=2.0)
+        self.assertLess(_score(db, kick).hat, 0.5)
 
     def test_snare_needs_body_and_snap(self):
-        snare = _db(snare_body=8, metallic=12, snare_snap=13, kick_body=3)
-        self.assertGreater(_score(snare).snare, 0.9)
-        pure_hat = _db(snare_body=5, metallic=12, snare_snap=11, kick_body=1)
-        self.assertLess(_score(pure_hat).snare, 0.5)
+        db = _db(snare_body=6, metallic=8, snare_snap=8)
+        snare = _delta(snare_body=3.0, snare_snap=3.5, metallic=1.0)
+        self.assertGreater(_score(db, snare).snare, 0.5)
+        pure_hat = _delta(metallic=5.0, snare_snap=4.0)
+        scores = _score(db, pure_hat)
+        self.assertGreater(scores.hat, scores.snare)   # 纯镲片帧踩镲必须更像
 
     def test_tom_needs_low_mid_resonance_and_weak_metal(self):
-        tom = _db(low_tom=12, mid_tom=14, snare_body=13, metallic=7, kick_body=10)
-        self.assertGreater(_score(tom).tom, 0.5)
-        suppressed = _score(tom, tom_suppress=1.0)
-        self.assertLess(suppressed.tom, _score(tom).tom)
+        db = _db(low_tom=8, mid_tom=9, snare_body=7, metallic=3)
+        tom = _delta(low_tom=4.0, mid_tom=5.0, snare_body=1.0)
+        self.assertGreater(_score(db, tom).tom, 0.5)
+        suppressed = _score(db, tom, tom_suppress=1.0)
+        self.assertLess(suppressed.tom, _score(db, tom).tom)
 
     def test_no_onsets_means_no_score(self):
         snare = _db(snare_body=8, metallic=12)
-        self.assertEqual(_score(snare, strengths=ZERO).as_dict(),
+        self.assertEqual(_score(snare, ZERO, strengths=ZERO).as_dict(),
                          {"kick": 0.0, "snare": 0.0, "tom": 0.0, "hat": 0.0})
 
     def test_template_bonus_only_adds(self):
-        kick = _db(sub=14, kick_body=14)
-        boosted = _score(kick, template_bonus={"kick": 0.2})
-        self.assertGreaterEqual(boosted.kick, _score(kick).kick)
+        db = _db(sub=8, kick_body=8)
+        kick = _delta(sub=3.0, kick_body=6.0)
+        boosted = _score(db, kick, template_bonus={"kick": 0.2})
+        self.assertGreaterEqual(boosted.kick, _score(db, kick).kick)
 
 
 class TomSideTest(unittest.TestCase):

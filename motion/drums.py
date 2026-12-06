@@ -80,6 +80,14 @@ class DrumEngine:
         rows = self._frames()[-POST_SPAN[1]:]
         return max((max(row[i] for i in bands) for row in rows), default=0.0)
 
+    def _delta(self, energy: tuple[float, ...]) -> tuple[float, ...]:
+        """起音帧相对上一帧的能量增量：稳态成分（连续底鼓/贝司/铺底）自动抵消。"""
+        rows = self._frames()
+        if len(rows) < 2:      # 当前帧已在队列里：上一帧是 [-2]
+            return (0.0,) * len(energy)
+        prev = rows[-2]
+        return tuple(max(0.0, energy[i] - prev[i]) for i in range(len(energy)))
+
     def _frames(self) -> list[tuple[float, ...]]:
         return [row[1:] for row in self._energy]
 
@@ -121,17 +129,19 @@ class DrumEngine:
         strengths = self.onsets.strengths(par.flux, sensitivity(self.profile))
         side = min(1.0, max(0.0, 1.0 - min(
             now - self._fired_at["kick"], now - self._fired_at["snare"]) / SIDE_WINDOW))
+        delta = self._delta(par.energy)
         scores = clf.classify(strengths, par.share, sfm_hi=par.sfm_hi,
                               decay_hi=par.decay_hi, profile=self.profile,
                               sustain=par.sustain, sfm_low=par.sfm_low,
-                              energy=par.energy,
+                              energy=par.energy, delta=delta,
                               template_bonus=self.template.bonus(par.share),
                               tom_suppress=side)
         loudest = max(strengths) if strengths else 0.0
         fired: dict[str, float] = {}
         stamps: dict[str, float] = {}
         for name in DRUMS:
-            hit_at = self._triggers[name].update(getattr(scores, name) * loudest, now, self.bpm)
+            hit_at = self._triggers[name].update(getattr(scores, name) * loudest,
+                                                 now, self.bpm)
             if hit_at <= 0.0:
                 fired[name] = 0.0
                 continue
