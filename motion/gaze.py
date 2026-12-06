@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from reachy_mini.utils import create_head_pose
 
 from motion.safety import HEAD_PITCH_LIMIT, HEAD_YAW_LIMIT, clamp, clamp_sym
@@ -31,7 +29,7 @@ class GazeController:
         self.yaw = 0.0
         self.pitch = 0.0
 
-    def update(self, target: Optional[tuple[float, float]], dt: float, gain: float = 1.0) -> tuple[float, float]:
+    def update(self, target: tuple[float, float] | None, dt: float, gain: float = 1.0) -> tuple[float, float]:
         """喂入归一化 (dx, dy) 或 None，返回平滑后的 (yaw, pitch) 弧度偏移。"""
         if target is None:
             tyaw = tpit = 0.0  # 丢失 → 平滑归位
@@ -51,7 +49,7 @@ class GazeController:
         self.yaw = 0.0
         self.pitch = 0.0
 
-    def apply(self, head, target: Optional[tuple[float, float]], dt: float, gain: float = 1.0):
+    def apply(self, head, target: tuple[float, float] | None, dt: float, gain: float = 1.0):
         """把注视偏移叠加到位姿矩阵上（右乘，小角度近似相加）。"""
         yaw, pitch = self.update(target, dt, gain)
         return head @ create_head_pose(pitch=pitch, yaw=yaw, degrees=False)

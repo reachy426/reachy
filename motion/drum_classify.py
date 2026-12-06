@@ -92,52 +92,63 @@ def shares(sustain: tuple[float, ...]) -> tuple[float, ...]:
 
 
 def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
-             sfm_hi: float, decay_hi: float, profile: Weights,
+             sfm_hi: float, decay_hi: float, profile: Weights, sfm_low: float = 0.3,
              template_bonus: dict[str, float] | None = None,
-             sustain: tuple[float, ...] = ()) -> Scores:
-    """L3 起音强度负责「何时/多响」，各组能量份额负责「是哪件」，绝对电平负责噪声门。"""
+             sustain: tuple[float, ...] = (), tom_suppress: float = 0.0,
+             energy: tuple[float, ...] = ()) -> Scores:
+    """用「组间能量比」判身份：比值与响度无关，天然互斥，多件同拍不互稀释。
+
+    kick:   tom/low 低 且 met/low 低
+    tom:    tom/low 高 且 met/low 极低 且 body/low 中等
+    snare:  met/low 高 且 body/low 高
+    hat:    met/low 高 且 body/low 低
+    另用 L3 起音强度做形状门（无起音不评），模板余弦加分为可选加分。
+    """
+    en = energy if len(energy) == 12 else (0.0,) * 12
     st = strengths
     sh = share if len(share) == 12 else (0.0,) * 12
     w_body = profile.kick[1]
-    w_snap, w_flat = profile.snare[1], profile.snare[2]
+    w_snap = profile.snare[1]
     w_met, w_air = profile.hh
-    a_bass, a_wall = profile.alpha
-    noisy = min(1.0, max(0.0, (sfm_hi - 0.12) / 0.18))
-    # 五个互斥频段组（份额）：底鼓主体 / 军鼓鼓腔 / 响弦金属 / 通鼓 / 击槌起音
-    low = sh[SUB] + sh[KBODY]
-    body = sh[SBODY]
-    snap = sh[SNAP] + sh[MET] + sh[AIR]
-    drum = sh[LTOM] + sh[MTOM] + sh[HTOM]
-    click = sh[KCLICK] + sh[ATK]
-    total = low + body + snap + drum + click + 1e-9
-    rel = {"kick": low / total, "snare": body / total, "hat": snap / total,
-           "tom": drum / total}
-    dom_tom = min(1.0, (sh[LTOM] + sh[MTOM]) / max(1e-9, 1.2 * sh[KBODY]))
-    # 军鼓必须同时有鼓腔与响弦，只有鼓腔（通鼓/底鼓泄漏）不算
-    snare_body_p = min(1.0, rel["snare"] / 0.08)
-    snare_snap_p = min(1.0, rel["hat"] / 0.10)
-    presence = {"kick": min(1.0, rel["kick"] / 0.30),
-                "snare": min(snare_body_p, snare_snap_p),
-                "hat": min(1.0, rel["hat"] / 0.12),
-                "tom": min(1.0, rel["tom"] / 0.10)}
-    gate = {"kick": min(1.0, max(st[SUB], st[KBODY], st[KCLICK]) / 0.20),
-            "snare": min(1.0, max(st[SBODY], st[SNAP], st[ATK]) / 0.20),
-            "tom": min(1.0, max(st[LTOM], st[MTOM]) / 0.15),
+
+    frame_total = sum(en) + 1e-12
+
+    def ratio(num: tuple[int, ...], den: tuple[int, ...]) -> float:
+        top = sum(en[i] for i in num)
+        # 分母加帧内总能量的 3%：低频接近零时（off-beat 镲片）比值不会虚高
+        bottom = sum(en[i] for i in den) + 0.03 * frame_total
+        return top / bottom
+
+    def ramp(value: float, lo: float, hi: float) -> float:
+        if hi <= lo:
+            return 1.0 if value >= hi else 0.0
+        return max(0.0, min(1.0, (value - lo) / (hi - lo)))
+
+    tom_low = ratio((LTOM, MTOM, HTOM), (SUB, KBODY))
+    body_low = ratio((SBODY,), (SUB, KBODY))
+    met_low = ratio((MET, AIR, SNAP), (SUB, KBODY))
+    met_body = ratio((MET, AIR, SNAP), (SBODY,))
+    kick = ramp(1.0 - tom_low, 0.0, 0.30) * ramp(0.50 - met_low, 0.0, 0.40)
+    tom = (ramp(tom_low, 1.30, 2.20) * ramp(0.35 - met_low, 0.0, 0.30)
+           * ramp(body_low, 0.50, 1.00)
+           * (1.0 - 0.65 * max(0.0, min(1.0, tom_suppress))))
+    # 军鼓：鼓腔能量 + 响弦/沙带噪声，并要求低中频平坦度像噪声（军鼓 .67 / 军鼓底噪）
+    # 军鼓：鼓腔能量高 + 响弦/沙带与高频之比不像纯镲片（hat+kick 的 met/body 会 >2）
+    snare = (ramp(body_low, 1.45, 2.20) * ramp(2.00 - met_body, 0.0, 0.60)
+             * ramp(sfm_low, 0.55, 0.68)
+             * max(0.25, min(1.0, (sfm_hi - 0.12) / 0.18)))
+    hat = (ramp(met_low, 1.10, 2.00) * (1.0 - 0.5 * ramp(body_low, 3.0, 5.0))
+           * (1.0 - 0.40 * max(0.0, min(1.0, (decay_hi - 0.55) / 0.45))))
+    # 起音形状门：只有本件频段此刻有起音才评（Trigger 另管迟滞与死区）
+    gate = {"kick": min(1.0, max(st[SUB], st[KBODY]) / 0.20),
+            "snare": min(1.0, max(st[SBODY], st[SNAP]) / 0.20),
+            "tom": min(1.0, max(st[LTOM], st[MTOM]) / 0.20),
             "hat": min(1.0, max(st[MET], st[AIR], st[SNAP]) / 0.20)}
-    # 稳态长音软扣分：持续 808 / 人声墙 / 拖尾镲片不该反复点火
-    steady = (min(1.0, max(0.0, (sustain[SUB] + sustain[KBODY]) / 24.0))
-              + min(1.0, max(0.0, (sustain[RES] + sustain[ATK]) / 24.0))) * 0.5 \
-        if sustain else 0.0
-    crushed = max(0.0, min(1.0, (decay_hi - 0.55) / 0.45))
-    kick = (presence["kick"] * gate["kick"]
-            * (1.0 - a_bass * steady) * (1.0 - 0.3 * crushed))
-    snare = (presence["snare"] * gate["snare"] * max(0.25, noisy)
-             * (1.0 - a_wall * steady) * (1.0 - 0.35 * presence["hat"])
-             * (0.35 + 0.65 * w_body + 0.35 * w_snap + 0.3 * w_flat))
-    tom = (presence["tom"] * gate["tom"] * dom_tom
-           * (1.0 - 0.4 * presence["snare"]) * (1.0 - 0.35 * presence["kick"]))
-    hat = (presence["hat"] * gate["hat"] * (1.0 - 0.4 * crushed)
-           * (0.4 + 0.6 * (w_met + w_air)))
+    # 份额只做同级互斥的轻修正（同一频段组内的相对强弱）
+    kick *= gate["kick"] * (1.0 - 0.20 * min(1.0, sh[LTOM] / max(1e-6, sh[KBODY])))
+    snare *= gate["snare"] * (0.85 + 0.15 * w_snap)
+    tom *= gate["tom"] * (0.85 + 0.15 * w_body)
+    hat *= gate["hat"] * (0.85 + 0.15 * (w_met + w_air))
     if template_bonus:
         kick = _clip(kick + template_bonus.get("kick", 0.0))
         snare = _clip(snare + template_bonus.get("snare", 0.0))

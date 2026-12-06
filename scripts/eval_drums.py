@@ -44,24 +44,36 @@ def _hit(cls: str, rng, n=FRAME * 4) -> np.ndarray:
 
 
 def synth(seed: int = 7, seconds: float = 20.0):
-    """90–140 BPM 随机鼓组 + 低电平噪声床；返回 (pcm, {(cls, 时间): velocity})。"""
+    """四件套：kick 每拍、snare 2/4 拍、hat 八分、tom 加花；力度 0.30–1.00 随机。"""
     rng = np.random.default_rng(seed)
     total = int(RATE * seconds)
     pcm = (0.004 * rng.standard_normal(total)).astype(np.float32)
     truth: dict[tuple[str, float], float] = {}
     bpm = float(rng.uniform(90, 140))
     beat = 60.0 / bpm
+
+    def place(cls: str, at: float) -> None:
+        if at >= seconds - 0.2:
+            return
+        velocity = float(rng.uniform(0.30, 1.0))
+        wave = _hit(cls, rng) * velocity
+        start = int(at * RATE)
+        pcm[start:start + wave.size] += wave
+        truth[(cls, round(at, 3))] = velocity
+
+    bar = 0
     t = 0.5
     while t < seconds - 1:
-        for cls, chance in (("kick", 1.0), ("snare", 0.7), ("hat", 0.85), ("tom", 0.25)):
-            if rng.random() > chance:
-                continue
-            velocity = float(rng.uniform(0.30, 1.0))  # 真实强弱梯度
-            wave = _hit(cls, rng) * velocity
-            start = int(t * RATE)
-            pcm[start:start + wave.size] += wave
-            truth[(cls, round(t, 3))] = velocity
-        t += beat / 2 if rng.random() < 0.5 else beat
+        place("kick", t)
+        place("hat", t)
+        place("hat", t + beat / 2)
+        if bar % 4 == 3:          # 第 4 拍换成 tom 加花
+            place("tom", t + beat / 2 * 3)
+        else:
+            place("snare", t + beat)
+            place("hat", t + beat)
+        bar += 1
+        t += beat * 2
     return pcm, truth, bpm
 
 

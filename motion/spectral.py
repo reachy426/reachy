@@ -18,6 +18,7 @@ GAMMA = 10.0          # 对数压缩系数
 SLOW_A = 1.0 / 150.0  # 稳态能量 EMA（≈1.5s @100Hz）
 DECAY_LAG = 4         # 40ms = 4 帧，用于高频衰减率
 FLAT_BAND = (2200.0, 7900.0)
+LOW_FLAT = (130.0, 480.0)
 
 # 顺序即 F1..F12；第 3 列 True = 低频长窗
 BANDS = (
@@ -41,7 +42,9 @@ class Frame:
     sfm_hi: float                # 高频平坦度 0..1（噪声型鼓 vs 谐波型人声）
     decay_hi: float              # metallic 当前 / 40ms 前，>1 = 还在涨
     tom_bias: float              # >0 偏低通鼓，<0 偏高通鼓
+    sfm_low: float = 0.0         # 低中频(130–480Hz)平坦度：tom 调性低、snare 噪声高
     share: tuple[float, ...] = ()  # 12 维绝对能量占比（和≈1），分类证据
+    energy: tuple[float, ...] = ()  # 12 维 PSD 绝对能量（力度用，未做任何归一）
     seq_len: int = N_BANDS
 
     def band(self, name: str) -> float:
@@ -75,6 +78,7 @@ class SpectralBank:
         self._short = [_bins(lo, hi, self.n_short, self.rate) for _, lo, hi, lg in BANDS if not lg]
         self._air_off = not wide or self.n_short // 2 < _bins(*FLAT_BAND, self.n_short, self.rate)[1]
         self._flat = _bins(*FLAT_BAND, self.n_short, self.rate)
+        self._flat_low = _bins(*LOW_FLAT, self.n_long, self.rate)
         self._prev_long: np.ndarray | None = None
         self._prev_short: np.ndarray | None = None
         self._slow = np.full(N_BANDS, 1e-9)
@@ -131,7 +135,7 @@ class SpectralBank:
                 self._slow[i] = max(energy, 1e-9)
             self._slow[i] += SLOW_A * (energy - self._slow[i])
             db = 10.0 * math.log10(max(1e-12, energy) / max(1e-12, self._slow[i]))
-            sustain[i] = min(12.0, max(0.0, db))
+            sustain[i] = min(40.0, max(0.0, db))
         if self._air_off:  # 16kHz：F12 不存在，证据并入 F11
             flux[IDX["metallic"]] += flux[IDX["high_air"]]
             flux[IDX["high_air"]] = 0.0
@@ -142,14 +146,15 @@ class SpectralBank:
         base = self._metallic[0] if len(self._metallic) > DECAY_LAG else metallic
         decay = metallic / max(1e-9, base) if base > 0 else 0.0
         sfm = _sfm(power_short[slice(*self._flat)]) if self._flat[1] > self._flat[0] else 0.0
+        sfm_low = _sfm(power_long[slice(*self._flat_low)]) if self._flat_low[1] > self._flat_low[0] else 0.0
         low = float(power_long[slice(*_bins(*BANDS[2][1:3], self.n_long, self.rate))].sum())
         high = float(power_long[slice(*_bins(*BANDS[4][1:3], self.n_long, self.rate))].sum())
         tom_bias = (low - high) / max(1e-9, low + high)
         total = float(energy_vec.sum()) + 1e-12
         share = tuple(float(v) / total for v in energy_vec)
         return Frame(self._seq, level, tuple(flux), tuple(sustain), sfm, decay,
-                     tom_bias, share)
+                     tom_bias, sfm_low, share, tuple(float(v) for v in energy_vec))
 
     def _empty(self) -> Frame:
         zeros = (0.0,) * N_BANDS
-        return Frame(self._seq, 0.0, zeros, zeros, 0.0, 0.0, 0.0, zeros)
+        return Frame(self._seq, 0.0, zeros, zeros, 0.0, 0.0, 0.0, 0.0, zeros, zeros)

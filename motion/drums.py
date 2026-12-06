@@ -1,9 +1,12 @@
-"""motion/drums.py — L1–L5 编排：帧 → 12 维特征 → 自适应门限 → 软证据分类 → 事件。
+"""motion/drums.py — L1–L5 编排：12 维特征 → 自适应门限 → 软证据分类 → DrumEvent。
 
-对外只给 Features（含 velocity 与事件元组），运动侧完全不知道频谱细节。
-切歌/换模板时清空 MAD 缓冲，避免上一首的统计残影。
+velocity 用「本件主特征频段在起音前后的绝对能量净增量」算，不延迟发事件；
+tom 与 kick/snare 共用低频带，靠形态比 + 20ms 内跨件侧抑制 + 歌曲模板区分。
 """
 from __future__ import annotations
+
+import math
+from collections import deque
 
 import numpy as np
 
@@ -11,19 +14,27 @@ from motion import drum_classify as clf
 from motion.drum_classify import Weights, sensitivity, weights_for
 from motion.drum_events import DRUMS, DrumEvent, Features
 from motion.onsets import BandOnsets, Trigger
+from motion.song_template import SongTemplate
 from motion.spectral import N_BANDS, SpectralBank
 
 SILENT_FLOOR, PAUSE_SEC = 0.004, 1.5
 FLUX_A = 0.65
+HIST = 8              # 80ms 能量历史（10ms hop）
+PRE_SPAN = (4, 7)     # 起音前 40–70ms 当局部基线
+POST_SPAN = (1, 3)    # 起音后 0–20ms 当峰值窗
+VEL_MAX_RATIO = 3.0   # 幅度比 3× 视为满力度
+SIDE_WINDOW = 0.02    # 20ms 内已检出 kick/snare → 收紧 tom
+# 每件鼓的主特征频段（力度只看自己，不跨频段混算）
+VEL_BANDS = {"kick": (0, 1), "snare": (9,), "tom": (3, 4), "hat": (10,)}
 
 
 class DrumEngine:
     def __init__(self, rate: int = 16000, genre: str = "pop") -> None:
         self.bank = SpectralBank(rate)
         self.onsets = BandOnsets(N_BANDS)
+        self.template = SongTemplate()
         self._seq = 0
         self._flux = 0.0
-        self._peak = 0.0        # 未归一电平峰值（快攻慢放），用于 velocity
         self._last_loud = 0.0
         self._last = Features(0, 0.0, 0.0, 1.0, True)
         self._level_ref = 0.02
@@ -31,6 +42,11 @@ class DrumEngine:
         self.profile = weights_for(genre)
         self.genre = self.profile.name
         self._triggers = self._make_triggers(self.profile)
+        self._energy: deque[tuple[float, ...]] = deque(maxlen=HIST)
+        # 每件鼓自己的历史峰值能量（只在它点火时更新），作为力度 0–1 参考
+        self._class_ref = {name: 1e-9 for name in DRUMS}
+        self._ref_hits = {name: 0 for name in DRUMS}
+        self._fired_at = {name: -1e9 for name in DRUMS}
         self.last_frame = None
 
     @staticmethod
@@ -39,60 +55,96 @@ class DrumEngine:
                 for i, name in enumerate(DRUMS)}
 
     def set_genre(self, genre: str) -> None:
-        """热切换混音模板；母类变化时清空统计缓冲。"""
+        """热切换混音模板；母类变化时清空统计与歌曲指纹。"""
         profile = weights_for(genre)
         if profile.name == self.profile.name:
             return
         self.profile = profile
         self.genre = profile.name
         self._triggers = self._make_triggers(profile)
-        self.onsets.reset()
-        self.bank.reset()
+        self.reset()
 
     def reset(self) -> None:
+        """切歌：统计窗、能量历史、基线、歌曲模板全部清空。"""
         self.onsets.reset()
         self.bank.reset()
+        self.template.reset()
+        self._energy.clear()
+        self._level_ref = 0.02
+        self._class_ref = {name: 1e-9 for name in DRUMS}
+        self._ref_hits = {name: 0 for name in DRUMS}
+
+    def _class_peak(self, bands: tuple[int, ...]) -> float:
+        rows = list(self._energy)[-POST_SPAN[1]:]
+        return max((max(row[i] for i in bands) for row in rows), default=0.0)
+
+    def _pre_floor(self, bands: tuple[int, ...]) -> float:
+        rows = list(self._energy)
+        pre_rows = rows[-PRE_SPAN[1]:-PRE_SPAN[0]] or rows[:1]
+        return min(max(row[i] for i in bands) for row in pre_rows)
+
+    @staticmethod
+    def _class_of(bands: tuple[int, ...]) -> str:
+        return next(name for name, value in VEL_BANDS.items() if value == bands)
+
+    def _velocity(self, bands: tuple[int, ...]) -> float:
+        """起音后峰值 / 起音前局部基线 → 幅度比 → 0–1，不做归一也不跨频段。"""
+        if len(self._energy) < HIST - 1:
+            return 0.0
+        rows = list(self._energy)
+        post = max(max(row[i] for i in bands) for row in rows[-POST_SPAN[1]:])
+        pre_rows = rows[-PRE_SPAN[1]:-PRE_SPAN[0]] or rows[:1]
+        pre = min(max(row[i] for i in bands) for row in pre_rows)
+        ref = self._class_ref[self._class_of(bands)]
+        if post <= 0.0 or ref <= 1e-9:
+            return 0.0
+        # 净增量（去掉底噪与本底尾巴）后开方：能量∝幅度²，得到相对满力度的幅度比
+        return max(0.0, min(1.0, math.sqrt(max(0.0, post - pre) / ref)))
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1
-        par = self.bank.update(frame)  # 静音帧也要进统计：MAD 需要底噪样本
+        par = self.bank.update(frame)  # 静音帧也进统计：MAD 需要底噪样本
         self.last_frame = par
+        self._energy.append(par.energy)
         strengths = self.onsets.strengths(par.flux, sensitivity(self.profile))
+        side = min(1.0, max(0.0, 1.0 - min(
+            now - self._fired_at["kick"], now - self._fired_at["snare"]) / SIDE_WINDOW))
         scores = clf.classify(strengths, par.share, sfm_hi=par.sfm_hi,
                               decay_hi=par.decay_hi, profile=self.profile,
-                              sustain=par.sustain)
-        # 起音强度调制：份额回答「是什么」，强度回答「此刻响没响」，两者相乘才有点火形状
-        # 起音强度调制：份额回答「是什么」，强度回答「此刻响没响」；多件同拍互不抢
+                              sustain=par.sustain, sfm_low=par.sfm_low,
+                              energy=par.energy,
+                              template_bonus=self.template.bonus(par.share),
+                              tom_suppress=side)
         loudest = max(strengths) if strengths else 0.0
-        # 每件鼓用自己频段的瞬态峰值（dB 余量）当 velocity，保留强弱梯度
-        from motion.drum_classify import (
-            AIR,
-            ATK,
-            KBODY,
-            KCLICK,
-            LTOM,
-            MET,
-            MTOM,
-            SBODY,
-            SNAP,
-            SUB,
-        )
-        band_map = {"kick": (SUB, KBODY, KCLICK), "snare": (SBODY, SNAP, ATK),
-                    "tom": (LTOM, MTOM), "hat": (MET, AIR, SNAP)}
         fired: dict[str, float] = {}
+        stamps: dict[str, float] = {}
         for name in DRUMS:
-            gated = getattr(scores, name) * loudest
-            hit_at = self._triggers[name].update(gated, now, self.bpm)
-            peak_db = max((par.sustain[i] for i in band_map[name]), default=0.0)
-            fired[name] = min(1.0, peak_db / 12.0) if hit_at > 0.0 else 0.0
+            hit_at = self._triggers[name].update(getattr(scores, name) * loudest, now, self.bpm)
+            if hit_at <= 0.0:
+                fired[name] = 0.0
+                continue
+            at = self._triggers[name].fired_at() or now
+            self._fired_at[name] = at
+            peak = self._class_peak(VEL_BANDS[name])
+            # 参考值 = 该类击打峰值的慢 EMA（≈本歌典型满力度），避免早期 1.0 偏置
+            net = max(0.0, peak - self._pre_floor(VEL_BANDS[name]))
+            # 前 5 次取最大值做满力度标定，之后冻结，避免参考值漂移吃掉动态
+            if self._ref_hits[name] < 5:
+                self._ref_hits[name] += 1
+                self._class_ref[name] = max(self._class_ref[name], net)
+            fired[name] = self._velocity(VEL_BANDS[name])
+            stamps[name] = at
+        best, best_score = scores.best() if scores else ("", 0.0)
+        if best_score >= 0.72 and best in DRUMS:
+            self.template.update(best, par.share, best_score)
         self._flux += FLUX_A * (par.flux[clf.KBODY] - self._flux) if par.flux[clf.KBODY] > self._flux \
             else 0.12 * (par.flux[clf.KBODY] - self._flux)
         if par.level >= SILENT_FLOOR:
             self._last_loud = now
             self._level_ref += 0.01 * (par.level - self._level_ref)
         tension = min(2.0, par.level / max(SILENT_FLOOR, self._level_ref))
-        events = tuple(DrumEvent(now, name, value, value)
-                       for name, value in fired.items() if value >= 0.12)
+        events = tuple(DrumEvent(stamps.get(name, now), name, value, value)
+                       for name, value in fired.items() if value > 0.0)
         self._last = Features(
             self._seq, par.level, self._flux, tension,
             (now - self._last_loud) >= PAUSE_SEC,
