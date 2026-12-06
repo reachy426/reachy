@@ -78,6 +78,7 @@ class Settings:
     # --- STT ---
     stt_engine: str = _env("STT_ENGINE", "mlx_whisper")
     stt_mlx_model: str = _env("STT_MLX_MODEL", "mlx-community/whisper-large-v3-turbo-q4")
+    stt_initial_prompt: str = _env("STT_INITIAL_PROMPT", "")
 
     vad_silence_frames: int = max(1, _int("VAD_SILENCE_FRAMES", 19))
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")

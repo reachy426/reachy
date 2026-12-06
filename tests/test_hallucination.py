@@ -17,6 +17,12 @@ class HallucinationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(strip_hallucinations(_PHRASE), "")
         self.assertEqual(strip_hallucinations("Ready to chat! 今天天气不错。"), "今天天气不错。")
 
+    def test_subtitle_dash_and_punctuation_only_dropped(self):
+        self.assertEqual(strip_hallucinations("- 。"), "")
+        self.assertEqual(strip_hallucinations(" - "), "")
+        self.assertEqual(strip_hallucinations("- 你好。"), "你好。")
+        self.assertEqual(strip_hallucinations("……"), "")
+
     def test_real_speech_kept(self):
         text = "你好。今天天气不错。"
         self.assertEqual(strip_hallucinations(text), text)

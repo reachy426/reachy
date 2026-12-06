@@ -21,7 +21,6 @@ _MLX_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-stt")
 
 _DEFAULT_REPO = "mlx-community/whisper-large-v3-turbo-q4"
 _LOCAL_TURBO = Path.home() / "reachy-mini-cli/models/whisper-large-v3-turbo"
-BILINGUAL_PROMPT = "请用简体中文与英文记录普通话日常对话，例如：今天我想试试 Python 和 DeepSeek。"
 
 
 def _select_model(model: str) -> str:
@@ -78,9 +77,11 @@ def _decode_mlx(audio: np.ndarray, model: str, language: str | None) -> dict:
     except ImportError as exc:
         raise RuntimeError("MLX STT dependencies unavailable; see docs/ROADMAP.md") from exc
     try:
+        prompt = config.stt_initial_prompt.strip() or None
         return mlx_whisper.transcribe(audio, path_or_hf_repo=model, language=language,
-                                      task="transcribe", temperature=0.0, initial_prompt=BILINGUAL_PROMPT,
-                                      condition_on_previous_text=False, without_timestamps=True)
+                                      task="transcribe", temperature=0.0, initial_prompt=prompt,
+                                      condition_on_previous_text=False, no_speech_threshold=0.6,
+                                      without_timestamps=True)
     finally:
         try:
             mx.clear_cache()

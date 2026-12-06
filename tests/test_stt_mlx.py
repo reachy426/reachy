@@ -1,13 +1,15 @@
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 
-from brain.stt import BILINGUAL_PROMPT, STT, _select_model
+from brain.stt import STT, _select_model
+from config import config
 
 
 class STTTest(unittest.IsolatedAsyncioTestCase):
@@ -18,6 +20,7 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
                    "mlx_whisper": SimpleNamespace(transcribe=self.decode)}
         self.enterContext(patch.dict("sys.modules", modules))
         self.stt = STT(engine="mlx_whisper", mlx_model="test-model")
+        self.enterContext(patch("brain.stt.config", replace(config, stt_initial_prompt="")))
 
     async def test_normalization_short_input_and_decoder_options(self):
         self.stt.last_emotion = "old"
@@ -33,9 +36,16 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
         np.testing.assert_array_equal(args[0], np.ones(1600, np.float32))
         self.assertEqual(args[0].dtype, np.float32)
         self.assertEqual(options, {"path_or_hf_repo": "test-model", "language": None,
-                                   "task": "transcribe", "temperature": 0.0, "initial_prompt": BILINGUAL_PROMPT,
-                                   "condition_on_previous_text": False, "without_timestamps": True})
+                                   "task": "transcribe", "temperature": 0.0, "initial_prompt": None,
+                                   "condition_on_previous_text": False, "no_speech_threshold": 0.6,
+                                   "without_timestamps": True})
+        self.assertNotIn("请用", str(options["initial_prompt"]))
         self.mx.clear_cache.assert_called_once_with()
+
+    async def test_initial_prompt_override_is_natural_text(self):
+        with patch("brain.stt.config", replace(config, stt_initial_prompt="今天试试 Python。")):
+            await self.stt.transcribe(np.ones(1600))
+        self.assertEqual(self.decode.call_args.kwargs["initial_prompt"], "今天试试 Python。")
 
     async def test_language_filter_drops_only_long_auto_ja_or_ko(self):
         for lang in ("zh", "en", "yue", "ja", "ko"):
@@ -105,6 +115,8 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
             (path / "weights.safetensors").touch()
             self.assertEqual(_select_model(repo), tmp)
             self.assertEqual(_select_model("explicit"), "explicit")
+            full = "mlx-community/whisper-large-v3-turbo"
+            self.assertEqual(_select_model(full), full)
             (path / "config.json").write_text('{}')
             self.assertEqual(_select_model(repo), repo)
 
