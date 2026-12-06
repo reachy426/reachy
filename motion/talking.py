@@ -116,13 +116,14 @@ class HeadLimiter:
         self.yaw = self.pitch = 0.0
 
     def apply(self, head, dt: float, *, pitch_cap: float | None = None,
-              yaw_cap: float | None = None):
+              yaw_cap: float | None = None, rate: float | None = None):
         yaw = clamp_sym(math.atan2(head[1, 0], head[0, 0]), yaw_cap or _YAW_CAP)
         pitch = clamp_sym(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])),
                           pitch_cap or _PITCH_CAP)
         dy, dp = yaw - self.yaw, pitch - self.pitch
         distance = math.hypot(dy, dp)
-        scale = min(1.0, _RATE * max(0.0, dt) / distance) if distance else 0.0
+        speed = _RATE if rate is None else rate
+        scale = min(1.0, speed * max(0.0, dt) / distance) if distance else 0.0
         self.yaw += dy * scale
         self.pitch += dp * scale
         roll = clamp_sym(math.atan2(head[2, 1], head[2, 2]), HEAD_ROLL_LIMIT)

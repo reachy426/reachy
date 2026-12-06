@@ -49,7 +49,7 @@ def clone_ref(model) -> tuple[object, str]:
     if getattr(model, "speaker_encoder", None) is None:
         raise RuntimeError("clone 需要 *-Base 权重（CustomVoice 无 speaker encoder），"
                            "请用 TTS_MODEL_DIR 指向 ...-Base-8bit")
-    from mlx_audio.utils import load_audio  # ty: ignore[import-not-found] — 仅 worker 环境
+    from mlx_audio.utils import load_audio  # 仅 worker 环境
 
     ref = load_audio(config.tts_ref_audio, sample_rate=REF_RATE)
     embed = model.extract_speaker_embedding(ref, sr=REF_RATE)

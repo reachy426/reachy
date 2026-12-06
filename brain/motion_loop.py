@@ -35,6 +35,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
     t0 = last = time.monotonic()
+    next_status = 0.0
     while not stop_event.is_set():
         now = time.monotonic()
         dt, last = min(now - last, 0.1), now
@@ -59,6 +60,9 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         beat = groove.pose_at(t)
         if music_on and not any(abs(v) > 1e-6 for v in beat):
             beat = groove.fallback_pose(t, mic_rms)  # 轻柔歌曲没锁拍也要动
+        if (music_on or groove.active) and now >= next_status:  # 2.5s 节流：BPM/能量
+            print(groove.status_line(mic_rms, getattr(fsm, "mic_low_rms", mic_rms)), flush=True)
+            next_status = now + 2.5
         face = vision.latest() if vision is not None else None
         greeting = greeter.update(now, face is not None, idle)
         if greeting:

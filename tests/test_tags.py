@@ -52,6 +52,31 @@ class SpeechTest(unittest.IsolatedAsyncioTestCase):
         await render_frame()
         self.assertEqual(actions.count("shake"), 1)
 
+    async def test_untagged_short_segments_merge_before_tts(self):
+        async def segments(_):
+            yield "好。"
+            yield "我们开始吧。"
+
+        async def more(_):
+            yield "好。"
+            yield "[nod]走。"
+            yield "再说一句完整的。"
+
+        for stream, expected in ((segments, ["好。我们开始吧。"]),
+                                 (more, ["好。走。", "再说一句完整的。"])):
+            with self.subTest(expected=expected):
+                synthesized = []
+
+                async def pcm(text, _sink=synthesized):
+                    _sink.append(text)
+                    if False:
+                        yield
+
+                await stream_speak(1, "test", SimpleNamespace(stream_sentences=stream),
+                                   SimpleNamespace(stream=pcm), DuplexAudio(device=0),
+                                   asyncio.Event(), lambda: True, Mock(), Mock())
+                self.assertEqual(synthesized, expected)
+
     async def test_split_tags_and_tag_only_response_do_not_enter_history(self):
         self.assertEqual(tags.split("[outer[nod]x]hi[unknown]! [tilt][per"), ("hi!", "tilt"))
         cloud = Mock(spec=CloudClient)

@@ -35,9 +35,11 @@ class GrooveTest(unittest.TestCase):
         self.assertTrue(groove.active)
         self.assertAlmostEqual(groove.bpm, 120.0, delta=8.0)
         self.assertIn("[GROOVE] 跟随节拍", buffer.getvalue())
-        pitches = [abs(groove.pose_at(t)[0]) for t in (0.0, 0.1, 0.2, 0.3)]
-        self.assertTrue(all(value <= math.radians(2.0) + 1e-9 for value in pitches))
-        self.assertTrue(any(pitches))
+        poses = [groove.pose_at(t) for t in (0.0, 0.1, 0.2, 0.3)]
+        self.assertTrue(all(len(pose) == 4 for pose in poses))
+        self.assertTrue(all(abs(pose[0]) <= math.radians(9.0) + 1e-9 for pose in poses))
+        self.assertTrue(all(abs(pose[2]) <= math.radians(7.0) + 1e-9 for pose in poses))
+        self.assertTrue(any(abs(pose[0]) > 0 for pose in poses))
 
     def test_voice_or_busy_state_yields_immediately(self):
         groove = Groove()
@@ -48,7 +50,7 @@ class GrooveTest(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             groove.update(0.3, 9.0, voice=True, allowed=True)
         self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(9.0), (0.0, 0.0, 0.0))
+        self.assertEqual(groove.pose_at(9.0), (0.0, 0.0, 0.0, 0.0))
         self.assertIn("让位（人声）", buffer.getvalue())
         with contextlib.redirect_stdout(io.StringIO()):
             _drive(groove, start=10.0, seconds=5.0)
@@ -61,7 +63,7 @@ class GrooveTest(unittest.TestCase):
         groove = Groove(enabled=False)
         _drive(groove)
         self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
+        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0, 0.0))
 
 
 def _spikes(groove, times, duration=5.0, step=0.02):
@@ -97,7 +99,7 @@ class GrooveTuningTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             _spikes(groove, times)
         self.assertFalse(groove.active)
-        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
+        self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0, 0.0))
 
 
 class LowBandRealMusicTest(unittest.TestCase):
@@ -127,12 +129,13 @@ class LowBandRealMusicTest(unittest.TestCase):
 
     def test_fallback_pose_keeps_music_alive_without_bpm(self):
         groove = Groove(enabled=False)
-        self.assertEqual(groove.fallback_pose(1.0, 0.05), (0.0, 0.0, 0.0))  # 未开听歌模式
+        self.assertEqual(groove.fallback_pose(1.0, 0.05), (0.0, 0.0, 0.0, 0.0))  # 未开听歌模式
         groove.enabled = True
-        pitch, yaw, _antenna = groove.fallback_pose(1.0, 0.05)
-        self.assertLessEqual(abs(pitch), math.radians(2.0) + 1e-9)
-        self.assertLessEqual(abs(yaw), math.radians(1.2) + 1e-9)
-        self.assertNotEqual((pitch, yaw), (0.0, 0.0))
+        pitch, yaw, roll, _antenna = groove.fallback_pose(1.0, 0.05)
+        self.assertLessEqual(abs(pitch), math.radians(9.0) + 1e-9)
+        self.assertLessEqual(abs(yaw), math.radians(4.0) + 1e-9)
+        self.assertLessEqual(abs(roll), math.radians(7.0) + 1e-9)
+        self.assertNotEqual((pitch, yaw, roll), (0.0, 0.0, 0.0))
 
 
 class GrooveMixTest(unittest.TestCase):
@@ -145,14 +148,16 @@ class GrooveMixTest(unittest.TestCase):
             dt = 0.02
             head, _antennas, _body = mixer.compose(
                 step * dt, dt, step * dt, speaking=False, rms=0.0, face=(1.0, 1.0),
-                gaze_gain=1.0, groove=(math.radians(5), math.radians(5), math.radians(30)))
+                gaze_gain=1.0, groove=(math.radians(9), math.radians(6),
+                                       math.radians(7), math.radians(30)))
             yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
             self.assertLessEqual(abs(yaw), 6.0 + 1e-6)
-            self.assertLessEqual(abs(pitch), 4.0 + 1e-6)
-            worst = min(worst, 12.0 * dt - math.dist(last, (yaw, pitch)))
+            self.assertLessEqual(abs(pitch), 9.0 + 1e-6)  # 音乐态放宽到 9°
+            worst = min(worst, 28.0 * dt - math.dist(last, (yaw, pitch)))
             last = (yaw, pitch)
         self.assertGreaterEqual(worst, -1e-6)
+        self.assertGreater(last[1], 4.0)  # 确实超出非音乐态 4° 上限
 
 
 if __name__ == "__main__":

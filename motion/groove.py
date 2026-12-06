@@ -20,9 +20,11 @@ CV_LIMIT = 0.30           # 间隔变异系数上限：兼容真实外放 + 混�
 FALLBACK_BPM = 95.0       # 听歌模式保底节奏（未锁出 BPM 时轻晃）
 SOUND_FLOOR = 0.006       # 底噪门限：高于它才认为还有音乐
 MIN_ENERGY = 0.004        # 静音门限（RMS）
-AMP_PITCH = math.radians(2.0)
-AMP_YAW = math.radians(1.2)
-AMP_ANTENNA = math.radians(6.0)
+AMP_PITCH = math.radians(9.0)     # 音乐态头部目标幅度（限幅器音乐态放宽到 9°）
+AMP_YAW = math.radians(4.0)
+AMP_ROLL = math.radians(7.0)
+AMP_ANTENNA = math.radians(8.0)
+STATUS_INTERVAL = 2.5             # 终端 BPM/能量打印节流
 
 
 class Groove:
@@ -80,22 +82,30 @@ class Groove:
             self.active = False
             print(f"[GROOVE] 让位（{reason}）", flush=True)
 
-    def fallback_pose(self, t: float, rms: float) -> tuple[float, float, float]:
+    def fallback_pose(self, t: float, rms: float) -> tuple[float, float, float, float]:
         """听歌模式保底：没锁住 BPM 也按 ~95 BPM 轻晃，音量决定幅度。"""
         if not self.enabled or rms < SOUND_FLOOR:
-            return 0.0, 0.0, 0.0
+            return 0.0, 0.0, 0.0, 0.0
         amp = min(1.0, rms * 50.0) * 0.55
         beat = 2 * math.pi * (FALLBACK_BPM / 60.0) * t
         return (AMP_PITCH * amp * math.sin(beat),
                 AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
+                AMP_ROLL * amp * math.sin(beat / 4),
                 AMP_ANTENNA * amp * math.sin(beat))
 
-    def pose_at(self, t: float) -> tuple[float, float, float]:
-        """返回 (pitch, yaw, antenna) 偏移；未激活全零。"""
+    def status_line(self, rms: float, low_rms: float) -> str:
+        """终端节流状态：锁拍显示真实 BPM，保底显示 95 BPM。"""
+        if self.active and self.bpm > 0.0:
+            return f"[GROOVE] 锁拍 ~{self.bpm:.0f} BPM (rms={rms:.4f}, low={low_rms:.4f})"
+        return f"[GROOVE] 保底 ~{FALLBACK_BPM:.0f} BPM (rms={rms:.4f}, low={low_rms:.4f})"
+
+    def pose_at(self, t: float) -> tuple[float, float, float, float]:
+        """返回 (pitch, yaw, roll, antenna) 偏移；未激活全零。"""
         if not self.active or self.level <= 0.01 or self.bpm <= 0.0:
-            return 0.0, 0.0, 0.0
+            return 0.0, 0.0, 0.0, 0.0
         beat = 2 * math.pi * (self.bpm / 60.0) * t
         amp = min(1.0, self.level)
         return (AMP_PITCH * amp * math.sin(beat),
                 AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
+                AMP_ROLL * amp * math.sin(beat / 4),
                 AMP_ANTENNA * amp * math.sin(beat))

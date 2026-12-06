@@ -23,7 +23,7 @@ from config import _choice, _float, _tts_model_dir, config
 class SerenaVoiceTest(unittest.IsolatedAsyncioTestCase):
     def test_whole_segment_language_and_sampling(self):
         for text, language, temperature in (("你好", "Chinese", 0.55), ("Hello", "English", 0.5),
-                                             ("我用 Python 写代码", "Auto", 0.55)):
+                                             ("我用 Python 写代码", "Chinese", 0.55)):
             with self.subTest(text=text):
                 opts = synthesis_options(text)
                 self.assertEqual((opts["text"], opts["speaker"], opts["language"]), (text, "Serena", language))
@@ -34,6 +34,9 @@ class SerenaVoiceTest(unittest.IsolatedAsyncioTestCase):
             opts = synthesis_options("我用 Python 写代码")
         self.assertEqual((opts["language"], opts["temperature"]), ("Chinese", 0.4))
         self.assertLess(budget("Hello"), 30)
+
+    def test_mixed_defaults_to_explicit_chinese_not_auto(self):
+        self.assertEqual(config.tts_mixed_language, "Chinese")  # 显式语言，避免 auto 漂移
 
     async def test_mixed_text_is_one_worker_request(self):
         tts = Qwen3TTS.__new__(Qwen3TTS)

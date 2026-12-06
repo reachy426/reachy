@@ -27,6 +27,8 @@ _SACCADE_DEG = 2.0                    # 视线微扫幅度（相对 L0 基准，
 _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
 _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
+_MUSIC_PITCH_CAP = math.radians(9.0)  # 音乐律动态允许明显点头
+_MUSIC_RATE = math.radians(28.0)      # 音乐律动态放宽角速度，非音乐态仍 12°/s
 
 
 class MotionMixer:
@@ -59,12 +61,14 @@ class MotionMixer:
                       clamp_sym(base - shimmer, ANTENNA_LIMIT)]
 
     def compose(self, now: float, dt: float, t: float, *, speaking: bool, rms: float,
-                face, gaze_gain: float, groove: tuple[float, float, float] | None = None):
+                face, gaze_gain: float,
+                groove: tuple[float, float, float, float] | None = None):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
-        if groove is not None and any(abs(v) > 1e-6 for v in groove):  # 音乐律动层
-            pitch, yaw, antenna = groove
-            head = head @ create_head_pose(pitch=pitch, yaw=yaw, degrees=False)
+        music = groove is not None and any(abs(v) > 1e-6 for v in groove)
+        if music:  # 音乐律动层：允许更大的点头/侧摆
+            pitch, yaw, roll, antenna = groove
+            head = head @ create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
             antennas = [clamp_sym(a + antenna, ANTENNA_LIMIT) for a in antennas]
         if speaking:
             talk_head, talk_antennas = self.talking.pose_at(t, rms)   # L2 说话层
@@ -77,5 +81,10 @@ class MotionMixer:
         head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
         antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT)
                     for a, sign in zip(antennas, (1, -1), strict=True)]
-        cap = _DOZE_PITCH_CAP if self.affect.dozing else None
-        return self.limiter.apply(head, dt, pitch_cap=cap), antennas, self.body.update(now, dt)
+        if self.affect.dozing:
+            return (self.limiter.apply(head, dt, pitch_cap=_DOZE_PITCH_CAP), antennas,
+                    self.body.update(now, dt))
+        if music:
+            return (self.limiter.apply(head, dt, pitch_cap=_MUSIC_PITCH_CAP, rate=_MUSIC_RATE),
+                    antennas, self.body.update(now, dt))
+        return self.limiter.apply(head, dt), antennas, self.body.update(now, dt)

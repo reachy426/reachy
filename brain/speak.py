@@ -71,12 +71,15 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
 
     async def _speaker() -> None:
         first = True
-        while (seg := await q.get()) is not None and active():
-            plain, action = tags.split(seg)
+        pending = ""
+        short_chars = 5  # 小于该长度的分句先拼给下一句，避免 2–4 字短句单独合成导致口音漂移
+
+        async def play(plain: str, action: str | None) -> None:
+            nonlocal first
             if not any(ch.isalnum() for ch in plain):
                 if action:
                     emit(action)
-                continue
+                return
             if on_segment is not None:
                 on_segment(plain)
             async with aclosing(tts.stream(plain)) as chunks:
@@ -98,6 +101,20 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                         if action:
                             emit(action)
                     action = None
+
+        while (seg := await q.get()) is not None and active():
+            plain, action = tags.split(seg)
+            if not any(ch.isalnum() for ch in plain):
+                if action:
+                    emit(action)
+                continue
+            if action is None and sum(ch.isalnum() for ch in plain) < short_chars:
+                pending += plain  # 无标签短句先攒着，避免单独合成口音漂移
+                continue
+            await play(pending + plain, action)
+            pending = ""
+        if pending and active():
+            await play(pending, None)
 
     workers = [asyncio.create_task(coro) for coro in (_stream(), _speaker())]
     speaking = asyncio.gather(*workers)

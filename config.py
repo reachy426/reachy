@@ -82,7 +82,7 @@ class Settings:
     tts_ref_audio: str = _env("TTS_REF_AUDIO", "")
     tts_ref_text: str = _env("TTS_REF_TEXT", "")
     tts_mixed_language: str = {"chinese": "Chinese", "auto": "Auto"}.get(
-        _env("TTS_MIXED_LANGUAGE", "Auto").strip().lower(), "Auto")
+        _env("TTS_MIXED_LANGUAGE", "Chinese").strip().lower(), "Chinese")
     affect_doze_after: float = max(1.0, _float("AFFECT_DOZE_AFTER", 900.0))
     affect_valence_tau: float = max(1.0, _float("AFFECT_VALENCE_TAU", 90.0))
     affect_arousal_tau: float = max(1.0, _float("AFFECT_AROUSAL_TAU", 120.0))

@@ -51,6 +51,24 @@ class MusicModeTest(unittest.TestCase):
         self.assertTrue(mode.enter_phrase("进入音乐模式"))
         self.assertTrue(mode.enter_phrase("打开音乐模式吧"))
         self.assertFalse(mode.enter_phrase("今天天气不错"))
+        for phrase in ("跟着音乐晃", "跟着节奏晃", "跟着动", "放首歌给你听",
+                       "放歌给你听", "听歌吧", "放音乐"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(mode.enter_phrase(phrase))
+
+
+class StatusLineTest(unittest.TestCase):
+    def test_locked_and_fallback_lines(self):
+        from motion.groove import Groove
+
+        groove = Groove()
+        groove.enabled = True
+        self.assertEqual(groove.status_line(0.12, 0.08),
+                         "[GROOVE] 保底 ~95 BPM (rms=0.1200, low=0.0800)")
+        groove.active = True
+        groove.bpm = 118.4
+        self.assertEqual(groove.status_line(0.2, 0.15),
+                         "[GROOVE] 锁拍 ~118 BPM (rms=0.2000, low=0.1500)")
 
 
 class LyricsDroppedTest(unittest.IsolatedAsyncioTestCase):
