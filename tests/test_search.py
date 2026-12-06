@@ -6,8 +6,8 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from brain.chat import HybridChat, make_chat
-from brain.chat_api import CloudClient, LocalClient, cloud_error
+from brain.chat import HybridChat
+from brain.chat_api import CloudClient, LocalClient, cloud_error, make_chat
 from brain.search import SEARCH_UNAVAILABLE, Search
 from brain.speak import stream_speak
 from config import config
@@ -73,7 +73,7 @@ class SearchTest(unittest.IsolatedAsyncioTestCase):
                                     (True, {"BRAVE_API_KEY": "test"}, "local")):
             with self.subTest(enabled=enabled, keys=bool(keys), mode=mode), patch.dict(
                 "os.environ", {"DEEPSEEK_API_KEY": "test", **keys}, clear=True,
-            ), patch("brain.chat.config", replace(config, web_search_enabled=enabled, llm_mode=mode)):
+            ), patch("brain.chat_api.config", replace(config, web_search_enabled=enabled, llm_mode=mode)):
                 chat = make_chat()
                 self.addAsyncCleanup(chat.close)
                 self.assertIsNone(getattr(chat._cloud, "search", None))

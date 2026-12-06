@@ -42,19 +42,20 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
     loop = asyncio.get_running_loop()
     deadline = loop.time() + settings.cloud_first_token_timeout
     prefix = ""
-    visible = False
+    visible = progress = False
     async with aclosing(chunks):
         while True:
-            read_deadline = loop.time() + settings.cloud_stall_timeout if visible or calls else deadline
+            read_deadline = loop.time() + settings.cloud_stall_timeout if visible or progress else deadline
             try:
                 async with asyncio.timeout_at(read_deadline):
                     delta = await anext(chunks)
             except StopAsyncIteration:
-                if not (visible or calls or (actions and tags.split(prefix)[1])):
+                if not (visible or progress or (actions and tags.split(prefix)[1])):
                     raise CloudStreamError("DeepSeek returned no visible text") from None
                 return
             if isinstance(delta, dict):
                 if calls is not None and (parts := delta.get("tool_calls")):
+                    progress = True
                     if not calls and on_search is not None:
                         on_search()
                     try:

@@ -25,11 +25,8 @@ class State(Enum):
     THINKING = auto()
     SPEAKING = auto()
     DANCING = auto()
-PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
-START_FRAMES = 5            # 连续语音 ~150ms → 开口
-SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
-SPEAK_HANGOVER = 0.7        # 整轮播完后的保护缓冲（秒）
-MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s
+PRE_ROLL_FRAMES, START_FRAMES, SPEAK_START_FRAMES = 7, 5, 12
+SPEAK_HANGOVER, MAX_UTTERANCE_FRAMES = 0.7, 200
 class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
@@ -169,6 +166,8 @@ class ReachyFSM:
                 self._guard_until = time.monotonic() + SPEAK_HANGOVER
             self._speech_guard = False
             reply = "".join(self._reply_parts)
+            if not reply and turn == self.turn_id and not self._interrupt.is_set():
+                self._unspoken.clear()
             await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
                                     self._interrupt.is_set())
             print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())} "

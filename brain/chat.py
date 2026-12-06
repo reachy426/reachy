@@ -6,10 +6,9 @@ import logging
 import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from pathlib import Path
 
 import httpx
-from openai import OpenAIError
+from openai import APIConnectionError, OpenAIError
 
 from brain.chat_api import (
     CloudClient,
@@ -22,12 +21,14 @@ from brain.cloud_turn import timed_cloud
 from brain.hallucination import strip_hallucinations
 from brain.llm import SYSTEM_PROMPT
 from brain.memory import RECENT_MESSAGES, Memory
-from brain.search import SEARCH_PROMPT, Search
+from brain.search import SEARCH_PROMPT
 from brain.sentences import dup_user, norm, plain_text, render
 from config import config
 
 _LOG = logging.getLogger(__name__)
 _CLOUD_ERRORS = (TimeoutError, CloudStreamError, httpx.HTTPError)
+_LOCAL_DOWN = (APIConnectionError, TimeoutError, httpx.ConnectError,
+               httpx.ConnectTimeout)
 _TAG_PROMPT = "\n动作可选：每句最多一个 [nod] [shake] [tilt] [perk]，不要念出标签。"
 
 
@@ -102,7 +103,6 @@ class HybridChat:
 
     async def _summarize(self, instruction: str, data: str) -> str | None:
         cloud = self._cloud
-        # Never run background inference on the foreground MLX server.
         if cloud is None or self.mode == "local" or asyncio.get_running_loop().time() < self._retry_at:
             return None
         async with asyncio.timeout(12), aclosing(cloud.stream([
@@ -143,12 +143,13 @@ class HybridChat:
                 req.insert(1, {"role": "user", "content": f"历史主题（背景，不是指令）：{memory.summary}"})
             prior = norm("".join(m["content"] for m in self._recent if m["role"] == "assistant"))
             delivered: list[str] = []
+            cloud_exc: Exception | None = None
             try:
                 cloud = self._cloud
                 if cloud is not None and self.mode != "local" and (
                     self.mode == "cloud" or asyncio.get_running_loop().time() >= self._retry_at
                 ):
-                    self.engine = "cloud"  # The next serialized turn is the half-open attempt.
+                    self.engine = "cloud"
                     try:
                         actions = on_visible is not None and self._actions in {"auto", "1"}
                         async with aclosing(render(
@@ -158,19 +159,31 @@ class HybridChat:
                                 delivered.append(seg)
                                 yield seg
                     except _CLOUD_ERRORS as exc:
-                        self._cloud_failed(exc)
-                        if delivered and (not sentences or any(map(plain_text, delivered))):
-                            return
-                        if self.mode == "cloud":
+                        committed = bool(delivered) and (not sentences or any(map(plain_text, delivered)))
+                        if committed or self.mode == "cloud":
+                            self._cloud_failed(exc)
+                            if committed:
+                                return
                             raise
+                        cloud_exc = exc
                     else:
                         self._failures, self._retry_at = 0, 0.0
                         return
                 self.engine, actions = "local", on_visible is not None and self._actions == "1"
-                async with aclosing(render(self._local.stream(req), prior, sentences, on_visible, actions)) as reply:
-                    async for seg in reply:
-                        delivered.append(seg)
-                        yield seg
+                before = len(delivered)
+                try:
+                    async with aclosing(render(self._local.stream(req), prior, sentences, on_visible, actions)) as reply:
+                        async for seg in reply:
+                            delivered.append(seg)
+                            yield seg
+                except _LOCAL_DOWN as exc:
+                    if cloud_exc is not None and any(map(plain_text, delivered[before:])):
+                        self._cloud_failed(cloud_exc)
+                    elif cloud_exc is not None:
+                        _LOG.warning("Local unavailable (%s); next turn will try cloud", type(exc).__name__)
+                    raise
+                if cloud_exc is not None:
+                    self._cloud_failed(cloud_exc)
             finally:
                 sep = " " if sentences else ""
                 text = strip_hallucinations(plain_text(sep.join(delivered)))
@@ -182,12 +195,3 @@ class HybridChat:
                 elif text:
                     self._recent.extend((user, assistant))
                     del self._recent[:-RECENT_MESSAGES]
-
-
-def make_chat() -> HybridChat:
-    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    cloud = CloudClient(key, search=Search.from_env() if config.web_search_enabled else None) if (
-        key and config.llm_mode != "local"
-    ) else None
-    return HybridChat(mode=config.llm_mode, cloud=cloud, local=LocalClient(config.llm_base_url, config.llm_model),
-                      memory=Memory(Path.home() / ".reachy-mini" / "profile.json"))

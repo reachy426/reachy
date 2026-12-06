@@ -92,7 +92,7 @@ class Settings:
     web_search_enabled: bool = _bool("WEB_SEARCH_ENABLED", True)
     cloud_temperature: float = _float("CLOUD_TEMPERATURE", 0.65)
     local_temperature: float = _float("LOCAL_TEMPERATURE", 0.5)
-    cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 1.5))
+    cloud_first_token_timeout: float = max(0.05, _float("CLOUD_FIRST_TOKEN_TIMEOUT", 3.0))
     cloud_stall_timeout: float = max(0.05, _float("CLOUD_STALL_TIMEOUT", 4.5))
     cloud_retry_after: float = max(0.0, _float("CLOUD_RETRY_AFTER", 300.0))
     cloud_recover_after: float = max(0.0, _float("CLOUD_RECOVER_AFTER", 900.0))

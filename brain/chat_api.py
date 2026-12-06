@@ -146,3 +146,20 @@ class LocalClient:
 
     async def close(self) -> None:
         await self.client.close()
+
+
+def make_chat():
+    from pathlib import Path
+
+    from brain.chat import HybridChat
+    from brain.memory import Memory
+
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    cloud = CloudClient(key, search=Search.from_env() if config.web_search_enabled else None) if (
+        key and config.llm_mode != "local"
+    ) else None
+    return HybridChat(
+        mode=config.llm_mode, cloud=cloud,
+        local=LocalClient(config.llm_base_url, config.llm_model),
+        memory=Memory(Path.home() / ".reachy-mini" / "profile.json"),
+    )

@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from brain.chat import HybridChat, make_chat
+from brain.chat import HybridChat
 from brain.chat_api import (
     CloudClient,
     CloudStreamError,
     LocalClient,
     close_cloud_session,
+    make_chat,
 )
 from config import config
 
@@ -123,11 +124,11 @@ class HybridTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.local.stream.call_count, 2)
 
     async def test_factory_auto_without_key(self):
-        with patch.dict("os.environ", {}, clear=True), patch("brain.chat.config", replace(config, llm_mode="auto")):
+        with patch.dict("os.environ", {}, clear=True), patch("brain.chat_api.config", replace(config, llm_mode="auto")):
             chat = make_chat()
         self.addAsyncCleanup(chat.close)
         self.assertIsNone(chat._cloud)
-        with patch.dict("os.environ", {}, clear=True), patch("brain.chat.config", replace(config, llm_mode="cloud")), \
+        with patch.dict("os.environ", {}, clear=True), patch("brain.chat_api.config", replace(config, llm_mode="cloud")), \
                 self.assertRaisesRegex(ValueError, "DEEPSEEK_API_KEY"):
             make_chat()
 

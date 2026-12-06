@@ -127,6 +127,32 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(last[0], 6)
         self.assertAlmostEqual(last[1], 4)
 
+    async def test_failed_turn_drops_unspoken_but_preempt_keeps_it(self):
+        fsm = main.ReachyFSM(FakeMini())
+        fsm.turn_id = 1
+        fsm._unspoken.append("你好 小瑞", 1.0)
+
+        async def boom(text, visible, *, on_search=None):
+            raise TimeoutError("cloud")
+            yield "不可达"
+
+        await fsm._generate_and_speak(1, "你好 小瑞", Mock(speech_segments=boom, engine="local"),
+                                      FakeTTS(), FakeDuplex(), asyncio.Event())
+        self.assertEqual(fsm._unspoken.append("你好小瑞", 1.1), "你好小瑞")
+
+        async def preempt(text, visible, *, on_search=None):
+            fsm.turn_id = 3
+            fsm._interrupt.set()
+            if False:
+                yield "不会播"
+
+        fsm._unspoken.clear()
+        fsm.turn_id = 2
+        fsm._unspoken.append("前半", 2.0)
+        await fsm._generate_and_speak(2, "前半", Mock(speech_segments=preempt, engine="local"),
+                                      FakeTTS(), FakeDuplex(), asyncio.Event())
+        self.assertEqual(fsm._unspoken.append("后半", 2.1), "前半 后半")
+
     def test_static_prompt_matches_language_and_avoids_dialect(self):
         for phrase in ("纯中文问就用纯中文答", "纯英文问就用纯英文答", "专有名词", "咋、啥、整、唠"):
             self.assertIn(phrase, SYSTEM_PROMPT)

@@ -2,7 +2,7 @@
 import asyncio
 import signal
 
-from brain.chat import make_chat
+from brain.chat_api import make_chat
 from brain.runtime import SPEAK_HANGOVER, SPEAK_START_FRAMES, ReachyFSM
 from brain.stt import STT
 from brain.tts import make_tts
