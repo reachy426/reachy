@@ -105,18 +105,19 @@ class DirectorTest(unittest.TestCase):
         self.assertTrue(unknown_paused.paused)
         self.assertIsNone(unknown_paused.music_mode)
 
-    def test_user_stop_blocks_until_new_track(self):
+    def test_user_stop_blocks_across_tracks_until_explicit_enter(self):
         director = Director()
         director.tick(_play(), None, 0.0)
-        director.block()
+        director.user_stop()
         blocked = director.tick(_play(), None, 1.0)
         self.assertFalse(blocked.music_mode)
         self.assertTrue(blocked.blocked)
-        still = director.tick(_play(), None, 2.0)
-        self.assertFalse(still.music_mode)
         nxt = director.tick(_play(track_id="t9"), None, 3.0)
-        self.assertTrue(nxt.music_mode)  # 新曲自动解锁
-        self.assertFalse(nxt.blocked)
+        self.assertFalse(nxt.music_mode)  # 换歌也不回拉
+        paused = director.tick(_play(playing=False), None, 4.0)
+        self.assertFalse(paused.blocked)  # 停止后锁解除
+        resumed = director.tick(_play(track_id="t9"), None, 5.0)
+        self.assertTrue(resumed.music_mode)  # 重新播放视为新会话
 
     def test_dsp_classification_after_wait(self):
         director = Director(classify_wait=0.5, classify_max=0.8)

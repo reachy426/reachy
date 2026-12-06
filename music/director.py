@@ -57,7 +57,7 @@ class Director:
                  classify_max: float = CLASSIFY_MAX) -> None:
         self.classify_wait = classify_wait
         self.classify_max = classify_max
-        self.blocked = False
+        self._user_stopped = False
         self._track = ""
         self._started = 0.0
         self._preset: str | None = None
@@ -65,11 +65,18 @@ class Director:
         self._last_mode: bool | None = None
         self._kind = ""
 
+    @property
+    def blocked(self) -> bool:
+        return self._user_stopped
+
     def block(self) -> None:
-        self.blocked = True
+        """用户 stop（口语/手势）：锁定退出，直到明确要求或停止后重新播放。"""
+        self._user_stopped = True
+
+    user_stop = block
 
     def unblock(self) -> None:
-        self.blocked = False
+        self._user_stopped = False
 
     def rotate_preset(self) -> str:
         """手动「换个动作」：轮切下一套曲风，并锁定在当前曲目。"""
@@ -89,11 +96,12 @@ class Director:
         pulse = self._pulse(now)
         if playback is None:  # 未知：不伪造暂停，交给麦克风两级逻辑
             return Decision(self._preset or DEFAULT_PRESET, None,
-                            bool(features and features.paused), pulse, self._track, self.blocked)
+                            bool(features and features.paused), pulse, self._track,
+                            self._user_stopped)
         key = track_key(playback)
         if key != self._track:  # 新曲：一次脉冲 + 解锁 + 重评曲风
             self._track, self._started = key, now
-            self._preset, self.blocked = None, False
+            self._preset = None
             self._kind = ""
             self._pulse_at = now
             pulse = self._pulse(now)
@@ -106,7 +114,9 @@ class Director:
                 print("[META] 播客模式：静音陪伴", flush=True)
             elif kind == "ad":
                 print("[META] 广告中：暂停律动", flush=True)
-        if self.blocked:
+        if not playback.is_playing:
+            self._user_stopped = False  # 停止后重新播放视为新会话
+        if self._user_stopped:
             self._last_mode = False
             return Decision(self._preset or DEFAULT_PRESET, False, True, pulse, key, True,
                             kind, groove, arc)

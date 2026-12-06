@@ -5,8 +5,7 @@ from __future__ import annotations
 import subprocess
 import urllib.parse
 
-from config import config
-from music import player_api
+from music import duck, player_api
 from music.metadata import request_refresh
 from music.spotify import SpotifyError
 
@@ -37,14 +36,6 @@ CONTROL_PROMPT = ("用户要切歌/暂停/继续/调音量时分别调用 next_t
 PLAY_PROMPT = ("用户想听某首歌或某位歌手时调用 play_spotify_track（query=歌名，artist 可选）；"
                "播放结果以工具返回为准，不要编造已播放。")
 
-_STATE = {"ducked": False, "saved_volume": None, "paused": False, "controlled": False}
-
-
-def control_mark() -> None:
-    """本轮已执行播放控制：结束后不再覆盖用户的新状态。"""
-    _STATE["controlled"] = True
-
-
 def _no_api_message(action: str) -> str:
     return (f"未配置 Spotify Web API 授权，无法{action}；请配置 SPOTIFY_CLIENT_ID 并运行 "
             f"python -m music.spotify，或手动在本机 Spotify 操作。")
@@ -68,7 +59,7 @@ def _run(action: str, fn) -> str:
         return f"{action}失败：{exc}"
     if status not in (200, 202, 204):
         return _status_message(status, action)
-    control_mark()
+    duck.control_mark()
     request_refresh()
     return f"{action}成功。"
 
@@ -97,7 +88,7 @@ def set_volume(volume: int) -> str:
     api = player_api.api()
     if api is None:
         if player_api.applescript_volume(percent):
-            control_mark()
+            duck.control_mark()
             request_refresh()
             return f"音量已设为 {percent}%。"
         return _no_api_message("调整音量")
@@ -107,7 +98,7 @@ def set_volume(volume: int) -> str:
         return f"调整音量失败：{exc}"
     if status not in (200, 202, 204):
         return _status_message(status, "调整音量")
-    control_mark()
+    duck.control_mark()
     request_refresh()
     return f"音量已设为 {percent}%。"
 
@@ -136,58 +127,11 @@ def play_track(query: str, artist: str | None = None) -> str:
             return _status_message(status, "播放")
     except (SpotifyError, PermissionError) as exc:
         return f"Spotify 暂时不可用：{exc}"
-    control_mark()
+    duck.control_mark()
     request_refresh()
     return f"已开始播放《{found['name']}》 - {found['artist']}"
 
 
-def duck_on_speech() -> str:
-    """用户开口：按配置降音或暂停（在后台线程执行）。"""
-    if not config.music_duck_on_speech:
-        return ""
-    api = player_api.api()
-    now = player_api.now_playing(api)
-    if not now or not now.get("playing"):
-        return ""
-    _STATE.update(ducked=True, controlled=False, paused=False, saved_volume=now.get("volume"))
-    if config.music_speech_action == "pause":
-        ok = False
-        if api is not None:
-            try:
-                ok = player_api.pause(api) in (200, 202, 204)
-            except (SpotifyError, PermissionError):
-                ok = False
-        else:
-            ok = player_api.applescript("pause")
-        _STATE["paused"] = ok
-        return "已暂停音乐。" if ok else "暂停失败：没有可用的 Spotify 控制通道。"
-    saved = now.get("volume")
-    if saved is None:
-        return ""
-    target = max(0, min(100, int(saved * config.music_duck_ratio)))
-    _STATE["saved_volume"] = saved
-    return set_volume(target)
-
-
-def restore_after_turn() -> str:
-    """本轮结束：未被播放控制覆盖时恢复开口前的音量/播放状态。"""
-    if not _STATE["ducked"]:
-        return ""
-    saved, paused, controlled = _STATE["saved_volume"], _STATE["paused"], _STATE["controlled"]
-    _STATE.update(ducked=False, controlled=False, paused=False, saved_volume=None)
-    if controlled:
-        return ""
-    api = player_api.api()
-    if paused:
-        try:
-            ok = (player_api.resume(api) in (200, 202, 204)) if api else player_api.applescript("play")
-        except (SpotifyError, PermissionError):
-            ok = False
-        if ok:
-            request_refresh()
-        return "已恢复播放。" if ok else "恢复播放失败。"
-    if saved is not None:
-        message = set_volume(saved)
-        _STATE["controlled"] = False
-        return message
-    return ""
+# 兼容旧 import：实际状态在 music.duck
+duck_on_speech = duck.duck_on_speech
+restore_after_turn = duck.restore_after_turn

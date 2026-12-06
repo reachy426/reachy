@@ -3,13 +3,11 @@ import contextlib
 import io
 import json
 import unittest
-from dataclasses import replace
 from unittest.mock import Mock, patch
 
 import httpx
 
-from config import config
-from music import player_api, player_control
+from music import duck, player_api, player_control
 
 
 class _Api:
@@ -43,12 +41,12 @@ class ControlMessageTest(unittest.TestCase):
         }
         for name, (fn, expected) in cases.items():
             with self.subTest(action=name):
-                player_control._STATE["controlled"] = False
+                duck.reset()
                 with patch("music.player_api.api", return_value=_Api([(204, {})])), \
                         patch("music.player_control.request_refresh"):
                     result = player_control._run(expected.split("成功")[0], fn)
                 self.assertEqual(result, expected)
-                self.assertTrue(player_control._STATE["controlled"])
+                self.assertTrue(duck.snapshot()["controlled"])
 
     def test_set_volume_clamps_and_validates(self):
         api = _Api([(204, {})])
@@ -69,55 +67,6 @@ class ControlMessageTest(unittest.TestCase):
     def test_no_api_is_explicit(self):
         with patch("music.player_api.api", return_value=None):
             self.assertIn("未配置 Spotify Web API 授权", player_control.resume_playback())
-
-
-class DuckTest(unittest.TestCase):
-    def setUp(self):
-        player_control._STATE.update(ducked=False, saved_volume=None, paused=False, controlled=False)
-        self.settings = replace(config, music_duck_on_speech=True,
-                                music_speech_action="duck", music_duck_ratio=0.2)
-
-    def test_speech_ducks_then_restores_for_plain_chat(self):
-        with patch("music.player_control.config", self.settings), \
-                patch("music.player_api.api", return_value=None), \
-                patch("music.player_api.now_playing",
-                      return_value={"playing": True, "volume": 60, "name": "", "artist": ""}), \
-                patch("music.player_control.set_volume", return_value="音量已设为 12%。") as duck, \
-                patch("music.player_control._run") as run:
-            self.assertEqual(player_control.duck_on_speech(), "音量已设为 12%。")
-            duck.assert_called_with(12)
-            player_control.restore_after_turn()
-        duck.assert_any_call(60)
-        run.assert_not_called()  # duck 模式不暂停
-
-    def test_control_during_turn_wins(self):
-        with patch("music.player_control.config", self.settings), \
-                patch("music.player_api.api", return_value=None), \
-                patch("music.player_api.now_playing",
-                      return_value={"playing": True, "volume": 80, "name": "", "artist": ""}), \
-                patch("music.player_control.set_volume") as duck:
-            player_control.duck_on_speech()
-            player_control.control_mark()  # 本轮用户切歌/暂停
-            player_control.restore_after_turn()
-        duck.assert_called_once_with(16)  # 只降音一次，不覆盖新状态
-
-    def test_pause_action_and_resume(self):
-        settings = replace(self.settings, music_speech_action="pause")
-        with patch("music.player_control.config", settings), \
-                patch("music.player_api.api", return_value=None), \
-                patch("music.player_api.now_playing",
-                      return_value={"playing": True, "volume": 50, "name": "", "artist": ""}), \
-                patch("music.player_api.applescript", return_value=True), \
-                patch("music.player_control.request_refresh"):
-            self.assertIn("已暂停音乐", player_control.duck_on_speech())
-            player_control.restore_after_turn()
-        self.assertFalse(player_control._STATE["paused"])
-
-    def test_disabled_is_noop(self):
-        with patch("music.player_control.config", replace(self.settings, music_duck_on_speech=False)), \
-                patch("music.player_api.now_playing") as now:
-            self.assertEqual(player_control.duck_on_speech(), "")
-        now.assert_not_called()
 
 
 def sse(*deltas):

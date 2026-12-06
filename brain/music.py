@@ -20,6 +20,10 @@ MUSIC_PROMPT = ("用户只要提到「放首歌 / 放音乐 / 跟着这首歌动
 _ENTER = re.compile(r"(放|播|听).{0,4}(歌|音乐|曲)|跟着.{0,4}(音乐|节奏|节拍|动|晃|摇)|(音乐|听歌)模式")
 _NEGATIVE = re.compile(r"别|不要|停止|停下|退出|关闭|不听")
 _SWITCH = re.compile(r"换(一个|个|种)?(动作|风格|跳法|姿势)")
+_STOP = re.compile(r"停止音乐|停止播放|别放了|关掉音乐|关音乐|停止唱歌|关掉歌")
+_CONTROL = re.compile(r"暂停|继续|下一首|上一首|切歌|音量|声音|大点声|小点声|"
+                      r"退出|关闭音乐|别唱|聊天|聊聊天|聊会天")
+_QUESTION = re.compile(r"[？?]|吗|呢|什么|怎么|为什么|哪|谁|几点|多少|能不能|可以帮")
 SET_MUSIC = {"type": "function", "function": {
     "name": "set_music_mode",
     "description": "开关听歌模式：开启后只跟节拍律动，不回应歌词；关闭后恢复正常对话。",
@@ -52,6 +56,24 @@ class MusicMode:
         self.enabled = False
         print(f"[MUSIC] 退出听歌模式（{reason}）", flush=True)
 
+    def exit_by_user(self, reason: str) -> None:
+        """用户主动退出：同时锁住 director，避免下一秒被元数据拉回听歌模式。"""
+        from music.director import director
+
+        director.user_stop()
+        self.exit(reason)
+
+    def classify(self, text: str) -> str:
+        """听歌模式下的文本判决：lyrics / switch / stop / exit / pass。"""
+        folded = text.casefold().replace(" ", "")
+        if _SWITCH.search(folded):
+            return "switch"
+        if _STOP.search(folded):
+            return "stop"
+        if self.wake_word(text) or _CONTROL.search(folded) or _QUESTION.search(folded):
+            return "exit"
+        return "lyrics"
+
     def set(self, enabled: bool, now: float | None = None) -> str:
         if enabled:
             self.enter(now)
@@ -79,15 +101,16 @@ class MusicMode:
         return bool(_ENTER.search(folded))
 
     def filter_text(self, text: str) -> str | None:
-        """听歌模式下：唤醒词放行并退出，其余歌词丢弃（只打印，不进 LLM）。"""
+        """兼容旧接口：lyrics→None（并打印），其余原样返回。"""
         if not self.enabled:
             return text
-        if self.wake_word(text):
-            self.exit("唤醒词")
-            return text
-        if _SWITCH.search(text.replace(" ", "")):
+        verdict = self.classify(text)
+        if verdict == "switch":
             self.switch_style()
             return None
+        if verdict != "lyrics":
+            self.exit_by_user("用户指令")
+            return text
         print(f"[MUSIC] 忽略歌词片段：{text}", flush=True)
         return None
 

@@ -16,7 +16,7 @@ from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
-from music import player_control
+from music import duck, player_control
 from robot.vision import FaceTracker
 
 
@@ -68,11 +68,8 @@ class ReachyFSM:
     def react_gesture(self, gesture: str | None, now: float) -> None:
         """本地 ANE 手势：停=闭嘴打断，挥手=唤醒+示意，竖拇指=正向反馈+点头。"""
         if gesture == "stop" and music.enabled:
-            from music.director import director
-
             print("[GESTURE] 触发 stop → 退出听歌模式", flush=True)
-            director.block()
-            music.exit("手势 stop")
+            music.exit_by_user("手势 stop")
         elif gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
             print("[GESTURE] 触发 stop → 打断播报", flush=True)
             self.interrupt_turn(self._duplex)
@@ -120,7 +117,9 @@ class ReachyFSM:
                         if guard:  # 仅真实打断播报才算交互；空闲杂音不重置打盹计时
                             self.affect.on_interrupt(now)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
-                        asyncio.create_task(asyncio.to_thread(player_control.duck_on_speech))
+                        if not music.enabled:  # 听歌模式等有效文本再降音，避免歌词触发
+                            asyncio.create_task(asyncio.to_thread(duck.duck_on_speech))
+                            asyncio.create_task(self._duck_watchdog())
                     continue
                 frames.append(frame)
                 silent = 0 if vad_listen.is_speech(frame) else silent + 1
@@ -132,17 +131,33 @@ class ReachyFSM:
             if len(text) >= 2 and turn == self.turn_id:  # 过滤单字碎片
                 if is_echo(text, self._spoken_norm):
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
+                    if duck.ducked():
+                        asyncio.create_task(asyncio.to_thread(duck.restore_after_turn))
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
                     if not music.enabled and music.enter_phrase(text):  # 本地直通兜底
-                        print("[MUSIC] 本地直通：进入听歌模式", flush=True)
-                        music.enter()
-                        continue
-                    text = music.filter_text(text)  # 听歌模式：歌词丢弃，唤醒词放行
-                    if text is None:
-                        continue
+                        print("[MUSIC] 本地直通：进入听歌模式", flush=True); music.enter(); continue
+                    if music.enabled:  # 听歌模式判决：歌词丢弃，控制/提问退出并正常响应
+                        verdict = music.classify(text)
+                        if verdict == "lyrics":
+                            print(f"[MUSIC] 忽略歌词片段：{text}", flush=True)
+                            asyncio.create_task(asyncio.to_thread(duck.restore_after_turn))
+                            continue
+                        if verdict == "switch":
+                            music.switch_style()
+                            continue
+                        if verdict == "stop":
+                            music.exit_by_user("停止音乐")
+                            asyncio.create_task(asyncio.to_thread(player_control.pause_playback))
+                        else:
+                            music.exit_by_user("用户指令")
+                            asyncio.create_task(asyncio.to_thread(duck.duck_on_speech))
+                            asyncio.create_task(self._duck_watchdog())
                     self.affect.on_speech(time.monotonic())  # 仅有效文本唤醒/重置打盹
                     self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
+    async def _duck_watchdog(self) -> None:
+        await asyncio.sleep(duck.STALE_SEC + 1); await asyncio.to_thread(duck.restore_if_stale)
+
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         self._tts = tts  # 供主动问候播放固定短句（不经过 LLM）
         while not stop_event.is_set():
