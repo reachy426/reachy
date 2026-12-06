@@ -11,7 +11,7 @@ import numpy as np
 from motion.affect import Affect
 from motion.audio_dsp import AudioDsp, Features
 from motion.gaze import GazeController
-from motion.groove import Groove
+from motion.groove import Groove, _at
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
@@ -96,6 +96,30 @@ class TempoTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             groove.update(paused, 14.0, voice=False, allowed=True)
         self.assertFalse(groove.active)
+
+
+class AutocorrBoundsTest(unittest.TestCase):
+    def test_safe_index_clamps_any_position(self):
+        self.assertEqual(_at(np.array([1.0, 2.0, 3.0]), 304), 3.0)
+        self.assertEqual(_at(np.array([1.0, 2.0, 3.0]), -5), 1.0)
+        self.assertEqual(_at(np.array([]), 7), 0.0)
+
+    def test_267_frames_at_low_and_high_bpm_never_raises(self):
+        for bpm in (60.0, 65.0, 70.0, 75.0, 120.0, 160.0):
+            with self.subTest(bpm=bpm):
+                dsp, groove = AudioDsp(), Groove()
+                period, t, nxt, frames = 60.0 / bpm, 0.0, 0.0, 0
+                with contextlib.redirect_stdout(io.StringIO()):
+                    while frames < 267:
+                        hit = t >= nxt
+                        if hit:
+                            nxt += period
+                        groove.update(dsp.feed(_frame(hit), t), t, voice=False, allowed=True)
+                        t += 0.03
+                        frames += 1
+                self.assertGreaterEqual(groove.confidence, 0.0)
+                if bpm < 65.0:
+                    self.assertFalse(groove.locked)
 
 
 class TransientTest(unittest.TestCase):

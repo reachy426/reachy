@@ -1,16 +1,20 @@
 """元数据链路：AppleScript 解析、Failover 退避、403 跳过、Worker 不阻塞。"""
 import contextlib
 import io
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest import mock
 
 from music.metadata import (
+    _SCRIPT,
     AppleScriptSource,
     FailoverSource,
     Playback,
     PlaybackWorker,
+    SpotifySource,
     parse_applescript,
 )
 from music.spotify import RetryAfter, SpotifyWebApi
@@ -36,6 +40,43 @@ class AppleScriptParseTest(unittest.TestCase):
         assert playback is not None
         self.assertEqual(playback.album, "Album|Deluxe")
         self.assertIsNone(parse_applescript("playing||Band|Album"))
+
+
+@unittest.skipUnless(shutil.which("osacompile"), "需要 macOS osacompile")
+class AppleScriptSyntaxTest(unittest.TestCase):
+    def test_generated_script_compiles_for_both_players(self):
+        for player in ("Spotify", "Music"):
+            with self.subTest(player=player), tempfile.TemporaryDirectory() as tmp:
+                source = __import__("pathlib").Path(tmp) / "probe.applescript"
+                source.write_text(_SCRIPT.format(player=player), encoding="utf-8")
+                proc = subprocess.run(["osacompile", "-o", str(source.with_suffix(".scpt")), str(source)],
+                                      capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("-2741", proc.stderr)
+
+
+class SpotifyAuthHintTest(unittest.TestCase):
+    def test_missing_token_warns_once_then_falls_back(self):
+        class Api:
+            def __init__(self):
+                self.calls = 0
+
+            def currently_playing(self):
+                self.calls += 1
+                raise RuntimeError("缺少 refresh_token，请先 --spotify-login")
+
+        api = Api()
+        source = SpotifySource(api)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    source.poll()
+        text = buffer.getvalue()
+        self.assertEqual(text.count("[META] Spotify Web API 未授权"), 1)
+        self.assertIn("python -m music.spotify", text)
+        self.assertIn("AppleScript", text)
+        self.assertEqual(api.calls, 3)
 
 
 class AppleScriptFailureTest(unittest.TestCase):

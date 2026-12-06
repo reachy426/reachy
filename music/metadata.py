@@ -32,24 +32,24 @@ _SCRIPT = """
 if application "{player}" is not running then return ""
 tell application "{player}"
   try
-    set st to (player state as text)
+    set state_text to (player state as text)
   on error
     return ""
   end try
   try
-    set nm to (name of current track) as text
+    set track_name to (name of current track) as text
   on error
     return ""
   end try
-  set ar to ""
-  set al to ""
+  set track_artist to ""
+  set track_album to ""
   try
-    set ar to (artist of current track) as text
+    set track_artist to (artist of current track) as text
   end try
   try
-    set al to (album of current track) as text
+    set track_album to (album of current track) as text
   end try
-  return st & "|" & nm & "|" & ar & "|" & al
+  return state_text & "|" & track_name & "|" & track_artist & "|" & track_album
 end tell
 """
 
@@ -108,9 +108,18 @@ class AppleScriptSource:
 class SpotifySource:
     def __init__(self, api) -> None:
         self.api = api
+        self._warned = False
 
     def poll(self) -> Playback | None:
-        raw = self.api.currently_playing()
+        try:
+            raw = self.api.currently_playing()
+        except Exception as exc:  # 未授权/刷新失败都降级 AppleScript
+            if not self._warned:
+                self._warned = True
+                detail = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+                print(f"[META] Spotify Web API 未授权（请先运行 python -m music.spotify），"
+                      f"已降级 AppleScript：{detail}", flush=True)
+            raise
         if raw is None:
             return None
         genres = self.api.artist_genres(raw.get("artist_id", ""))

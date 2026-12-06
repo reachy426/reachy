@@ -16,6 +16,13 @@ from motion.audio_dsp import Features
 from music.presets import Preset, get
 
 WINDOW_SEC = 8.0
+
+
+def _at(array: np.ndarray, index: float) -> float:
+    """把任意插值下标钳到 [0, len-1]，保证任何缓冲长度下都不越界。"""
+    if array.size == 0:
+        return 0.0
+    return float(array[max(0, min(array.size - 1, round(index)))])
 MIN_SEC = 4.0                 # 冷启动：真实音频不足 4s 时置信度记 0
 MIN_BPM, MAX_BPM = 65.0, 160.0
 CONF_GATE = 0.4
@@ -86,12 +93,13 @@ class Groove:
             self.confidence, self.locked = 0.0, False
             return
         k = lo + int(np.argmax(corr[lo:hi]))
+        k = min(max(k, lo), len(corr) - 2)  # 任何长度/边界都钳在合法下标内
         lag = float(k)
-        prev, cur, nxt = float(corr[k - 1]), float(corr[k]), float(corr[k + 1])
+        prev, cur, nxt = float(_at(corr, k - 1)), float(_at(corr, k)), float(_at(corr, k + 1))
         denom = prev - 2.0 * cur + nxt
         if abs(denom) > 1e-12:  # 抛物线插值：亚帧精度，避免 30ms 网格量化
             lag += 0.5 * (prev - nxt) / denom
-        if lag / 2 >= 60.0 / MAX_BPM and corr[round(lag / 2)] > 0.8 * cur:
+        if lag / 2 >= 60.0 / MAX_BPM and _at(corr, lag / 2) > 0.8 * cur:
             lag /= 2.0  # 自相关峰常落在 2× 周期：快歌优先取半拍
         peak = cur / energy
         bpm = 60.0 / (lag * GRID)

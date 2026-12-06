@@ -76,6 +76,7 @@ VLM_ENABLED=1
 - **导演**（`music/director.py`）：主线程唯一决策。曲目 ID（缺 ID 用 `name|artist|album`）变化 → 1.2s 换歌上挑脉冲并解锁；每曲只锁一次预设；`is_playing` 映射听歌模式（True→进入并屏蔽歌词插嘴，False→0.8s 淡出并退出）；`snapshot() is None` 视为未知、不伪造暂停；用户口语/竖掌 stop 优先，直到新曲或再次手动开启。
 - **动作与安全**：音乐态 pitch/roll ±20°、yaw 15°、角速度 45°/s，叠加 `|head_yaw - body_yaw| ≤ 60°` 线束保护；非音乐态仍 6°/4°/12°/s、打盹 12°。
 - **诊断与兜底**：启动打印 `[META] 元数据轮询已启动 source=…`；AppleScript 非 0 退出/解析失败首次打印 `[META] AppleScript 失败：…`（同类只打一次）；首次拿到播放中曲目或切歌打印 `[META] 检测到播放：名 - 歌手 (playing/paused)`。曲目脚本按字段独立 `try`，artist/album 缺失用 `""` 兜底；`stopped` 视为暂停。
+- **AppleScript 健壮性**：脚本用非保留变量名（`state_text` 等）并逐字段 try，`osacompile` 真机语法校验进 CI；`SPOTIFY_CLIENT_ID` 已配但缺 token/刷新失败时首次提示 `[META] Spotify Web API 未授权（请先运行 python -m music.spotify），已降级 AppleScript`。自相关所有下标经 `_at()` 钳位，任意缓冲长度不越界。
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。
 - **换风格口令**：听歌模式下「换一个动作 / 换个风格 / 换个跳法」不当歌词丢弃，直接按 funk→edm→rock→hiphop→indie→ambient 轮切并锁定当前曲目，打印 `[MUSIC] 手动切换曲风 → <preset>`。
 - **采音**：`MUSIC_AUDIO_DEVICE`（如 BlackHole）44.1/48kHz 独立采音只供 DSP，不占语音麦克风；走麦克风时低频桶 80–350Hz、锁拍门槛 0.25。状态行每 2.5s 恒显 `曲风/曲目/est BPM/conf/agc/rms`。
