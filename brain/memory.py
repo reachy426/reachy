@@ -8,6 +8,8 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from brain.dialogue_log import recent_messages
+
 _LOG = logging.getLogger(__name__)
 Summarize = Callable[[str, str], Awaitable[str | None]]
 RECENT_MESSAGES = 36
@@ -52,6 +54,8 @@ class Memory:
             pass
         except Exception as exc:  # noqa: BLE001 — Memory is best effort.
             _LOG.warning("Memory profile load failed (%s)", type(exc).__name__)
+        if not self.recent:
+            self.recent.extend(await asyncio.to_thread(recent_messages))
         return self._profile
 
     def begin(self) -> None:

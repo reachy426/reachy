@@ -17,6 +17,7 @@ class MemoryTest(unittest.IsolatedAsyncioTestCase):
         self.path = Path(temp.name) / "profile.json"
         self.memory = Memory(self.path)
         self.addAsyncCleanup(self.memory.close)
+        self.enterContext(patch("brain.memory.recent_messages", return_value=[]))
 
     async def test_evict_in_complete_turns_and_retry_failed_batch(self):
         inputs = []

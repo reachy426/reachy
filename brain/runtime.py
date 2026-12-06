@@ -6,6 +6,7 @@ from enum import Enum, auto
 import numpy as np
 from reachy_mini.utils import create_head_pose
 
+from brain.dialogue_log import append_turn
 from brain.hallucination import is_echo, norm_text
 from brain.speak import stream_speak
 from brain.unspoken import Unspoken
@@ -14,7 +15,7 @@ from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.safety import ANTENNA_LIMIT, clamp_sym
-from motion.talking import GestureOverlay, HeadLimiter, TalkingAnimation
+from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 from robot.vision import FaceTracker
 
 
@@ -28,21 +29,22 @@ PRE_ROLL_FRAMES = 7         # 开口前预录 ~210ms
 START_FRAMES = 5            # 连续语音 ~150ms → 开口
 SPEAK_START_FRAMES = 12      # 播报期打断需连续 ≥12 帧（~360ms）持续有效人声
 SPEAK_HANGOVER = 0.7        # 整轮播完后的保护缓冲（秒）
-MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s（PCM 缓冲上限）
+MAX_UTTERANCE_FRAMES = 200  # 单次语音上限 ~6s
 class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
         self.state = State.IDLE
         self.current_rms = 0.0
-        self.turn_id = 0                          # 开口即自增，旧轮据此废弃
-        self._speech_guard = False                # 播报期保护：整轮 TTS 期间锁定高门限
-        self._guard_until = 0.0                   # 整轮播完后的 Hangover 截止时刻
-        self._spoken_norm = ""                    # 机器人刚播内容（归一化），用于回声去重
+        self.turn_id = 0
+        self._speech_guard = False
+        self._guard_until = 0.0
+        self._spoken_norm = ""
         self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
-        self.overlay, self.head_limit = GestureOverlay(), HeadLimiter()
+        self.overlay, self.body, self.head_limit = GestureOverlay(), BodyCue(), HeadLimiter()
+        self._reply_parts: list[str] = []
         self._interrupt = asyncio.Event()
         self.vads: tuple = ()
         self._dance = DanceAnimation(mini)
@@ -61,13 +63,14 @@ class ReachyFSM:
             t = now - t0
             if self.state is State.SPEAKING:
                 head, antennas = self._talking.pose_at(t, self.current_rms)
-                body, gain = 0.0, config.dialogue_gain
+                body, gain = self.body.update(now, dt), config.dialogue_gain
             elif self.state is State.DANCING:
                 head, antennas, body = self._dance.pose_at(t)
                 gain = 0.0  # 律动优先，暂停视觉覆盖
             else:
                 head, antennas = self._idle._pose_at(t)
-                body, gain = 0.0, config.idle_gain if self.state is State.IDLE else config.dialogue_gain
+                body = self.body.update(now, dt)
+                gain = config.idle_gain if self.state is State.IDLE else config.dialogue_gain
             if vision is not None and gain > 0.0:
                 head = self.gaze.apply(head, vision.latest(), dt, gain)
             yaw, pitch, perk = self.overlay.update(now, dt)
@@ -102,6 +105,8 @@ class ReachyFSM:
                         self.interrupt_turn(duplex, keep_unspoken=not guard and self.state is not State.SPEAKING)
                         prev_vad = vad_listen
                         frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
+                        now = time.monotonic()
+                        self.overlay.trigger("heard", now); self.body.nudge(now, 2)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
@@ -137,13 +142,11 @@ class ReachyFSM:
         if turn != self.turn_id:
             return
         self._interrupt = asyncio.Event()
+        self._reply_parts = []
         self.transition(State.THINKING)
-        first = ""
 
         def note_segment(segment: str) -> None:
-            nonlocal first
-            if not first:
-                first = " ".join(segment.splitlines())[:40]
+            self._reply_parts.append(segment)
             self._note_spoken(segment)
 
         def thinking() -> None:
@@ -165,8 +168,11 @@ class ReachyFSM:
             if self._speech_guard:
                 self._guard_until = time.monotonic() + SPEAK_HANGOVER
             self._speech_guard = False
-            stt = " ".join(text.splitlines())
-            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={stt} reply={first}", flush=True)
+            reply = "".join(self._reply_parts)
+            await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
+                                    self._interrupt.is_set())
+            print(f"[TURN] engine={getattr(llm, 'engine', 'local')} stt={' '.join(text.splitlines())} "
+                  f"reply={' '.join(reply.splitlines())[:40]}", flush=True)
 
     def _reset_cues(self) -> None:
         self.overlay.reset()
@@ -178,12 +184,16 @@ class ReachyFSM:
             self._unspoken.clear()
         self._interrupt.set()
         duplex.clear_spk()
+        self.body.reset()
         self._reset_cues()
 
     def _on_speech_start(self) -> None:
+        now = time.monotonic()
+        self.overlay.trigger("speak", now); self.body.nudge(now, 4)
         self._unspoken.clear()
         self.transition(State.SPEAKING)
         self._speech_guard = True
+
     def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重
         self._spoken_norm = (self._spoken_norm + norm_text(seg))[-256:]
     def _set_rms(self, value: float) -> None:

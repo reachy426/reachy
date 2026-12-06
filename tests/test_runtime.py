@@ -15,6 +15,9 @@ from motion.talking import HeadLimiter
 
 
 class RuntimeTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("brain.runtime.append_turn"))
+
     async def test_default_factory_warms_and_closes(self):
         stop = asyncio.Event()
         llm = Mock(warmup=AsyncMock(), close=AsyncMock())
@@ -52,7 +55,7 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         with patch("brain.speak.THINK_DELAY", 0.001), patch.object(fsm.overlay, "trigger", trigger), \
                 patch.object(fsm.overlay, "reset", reset), patch("brain.runtime.print") as output:
             await fsm._generate_and_speak(1, "原文\n续句", llm, FakeTTS(n=2), FakeDuplex(), asyncio.Event())
-        self.assertEqual([c.args[0] for c in trace.call_args_list], ["thinking", "reset", "nod"])
+        self.assertEqual([c.args[0] for c in trace.call_args_list], ["thinking", "reset", "speak", "nod"])
         logs = [call.args[0] for call in output.call_args_list if call.args[0].startswith("[TURN]")]
         self.assertEqual(logs, ["[TURN] engine=cloud stt=原文 续句 reply=这是已经生成的回复。"])
 

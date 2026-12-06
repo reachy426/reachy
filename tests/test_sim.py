@@ -89,6 +89,9 @@ class FakeLLM:
 
 
 class SimTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(mock.patch("brain.runtime.append_turn"))
+
     async def test_1_idle_stop(self):
         """空闲停止：三协程启动后置 stop，_run 干净退出并释放 duplex。"""
         duplex = FakeDuplex()

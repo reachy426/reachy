@@ -83,6 +83,7 @@ class Settings:
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
 
     # --- LLM ---
+    dialogue_log: str = _env("DIALOGUE_LOG", os.path.expanduser("~/.reachy-mini/dialogue.jsonl"))
     llm_base_url: str = _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1")
     llm_model: str = _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit")
     llm_mode: str = _env("LLM_MODE", "auto").strip().lower()

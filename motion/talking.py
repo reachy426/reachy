@@ -23,10 +23,10 @@ ANTENNA_FREQ = 1.2
 
 
 class TalkingAnimation:
-    """RMS → 围绕初始位姿的点头/摆头/天线摆动；静默（RMS=0）时静止。"""
+    """说话期保持可见头部动作；RMS 只在底噪之上继续加大。"""
 
     def pose_at(self, t: float, rms_level: float):
-        level = min(1.0, float(rms_level) * 4.0)  # rms≈0.25 即满幅
+        level = min(1.0, max(0.7, float(rms_level) * 4.0))
         pitch = clamp_sym(
             TALK_PITCH_AMP * level * math.sin(2 * math.pi * PITCH_FREQ * t),
             HEAD_PITCH_LIMIT,
@@ -45,7 +45,9 @@ class TalkingAnimation:
 
 # Shared hard caps for the overlay and the final composed head target.
 _GESTURES = {"nod": (0, 3, 0), "shake": (5, 0, 0), "tilt": (3, -2, 0),
-             "perk": (0, 0, 8), "thinking": (0, -1, 3)}
+             "perk": (0, 0, 8), "thinking": (0, -1, 3), "heard": (2, 0, 0), "speak": (4, -3, 0)}
+_BODY_CAP = math.radians(4)
+_BODY_RATE = math.radians(12)
 _YAW_CAP = min(HEAD_YAW_LIMIT, math.radians(6))
 _PITCH_CAP = min(HEAD_PITCH_LIMIT, math.radians(4))
 _RATE = math.radians(12)
@@ -80,6 +82,27 @@ class GestureOverlay:
                         clamp_sym(p + clamp_sym(pitch - p, step), _PITCH_CAP),
                         clamp_sym(a + clamp_sym(antenna - a, step), ANTENNA_LIMIT))
         return self._angles
+
+
+class BodyCue:
+    """Short body-yaw acknowledgement. Later this can aim toward the user."""
+
+    def __init__(self) -> None:
+        self.value = self.target = 0.0
+        self.until = 0.0
+
+    def nudge(self, now: float, degrees: float) -> None:
+        self.target, self.until = math.radians(degrees), now + 0.7
+
+    def reset(self) -> None:
+        self.value = self.target = 0.0
+
+    def update(self, now: float, dt: float) -> float:
+        if now >= self.until:
+            self.target = 0.0
+        step = _BODY_RATE * max(0.0, dt)
+        self.value = clamp_sym(self.value + clamp_sym(self.target - self.value, step), _BODY_CAP)
+        return self.value
 
 
 class HeadLimiter:
