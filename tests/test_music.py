@@ -34,13 +34,23 @@ class MusicModeTest(unittest.TestCase):
             self.assertEqual(mode.filter_text("小瑞，停一下"), "小瑞，停一下")
         self.assertFalse(mode.enabled)
 
-    def test_beat_refreshes_idle_timer(self):
+    def test_sound_refreshes_timeout_even_without_bpm_lock(self):
         mode = MusicMode(idle_exit_sec=20)
         mode.enter(0.0)
-        self.assertFalse(mode.expired(19.9))
-        mode.note_beat(15.0)
+        self.assertFalse(mode.expired(19.9))  # 开启即从 now 起算
+        mode.note_sound(0.05, 15.0)           # 只要求有声音，不要求锁出 BPM
         self.assertFalse(mode.expired(30.0))
-        self.assertTrue(mode.expired(36.0))
+        mode.note_sound(0.001, 20.0)          # 低于底噪不算续期
+        self.assertEqual(mode._last_sound, 15.0)
+        self.assertTrue(mode.expired(40.0))
+
+    def test_enter_phrase_and_first_frame_no_exit(self):
+        mode = MusicMode(idle_exit_sec=20)
+        mode.enter(500.0)
+        self.assertFalse(mode.expired(500.01))  # 开模式首帧绝不秒退
+        self.assertTrue(mode.enter_phrase("进入音乐模式"))
+        self.assertTrue(mode.enter_phrase("打开音乐模式吧"))
+        self.assertFalse(mode.enter_phrase("今天天气不错"))
 
 
 class LyricsDroppedTest(unittest.IsolatedAsyncioTestCase):
@@ -100,6 +110,20 @@ class AutoExitTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 2)
         self.assertFalse(mode.enabled)
         self.assertIn("退出听歌模式（音乐停止", buffer.getvalue())
+
+
+class ToolFlagTest(unittest.TestCase):
+    def test_empty_arguments_default_to_enabled(self):
+        from brain.cloud_turn import _flag
+
+        def call(arguments):
+            return {"function": {"name": "set_music_mode", "arguments": arguments}}
+
+        self.assertTrue(_flag(call("")))
+        self.assertTrue(_flag(call("{}")))
+        self.assertTrue(_flag(call("not-json")))
+        self.assertTrue(_flag(call('{"enabled": true}')))
+        self.assertFalse(_flag(call('{"enabled": false}')))
 
 
 class MusicToolTest(unittest.IsolatedAsyncioTestCase):

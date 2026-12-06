@@ -49,13 +49,16 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         voice = now < getattr(fsm, "_voice_until", 0.0)
         groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
                      and (music_on or not voice))  # 听歌时歌词算音乐，不算人声
-        groove.update(getattr(fsm, "mic_rms", 0.0), now, voice=voice and not music_on,
-                      allowed=groove_ok)
+        mic_rms = getattr(fsm, "mic_rms", 0.0)
+        groove.update(mic_rms, now, voice=voice and not music_on, allowed=groove_ok,
+                      low_rms=getattr(fsm, "mic_low_rms", mic_rms))
         if music_on:
-            if groove.active:
-                music.note_beat(now)
+            music.note_sound(mic_rms, now)  # 有声即续期：间奏/人声段不退出
             if music.expired(now):
                 music.exit("音乐停止，恢复对话")
+        beat = groove.pose_at(t)
+        if music_on and not any(abs(v) > 1e-6 for v in beat):
+            beat = groove.fallback_pose(t, mic_rms)  # 轻柔歌曲没锁拍也要动
         face = vision.latest() if vision is not None else None
         greeting = greeter.update(now, face is not None, idle)
         if greeting:
@@ -71,6 +74,6 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain
             head, antennas, body = fsm.mixer.compose(
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
-                face=face, gaze_gain=gain, groove=groove.pose_at(t) if idle else None)
+                face=face, gaze_gain=gain, groove=beat if idle else None)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)

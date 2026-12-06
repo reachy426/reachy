@@ -27,11 +27,15 @@ def _accumulate(calls: dict[int, dict], deltas: list[dict]) -> None:
 
 
 def _flag(call: dict) -> bool:
+    """空参数/坏 JSON 一律视为启用：模型常把无参调用当开关。"""
+    raw = (call["function"].get("arguments") or "").strip()
     try:
-        parsed = json.loads(call["function"]["arguments"])
+        parsed = json.loads(raw) if raw else {}
     except ValueError:
-        return False
-    return bool(parsed.get("enabled")) if isinstance(parsed, dict) else False
+        return True
+    if not isinstance(parsed, dict) or "enabled" not in parsed:
+        return True
+    return bool(parsed["enabled"])
 
 
 def _query(call: dict) -> str:

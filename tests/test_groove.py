@@ -100,6 +100,41 @@ class GrooveTuningTest(unittest.TestCase):
         self.assertEqual(groove.pose_at(1.0), (0.0, 0.0, 0.0))
 
 
+class LowBandRealMusicTest(unittest.TestCase):
+    def test_low_band_music_with_jitter_locks_65_to_160(self):
+        import random
+
+        rng = random.Random(11)
+        groove = Groove()
+        period, t, next_beat = 0.5, 0.0, 0.0   # 120 BPM
+        with contextlib.redirect_stdout(io.StringIO()):
+            while t < 9.0:
+                jitter = next_beat + rng.uniform(-0.03, 0.03)  # 真实外放的小幅抖动
+                hit = t >= jitter
+                if hit:
+                    next_beat += period
+                groove.update(0.25 if hit else 0.02, t, voice=False, allowed=True,
+                              low_rms=0.22 if hit else 0.05)
+                t += 0.02
+        self.assertTrue(groove.active)
+        self.assertTrue(65.0 <= groove.bpm <= 160.0, groove.bpm)
+
+    def test_talking_still_blocks_groove(self):
+        groove = Groove()
+        with contextlib.redirect_stdout(io.StringIO()):
+            _drive(groove, voice=True)
+        self.assertFalse(groove.active)
+
+    def test_fallback_pose_keeps_music_alive_without_bpm(self):
+        groove = Groove(enabled=False)
+        self.assertEqual(groove.fallback_pose(1.0, 0.05), (0.0, 0.0, 0.0))  # 未开听歌模式
+        groove.enabled = True
+        pitch, yaw, _antenna = groove.fallback_pose(1.0, 0.05)
+        self.assertLessEqual(abs(pitch), math.radians(2.0) + 1e-9)
+        self.assertLessEqual(abs(yaw), math.radians(1.2) + 1e-9)
+        self.assertNotEqual((pitch, yaw), (0.0, 0.0))
+
+
 class GrooveMixTest(unittest.TestCase):
     def test_music_layer_stays_inside_hard_caps(self):
         mixer = MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),

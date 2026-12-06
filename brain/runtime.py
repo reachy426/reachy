@@ -89,6 +89,9 @@ class ReachyFSM:
                 if frame is None:
                     continue
                 self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
+                low = getattr(self, "_low_state", None)  # 一阶低通，聚焦鼓点低频能量
+                self._low_state = frame if low is None else 0.85 * low + 0.15 * frame
+                self.mic_low_rms = float(np.sqrt(np.mean(np.square(self._low_state))))
                 preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
                 if guard:
@@ -124,6 +127,10 @@ class ReachyFSM:
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
+                    if not music.enabled and music.enter_phrase(text):  # 本地直通兜底
+                        print("[MUSIC] 本地直通：进入听歌模式", flush=True)
+                        music.enter()
+                        continue
                     text = music.filter_text(text)  # 听歌模式：歌词丢弃，唤醒词放行
                     if text is None:
                         continue

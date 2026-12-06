@@ -16,7 +16,9 @@ WINDOW = 200              # ~6s @30ms 帧
 MIN_STABLE = 2.5          # 连续稳定节拍秒数
 ONSET_RATIO = 1.6         # 当前能量 / 滑动均值 ≥ 该倍数算鼓点
 MIN_BPM, MAX_BPM = 65.0, 160.0  # 有效节拍范围（人声顿挫常见 175–233，直接排除）
-CV_LIMIT = 0.18           # 间隔变异系数上限：越低越像稳定节拍
+CV_LIMIT = 0.30           # 间隔变异系数上限：兼容真实外放 + 混响的轻微抖动
+FALLBACK_BPM = 95.0       # 听歌模式保底节奏（未锁出 BPM 时轻晃）
+SOUND_FLOOR = 0.006       # 底噪门限：高于它才认为还有音乐
 MIN_ENERGY = 0.004        # 静音门限（RMS）
 AMP_PITCH = math.radians(2.0)
 AMP_YAW = math.radians(1.2)
@@ -34,11 +36,12 @@ class Groove:
         self._last_onset = -1e9
         self._stable_since = 0.0
 
-    def update(self, rms: float, now: float, *, voice: bool, allowed: bool) -> None:
+    def update(self, rms: float, now: float, *, voice: bool, allowed: bool,
+               low_rms: float | None = None) -> None:
         if not self.enabled or voice or not allowed:
             self._fade(now, reason="人声" if voice else "非空闲态")
             return
-        self._rms.append(max(0.0, float(rms)))
+        self._rms.append(max(0.0, float(rms if low_rms is None else low_rms)))
         if len(self._rms) < 12:
             return
         mean = float(np.mean(self._rms))
@@ -76,6 +79,16 @@ class Groove:
         if self.active:
             self.active = False
             print(f"[GROOVE] 让位（{reason}）", flush=True)
+
+    def fallback_pose(self, t: float, rms: float) -> tuple[float, float, float]:
+        """听歌模式保底：没锁住 BPM 也按 ~95 BPM 轻晃，音量决定幅度。"""
+        if not self.enabled or rms < SOUND_FLOOR:
+            return 0.0, 0.0, 0.0
+        amp = min(1.0, rms * 50.0) * 0.55
+        beat = 2 * math.pi * (FALLBACK_BPM / 60.0) * t
+        return (AMP_PITCH * amp * math.sin(beat),
+                AMP_YAW * amp * math.sin(beat / 2 + math.pi / 2),
+                AMP_ANTENNA * amp * math.sin(beat))
 
     def pose_at(self, t: float) -> tuple[float, float, float]:
         """返回 (pitch, yaw, antenna) 偏移；未激活全零。"""

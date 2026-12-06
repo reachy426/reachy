@@ -11,9 +11,11 @@ import time
 from config import config
 
 EXIT_WORDS = ("小瑞", "大瑞", "瑞", "停", "别动", "退出", "别唱")
-MUSIC_PROMPT = ("用户说「放首歌给你听 / 跟着这首歌动 / 进入听歌模式」时调用 set_music_mode(true)；"
-                "说「退出听歌 / 别动了 / 停」时调用 set_music_mode(false)。"
+MUSIC_PROMPT = ("用户只要提到「放首歌 / 放音乐 / 跟着这首歌动 / 跟着动 / 听歌模式 / 音乐模式 / 继续听歌」，"
+                "每次都必须调用 set_music_mode(enabled=True)，不要假设当前仍在听歌模式；"
+                "说「退出听歌 / 别动了 / 停」时调用 set_music_mode(enabled=False)。"
                 "听歌期间只跟节拍律动，不要回应歌词。")
+ENTER_PHRASES = ("进入听歌模式", "进入音乐模式", "打开音乐模式", "听歌模式", "音乐模式")
 SET_MUSIC = {"type": "function", "function": {
     "name": "set_music_mode",
     "description": "开关听歌模式：开启后只跟节拍律动，不回应歌词；关闭后恢复正常对话。",
@@ -26,14 +28,15 @@ class MusicMode:
     def __init__(self, idle_exit_sec: float = 20.0) -> None:
         self.enabled = False
         self.idle_exit_sec = max(1.0, idle_exit_sec)
-        self._last_beat = 0.0
+        self.sound_floor = config.music_sound_floor
+        self._last_sound = 0.0
 
     def enter(self, now: float | None = None) -> None:
         stamp = time.monotonic() if now is None else now
         if self.enabled:
             return
         self.enabled = True
-        self._last_beat = stamp
+        self._last_sound = stamp  # 开启即视为刚刚有声，避免切回 LISTENING 首帧秒退
         print("[MUSIC] 进入听歌模式：只跟节拍，不回应歌词", flush=True)
 
     def exit(self, reason: str) -> None:
@@ -53,11 +56,18 @@ class MusicMode:
         folded = text.casefold().replace(" ", "")
         return any(word in folded for word in EXIT_WORDS)
 
-    def note_beat(self, now: float) -> None:
-        self._last_beat = now
+    def note_sound(self, rms: float, now: float) -> None:
+        """RMS 高于底噪即续期：间奏/人声段没锁住拍子也算还有音乐。"""
+        if rms >= self.sound_floor:
+            self._last_sound = now
 
     def expired(self, now: float) -> bool:
-        return self.enabled and now - self._last_beat >= self.idle_exit_sec
+        return self.enabled and now - self._last_sound >= self.idle_exit_sec
+
+    def enter_phrase(self, text: str) -> bool:
+        """用户明确要求进入听歌模式时的本地直通（模型漏调工具也能开启）。"""
+        folded = text.casefold().replace(" ", "")
+        return any(phrase in folded for phrase in ENTER_PHRASES)
 
     def filter_text(self, text: str) -> str | None:
         """听歌模式下：唤醒词放行并退出，其余歌词丢弃（只打印，不进 LLM）。"""
