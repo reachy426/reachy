@@ -81,7 +81,7 @@ class Telemetry:
     def publish(self, now: float, rms: float, flux: tuple[float, ...],
                 strength: tuple[float, ...], floor: tuple[float, ...],
                 score: tuple[float, ...], fired: dict[str, float], best: str = "",
-                diag: tuple[float, ...] = ()) -> None:
+                diag: tuple[float, ...] = (), record_events: bool = True) -> None:
         if not ACTIVE:
             return
         values: tuple[float, float, float, float] = (
@@ -90,7 +90,7 @@ class Telemetry:
         self.frames.append(Frame(now, rms, tuple(flux), tuple(strength), tuple(floor),
                                  (float(score[0]), float(score[1]), float(score[2]),
                                   float(score[3])), values, best, tuple(diag)))
-        for name, value in zip(DRUMS, values):
+        for name, value in zip(DRUMS, values) if record_events else ():
             if value > 0.0:
                 self.events.append({"t": now, "drum": name, "velocity": round(value, 3)})
         self._seq += 1

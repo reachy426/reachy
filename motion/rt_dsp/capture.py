@@ -16,6 +16,7 @@ from motion.rt_dsp.events import OnsetEvent
 from motion.rt_dsp.ring import RingBuffer
 
 BLOCK = 512          # DSP 每次消费的样本数（与真实回调块同量级）
+IDLE_REANCHOR = 0.2  # 采集停顿时长（切歌/暂停/重连）超过此值就重新锚定时间轴
 
 
 class RtOnsetFeed:
@@ -31,6 +32,8 @@ class RtOnsetFeed:
         self._thread: threading.Thread | None = None
         self._on_event = on_event
         self._t0: float | None = None
+        self._pushed = 0        # 累计写入环的样本数（时间轴重锚用）
+        self._last_at = 0.0
         self.dropped = 0        # 环满丢弃的样本数（诊断）
         # 峰值保持：调试台按 33Hz 取数，瞬时值会漏掉 5ms 级尖峰
         self._hold = [0.0, 0.0, 0.0, 0.0]   # O_kick, O_snare, thr_kick, thr_snare
@@ -38,9 +41,14 @@ class RtOnsetFeed:
     # --- 采集侧 ---------------------------------------------------------
     def push(self, mono: np.ndarray) -> None:
         """原生采样率单声道 float32 → 环。溢出即丢，绝不阻塞采集。"""
+        now = time.monotonic()
         if self._t0 is None:
-            self._t0 = time.monotonic()
+            self._t0 = now
+        elif now - self._last_at > IDLE_REANCHOR:   # 停过：吞掉空档，事件时间戳不漂
+            self._t0 = now - self._pushed / self.rate
+        self._last_at = now
         written = self._ring.write(mono)
+        self._pushed += written
         if written < mono.size:
             self.dropped += int(mono.size - written)
         if written:

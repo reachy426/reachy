@@ -75,6 +75,15 @@ class OnsetEngine:
             self._last_now = now
             for event in events:
                 self._best = event.kind
+                if debug.ACTIVE:      # 判定台账：一次检出 = 一条记录（非力度脉冲）
+                    meta = debug.bus.meta
+                    debug.bus.events.append({
+                        "t": feed.to_mono(event), "drum": event.kind,
+                        "key": meta.key, "track": meta.name, "artist": meta.artist,
+                        "pos": debug.bus.position_ms(now), "clock": debug.bus.clock(now),
+                        "velocity": round(event.velocity, 3),
+                        "raw": round(event.raw_score, 4),
+                        "thr": round(event.threshold, 4)})
                 if event.kind == "kick":
                     self._kick = max(self._kick, event.velocity)
                 else:
@@ -108,7 +117,8 @@ class OnsetEngine:
         )
         debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),
                           (shape[0], shape[1], 0.0, 0.0),
-                          {"kick": self._kick, "snare": self._snare}, self._best, diag)
+                          {"kick": self._kick, "snare": self._snare}, self._best, diag,
+                          record_events=False)   # 检出记录由 _pulse 写，避免力度脉冲灌进台账
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1

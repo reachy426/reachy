@@ -44,6 +44,7 @@
   <span class="dim">bpm</span><span id="bpm">—</span>
   <span class="dim">rms</span><span id="rms">—</span>
   <span class="dim">ws</span><span id="status" class="off">off</span>
+  <span class="dim">csv</span><span id="dlog" title="">—</span>
 </header>
 <main>
   <canvas id="bands" height="180"></canvas>
@@ -53,7 +54,8 @@
   <section>
     <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记</div>
     <div id="log"></div>
-    <button id="jsonl">导出 JSONL</button> <button id="csv">导出 CSV</button>
+    <button id="jsonl">导出标注 JSONL</button> <button id="csv">导出判定 CSV</button>
+    <span class="dim">（每首歌一个文件，切歌自动换新）</span>
   </section>
 </main>
 <script>
@@ -95,6 +97,11 @@ ws.onmessage = ev => {
     el("artist").textContent = msg.meta.artist || "";
     el("preset").textContent = msg.meta.mother || msg.meta.preset || "—";
     el("bpm").textContent = msg.meta.bpm ? msg.meta.bpm.toFixed(0) : "—";
+  }
+  if (msg.decisions) {
+    const d = msg.decisions;
+    el("dlog").textContent = d.name ? `${d.name} (${d.rows} 行)` : "—";
+    el("dlog").title = d.path || "";
   }
   if (msg.clock) el("clock").textContent = msg.clock;
   if (msg.event === "annotation") render();
@@ -233,13 +240,16 @@ el("jsonl").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = "drum_annotations.jsonl"; a.click();
 };
-el("csv").onclick = () => {
-  const head = "clock,kind,drum,track,artist,preset,position_ms,id\n";
-  const body = items.map(i => [i.clock, i.kind, i.drum, i.meta.name, i.meta.artist,
-    i.meta.mother, i.position_ms, i.id].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","));
-  const blob = new Blob([head + body.join("\n")], { type: "text/csv" });
+el("csv").onclick = async () => {
+  // 服务端判定台账：每行 = 一次自动检出（含 raw_score/threshold）或一条人工 FN/FP
+  const res = await fetch("/api/decisions.csv");
+  if (!res.ok) return;
+  const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  const blob = await res.blob();
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = "drum_annotations.csv"; a.click();
+  a.href = URL.createObjectURL(blob);
+  a.download = name ? name[1] : "decisions.csv";
+  a.click();
 };
 
 fetch("/api/annotations").then(r => r.json()).then(d => { items = d.items || []; render(); });
