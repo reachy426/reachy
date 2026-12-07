@@ -28,12 +28,22 @@ BANDS = ("sub", "kick_body", "low_tom", "mid_tom", "high_tom", "snare_body",
          "drum_res", "attack_mid", "kick_click", "snare_snap", "metallic", "high_air")
 # DRUM_ENGINE=rt 的检测器只有两条激活 + 两条阈值线，轴名随之切换
 RT_BANDS = ("O_k", "O_s")
+# rt 引擎的调参诊断通道：为什么这一帧没判成
+RT_DIAG = ("R_low", "w_dom", "body", "flat", "lvl", "ARM_k", "ARM_s")
 DRUMS = ("kick", "snare", "tom", "hat")
 KINDS = ("FN", "FP")
 
 
+def _rt() -> bool:
+    return config.drum_engine == "rt"
+
+
 def bands() -> tuple[str, ...]:
-    return RT_BANDS if config.drum_engine == "rt" else BANDS
+    return RT_BANDS if _rt() else BANDS
+
+
+def diag_axes() -> tuple[str, ...]:
+    return RT_DIAG if _rt() else ()
 
 
 def _append(path: Path, record: dict) -> None:
@@ -129,7 +139,8 @@ async def _ws(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
     queue: asyncio.Queue[str] = request.app["ws_queue"]
     await ws.send_str(json.dumps({"hello": {"fire": FIRE, "snap_ms": SNAP_MS,
-                                            "bands": bands(), "drums": DRUMS}}))
+                                            "bands": bands(), "drums": DRUMS,
+                                            "diag": diag_axes()}}))
     latest = debug.bus.latest()
     last_t = latest.t if latest else 0.0
     last_event = last_t
@@ -188,4 +199,4 @@ def serve(port: int | None = None) -> asyncio.Task[None]:
     return asyncio.create_task(_serve(port or config.drum_debug_port))
 
 
-__all__ = ["FIRE", "LOG_PATH", "Session", "bands", "make_app", "serve"]
+__all__ = ["FIRE", "LOG_PATH", "Session", "bands", "diag_axes", "make_app", "serve"]

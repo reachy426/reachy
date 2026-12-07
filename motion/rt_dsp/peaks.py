@@ -28,6 +28,8 @@ class PeakPicker:
         self._prev2 = 0.0                       # O[t-2]
         self._prev_at = 0.0                     # t-1 帧时刻
         self._last_at = -1e9                    # 上次触发帧时刻
+        self._armed = True                      # 迟滞武装：未跌回 rearm 比例前不再点火
+        self._last_peak = 0.0                   # 上次触发时的峰值
         self.value = 0.0                        # 最近 O[t]（诊断/出图）
         self.threshold = 0.0                    # 最近一次判定阈值（诊断）
         self.median = 0.0
@@ -37,6 +39,8 @@ class PeakPicker:
         self._ref = self._prev = self._prev2 = 0.0
         self._prev_at = 0.0
         self._last_at = -1e9
+        self._armed = True
+        self._last_peak = 0.0
         self.value = self.threshold = self.median = 0.0
 
     def _threshold(self) -> float:
@@ -50,19 +54,28 @@ class PeakPicker:
                           + self.delta + self.cfg.floor_gain * self._ref)
         return self.threshold
 
+    @property
+    def armed(self) -> bool:
+        return self._armed
+
     def update(self, value: float, t_ms: float) -> OnsetEvent | None:
         value = 0.0 if value < 0.0 else float(value)
         self._ref *= self._decay                # 参考水平逐帧衰减（纯因果）
         threshold = self._threshold()           # 只用 t-1 及更早的历史
         peak, start = self._prev, self._prev_at
+        # 迟滞重武装：尾音没跌回去之前不允许再点火（旧 Trigger 的 REARM，绝不加延迟）
+        if not self._armed and min(peak, value) <= self.cfg.rearm_ratio * self._last_peak:
+            self._armed = True
         event = None
-        # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 最小不应期
-        if (peak > self._prev2 and peak >= value and peak > threshold
+        # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 最小不应期 4) 已武装
+        if (self._armed and peak > self._prev2 and peak >= value and peak > threshold
                 and start - self._last_at >= self.refractory_ms):
             span = max(self._ref, 1.2 * threshold) - threshold
             velocity = min(1.0, max(0.0, (peak - threshold) / (span + EPS)))
             event = OnsetEvent(self.kind, start, velocity, peak, threshold)
             self._last_at = start
+            self._last_peak = peak
+            self._armed = False                 # 锁定到衰减到位
         self._ref = max(self._ref, peak)        # 把 t-1 的峰值纳入参考
         self._prev2, self._prev, self._prev_at = peak, value, t_ms
         self._hist.append(value)

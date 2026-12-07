@@ -27,6 +27,13 @@
   #log button { background:none; border:1px solid var(--line); color:var(--dim); cursor:pointer; }
   #log .fn { color:var(--snare); } #log .fp { color:var(--hot); }
   .kbd { color:var(--dim); }
+  #diag { grid-column:1 / -1; display:none; gap:0 10px; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); }
+  #diag.on { display:grid; }
+  .dg { border:1px solid var(--line); padding:3px 5px; }
+  .dg .t { display:flex; justify-content:space-between; color:var(--dim); }
+  .dg .g { height:5px; background:#11161d; margin-top:3px; position:relative; }
+  .dg .g i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--tom); }
+  .dg .g i.blocked { background:var(--hot); }
 </style>
 </head>
 <body>
@@ -41,6 +48,7 @@
 <main>
   <canvas id="bands" height="180"></canvas>
   <div id="blocks"></div>
+  <div id="diag"></div>
   <canvas id="timeline" height="200"></canvas>
   <section>
     <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记</div>
@@ -94,6 +102,27 @@ ws.onmessage = ev => {
 
 function latest() { return frames.length ? frames[frames.length - 1] : null; }
 
+// rt 引擎诊断：门控因子条 + 武装态。没判成时看哪个因子塌了
+function drawDiag(f) {
+  if (!hello || !hello.diag || !hello.diag.length || !f.diag || !f.diag.length) return;
+  const box = el("diag");
+  box.className = "on";
+  if (box.children.length !== hello.diag.length) {
+    box.innerHTML = hello.diag.map((n, i) =>
+      `<div class="dg"><div class="t"><span>${n}</span><span id="dv${i}">—</span></div>`
+      + `<div class="g"><i id="dg${i}"></i></div></div>`).join("");
+  }
+  hello.diag.forEach((n, i) => {
+    const v = f.diag[i] ?? 0;
+    const armed = n.startsWith("ARM");
+    const ratio = armed ? v : Math.min(1, Math.max(0, v));
+    el(`dv${i}`).textContent = armed ? (v > 0 ? "ARMED" : "LOCKED") : v.toFixed(3);
+    const bar = el(`dg${i}`);
+    bar.style.width = (ratio * 100) + "%";
+    bar.className = armed ? (v > 0 ? "" : "blocked") : (ratio < 0.05 ? "blocked" : "");
+  });
+}
+
 function drawBands() {
   const f = frozen ? frames.find(x => Math.abs(x.t - now) < 0.03) || latest() : latest();
   const w = bandsCv.width = bandsCv.clientWidth, h = bandsCv.height;
@@ -115,6 +144,7 @@ function drawBands() {
     bctx.fillStyle = "#8b949e"; bctx.font = "9px monospace";
     bctx.fillText(hello ? hello.bands[i].slice(0, 5) : i, i * bw + 2, h - 6);
   });
+  drawDiag(f);
   DRUMS.forEach((d, i) => {
     const s = f.score[i] || 0, v = f.fired[i] || 0;
     el(`p${i}`).style.width = Math.min(100, s * 100) + "%";

@@ -87,14 +87,28 @@ class OnsetEngine:
         self._last_now = now
 
     def _publish(self, now: float, level: float) -> None:
-        """DRUM_DEBUG_UI=1 时把 O_kick/O_snare 与其阈值发到调试总线（双带轴）。"""
+        """DRUM_DEBUG_UI=1 时把 O_kick/O_snare 与其阈值发到调试总线（双带轴）。
+
+        diag 通道把门控因子也发出去：调参时直接看到「这次为什么没判 / 被判掉了」。
+        """
         if not debug.ACTIVE or self._feed is None:
             return
         ok, osn, tk, ts = self._feed.take_hold()   # 块内峰值，避免 33Hz 采样漏尖峰
         shape = (ok / (ok + tk + 1e-9), osn / (osn + ts + 1e-9))
+        backend = getattr(self._feed.detector, "backend", None)
+        r_low = float(getattr(backend, "r_low", 0.0))
+        diag = (
+            r_low,                                            # 打击乐低频比（kick 门）
+            1.0 / (1.0 + r_low),                              # 低频主导度（snare 反向门）
+            float(getattr(backend, "body_share", 0.0)),      # 鼓腔/响弦能量比
+            float(getattr(backend, "flat_hi", 0.0)),         # 高频谱平坦度
+            float(getattr(backend, "gate_level", 1.0)),      # 帧能量/近期峰值
+            float(self._feed.detector.kick.armed),            # 武装态：0 = 尾音未回位
+            float(self._feed.detector.snare.armed),
+        )
         debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),
                           (shape[0], shape[1], 0.0, 0.0),
-                          {"kick": self._kick, "snare": self._snare}, self._best)
+                          {"kick": self._kick, "snare": self._snare}, self._best, diag)
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1

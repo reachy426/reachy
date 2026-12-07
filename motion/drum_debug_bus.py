@@ -31,6 +31,7 @@ class Frame:
     score: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     fired: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     best: str = ""
+    diag: tuple[float, ...] = ()     # 引擎自定义诊断通道（rt = 门控因子/武装态）
 
     def as_dict(self, ts0: float) -> dict:
         return {"t": round(self.t - ts0, 3), "rms": round(self.rms, 4),
@@ -39,7 +40,8 @@ class Frame:
                 "floor": [round(v, 3) for v in self.floor],
                 "score": [round(v, 3) for v in self.score],
                 "fired": [round(v, 3) for v in self.fired],
-                "best": self.best}
+                "best": self.best,
+                "diag": [round(v, 3) for v in self.diag]}
 
 
 @dataclass
@@ -78,7 +80,8 @@ class Telemetry:
     # ---------- 写：主链路（10ms 一帧） ----------
     def publish(self, now: float, rms: float, flux: tuple[float, ...],
                 strength: tuple[float, ...], floor: tuple[float, ...],
-                score: tuple[float, ...], fired: dict[str, float], best: str = "") -> None:
+                score: tuple[float, ...], fired: dict[str, float], best: str = "",
+                diag: tuple[float, ...] = ()) -> None:
         if not ACTIVE:
             return
         values: tuple[float, float, float, float] = (
@@ -86,7 +89,7 @@ class Telemetry:
             float(fired.get("tom", 0.0)), float(fired.get("hat", 0.0)))
         self.frames.append(Frame(now, rms, tuple(flux), tuple(strength), tuple(floor),
                                  (float(score[0]), float(score[1]), float(score[2]),
-                                  float(score[3])), values, best))
+                                  float(score[3])), values, best, tuple(diag)))
         for name, value in zip(DRUMS, values):
             if value > 0.0:
                 self.events.append({"t": now, "drum": name, "velocity": round(value, 3)})

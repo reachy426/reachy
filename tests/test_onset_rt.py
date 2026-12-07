@@ -102,6 +102,28 @@ class OnsetTest(unittest.TestCase):
         self.assertGreaterEqual(len(quiet), 2)   # 小音量段照样检出
         self.assertGreaterEqual(len(loud), 3)    # 突然变大后不哑火
 
+    def test_activation_scale_parity(self) -> None:
+        """P1：kick 4 bin / snare √(7·180) bin，归一后两条激活轴必须同量级。"""
+        noise = (np.random.default_rng(9).standard_normal(RATE * 2) * 0.01).astype(np.float32)
+        det = KickSnareDetector()
+        det.enable_trace(True)
+        for start in range(0, noise.size, 512):
+            det.feed(noise[start:start + 512])
+        trace = np.asarray(det.trace)
+        kick, snare = float(trace[:, 1].max()), float(trace[:, 2].max())
+        self.assertGreater(kick, 0.0)
+        self.assertGreater(snare, 0.0)
+        self.assertLess(max(kick, snare) / min(kick, snare), 4.0)   # 未归一前约 8× 差距
+
+    def test_no_burst_on_decaying_tail(self) -> None:
+        """P2：迟滞重武装 —— 长尾军鼓只应报一记，不得连串。"""
+        hit = _snare(0.25)                    # 单记（响弦尾音 ≈ 100ms）
+        pcm = np.zeros(int(RATE * 1.2), dtype=np.float32)
+        lead = int(0.2 * RATE)
+        pcm[lead:lead + hit.size] += hit
+        snares = [e for e in _run(pcm) if e.kind == "snare"]
+        self.assertEqual(len(snares), 1)
+
     def test_block_size_invariant(self) -> None:
         pcm = _kick(1.5) + _snare(1.5) * 0.6
         whole = _run(pcm, block=512)
@@ -159,6 +181,7 @@ class DebugBusTest(unittest.TestCase):
             self.assertIsNotNone(frame)
             self.assertEqual(len(frame.flux), 2)          # O_kick / O_snare 双带轴
             self.assertEqual(len(frame.floor), 2)
+            self.assertEqual(len(frame.diag), 7)          # R_low/w_dom/body/flat/lvl/ARM
             self.assertTrue(all(0.0 <= v <= 1.0 for v in frame.score))
             self.assertTrue(debug.bus.events)             # 命中写进标注事件流
             feed.stop()

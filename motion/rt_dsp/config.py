@@ -26,7 +26,7 @@ class OnsetConfig:
     wire_band: tuple[float, float] = (1800.0, 6000.0)     # 响弦
     flat_band: tuple[float, float] = (2000.0, 6000.0)     # 谱平坦度检测区
     # 门控
-    kick_gate: tuple[float, float] = (0.35, 0.9)      # R_low 低于下限 → kick 归零
+    kick_gate: tuple[float, float] = (0.5, 1.0)       # R_low 低于下限 → kick 归零
     body_share_gate: tuple[float, float] = (0.01, 0.08)  # 鼓腔/响弦能量比（踩镲 ≈ 0）
     flat_gate: tuple[float, float] = (0.02, 0.18)          # 平坦度软门限
     level_gate: tuple[float, float] = (0.02, 0.08)         # 帧能量 / 近期峰值（滤近零伪通量）
@@ -36,10 +36,11 @@ class OnsetConfig:
     alpha: float = 2.0
     window_s: float = 0.4
     beta: float = 3.0          # MAD 项：宽带噪声的抖动抬升门限
-    delta_kick: float = 5.0    # 绝对底噪保护（log-flux 单位，随 n_fft/rate 折算）
-    delta_snare: float = 5.0
-    floor_gain: float = 0.25   # 相对底噪：thr += floor_gain * 近期峰值水平
+    delta_kick: float = 1.3    # 每 bin 均值 flux 的绝对底噪保护（P1 归一后与 snare 同量级）
+    delta_snare: float = 0.3
+    floor_gain: float = 0.20   # 相对底噪：thr += floor_gain * 近期峰值水平
     ref_tau_s: float = 3.0     # 近期峰值水平的衰减时间常数
+    rearm_ratio: float = 0.35  # 迟滞重武装：O 跌回上次峰值的此比例才允许再点火
     refractory_kick_s: float = 0.100
     refractory_snare_s: float = 0.085
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
