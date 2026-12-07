@@ -94,7 +94,7 @@ class OnsetEngine:
                                               event.velocity, event.velocity))
         if debug.ACTIVE and feed is not None:
             for kind, at_ms, reason, raw, thr, diag in feed.drain_rejects():
-                stamp = self._feed.to_mono_ms(at_ms)
+                stamp = feed.to_mono_ms(at_ms)
                 meta = debug.bus.meta
                 debug.bus.events.append({
                     "t": stamp, "drum": kind, "key": meta.key, "track": meta.name,

@@ -35,7 +35,7 @@ class KickSnareDetector:
         self.trace: list[tuple[float, float, float, float, float]] | None = None
         self.track_rejects = False    # 近失遥测（仅调试台开启）
         self.rejects: deque[tuple] = deque(maxlen=64)
-        self._diag = self.backend.diag if hasattr(self.backend, "diag") else ()
+        self._diag: tuple[float, ...] = tuple(getattr(self.backend, "diag", ()))
         self._diag_prev: tuple[float, ...] = ()
         self._reject_at = {"kick": -1e9, "snare": -1e9}
 
@@ -76,7 +76,7 @@ class KickSnareDetector:
         mag = np.abs(np.fft.rfft(self._frame * self._win))
         perc = self.hpss.update(mag)
         kick, snare = self.backend.activations(perc)
-        self._diag_prev, self._diag = self._diag, getattr(self.backend, "diag", ())
+        self._diag_prev, self._diag = self._diag, tuple(getattr(self.backend, "diag", ()))
         t_ms = self._index * self.cfg.hop_s * 1000.0
         self._index += 1
         out: list[OnsetEvent] = []
