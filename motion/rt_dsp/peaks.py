@@ -1,0 +1,70 @@
+"""motion/rt_dsp/peaks.py — Stage 4：1 帧前瞻因果自适应峰值拾取 + 力度映射。
+
+帧 t 一到就判 t-1 是否局部峰（只引入 1 个 hop 延迟）。阈值 =
+alpha * median + beta * MAD + delta + floor_gain * 近期峰值水平：中值项跟随缓慢
+响度漂移，MAD 项压宽带噪声抖动，峰值项压衰减尾巴上的重复误触，delta 兜静音。
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+
+from motion.rt_dsp.config import EPS, OnsetConfig
+from motion.rt_dsp.events import OnsetEvent
+
+
+class PeakPicker:
+    def __init__(self, cfg: OnsetConfig, kind: str, delta: float, refractory_s: float) -> None:
+        self.cfg = cfg
+        self.kind = kind
+        self.delta = float(delta)
+        self.refractory_ms = float(refractory_s) * 1000.0
+        self._decay = math.exp(-cfg.hop_s / max(1e-3, cfg.ref_tau_s))
+        self._hist: deque[float] = deque(maxlen=cfg.window_frames)   # O[t-W .. t]
+        self._ref = 0.0                         # 近期峰值水平（指数衰减峰保持）
+        self._prev = 0.0                        # O[t-1]
+        self._prev2 = 0.0                       # O[t-2]
+        self._prev_at = 0.0                     # t-1 帧时刻
+        self._last_at = -1e9                    # 上次触发帧时刻
+        self.value = 0.0                        # 最近 O[t]（诊断/出图）
+        self.threshold = 0.0                    # 最近一次判定阈值（诊断）
+        self.median = 0.0
+
+    def reset(self) -> None:
+        self._hist.clear()
+        self._ref = self._prev = self._prev2 = 0.0
+        self._prev_at = 0.0
+        self._last_at = -1e9
+        self.value = self.threshold = self.median = 0.0
+
+    def _threshold(self) -> float:
+        """因果动态阈值；窗口不够时返回 inf（冷启动绝不点火）。"""
+        if len(self._hist) < min(self.cfg.warmup_frames, self.cfg.window_frames):
+            return float("inf")
+        arr = np.fromiter(self._hist, np.float32, len(self._hist))
+        self.median = float(np.median(arr))
+        mad = float(np.median(np.abs(arr - self.median)))
+        self.threshold = (self.cfg.alpha * self.median + self.cfg.beta * mad
+                          + self.delta + self.cfg.floor_gain * self._ref)
+        return self.threshold
+
+    def update(self, value: float, t_ms: float) -> OnsetEvent | None:
+        value = 0.0 if value < 0.0 else float(value)
+        self._ref *= self._decay                # 参考水平逐帧衰减（纯因果）
+        threshold = self._threshold()           # 只用 t-1 及更早的历史
+        peak, start = self._prev, self._prev_at
+        event = None
+        # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 最小不应期
+        if (peak > self._prev2 and peak >= value and peak > threshold
+                and start - self._last_at >= self.refractory_ms):
+            span = max(self._ref, 1.2 * threshold) - threshold
+            velocity = min(1.0, max(0.0, (peak - threshold) / (span + EPS)))
+            event = OnsetEvent(self.kind, start, velocity, peak, threshold)
+            self._last_at = start
+        self._ref = max(self._ref, peak)        # 把 t-1 的峰值纳入参考
+        self._prev2, self._prev, self._prev_at = peak, value, t_ms
+        self._hist.append(value)
+        self.value = value
+        return event

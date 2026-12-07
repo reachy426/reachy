@@ -1,0 +1,80 @@
+"""motion/rt_dsp/detector.py — 实时 Kick/Snare 因果检测器（对外唯一入口）。
+
+任意长度 PCM 块 → 内部 hop 累积 → Hann/2048 STFT → Stage1 HPSS → Stage2+3 激活
+后端 → Stage4 峰值拾取。零未来帧，算法延迟 = 1 个 hop + 1 帧前瞻 ≈ 10.7 ms。
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from motion.rt_dsp.backend import ActivationBackend, SubbandFluxBackend
+from motion.rt_dsp.config import OnsetConfig
+from motion.rt_dsp.events import OnsetEvent
+from motion.rt_dsp.hpss import CausalHPSS
+from motion.rt_dsp.peaks import PeakPicker
+
+
+class KickSnareDetector:
+    def __init__(self, cfg: OnsetConfig | None = None,
+                 backend: ActivationBackend | None = None) -> None:
+        self.cfg = cfg or OnsetConfig()
+        self.backend = backend or SubbandFluxBackend(self.cfg)
+        self.hpss = CausalHPSS(self.cfg)
+        cfg = self.cfg
+        self.kick = PeakPicker(cfg, "kick", cfg.delta_kick, cfg.refractory_kick_s)
+        self.snare = PeakPicker(cfg, "snare", cfg.delta_snare, cfg.refractory_snare_s)
+        self._win = np.hanning(cfg.n_fft).astype(np.float32)
+        self._frame = np.zeros(cfg.n_fft, dtype=np.float32)
+        self._pending = np.zeros(0, dtype=np.float32)   # 不足一个 hop 的尾巴
+        self._index = 0                                  # 已产出的 hop 帧数
+        self.last_frame_ms = 0.0      # 最近一帧 DSP 耗时
+        self.trace: list[tuple[float, float, float, float, float]] | None = None
+
+    def reset(self) -> None:
+        self.hpss.reset()
+        self.backend.reset()
+        self.kick.reset()
+        self.snare.reset()
+        self._frame[:] = 0.0
+        self._pending = np.zeros(0, dtype=np.float32)
+        self._index = 0
+
+    def enable_trace(self, on: bool = True) -> None:
+        """记录每帧 (t_ms, O_kick, O_snare, thr_kick, thr_snare)，供离线出图。"""
+        self.trace = [] if on else None
+
+    def feed(self, pcm: np.ndarray) -> tuple[OnsetEvent, ...]:
+        """喂任意长度 float32 PCM（单声道），返回本块内触发的事件。"""
+        x = np.ascontiguousarray(pcm, dtype=np.float32).ravel()
+        if x.size == 0:
+            return ()
+        if self._pending.size:
+            x = np.concatenate((self._pending, x))
+        hop = self.cfg.hop
+        frames = x.size // hop
+        events: list[OnsetEvent] = []
+        for i in range(frames):
+            chunk = x[i * hop:(i + 1) * hop]
+            self._frame[:-hop] = self._frame[hop:]       # 原地移位，无分配
+            self._frame[-hop:] = chunk
+            events.extend(self._process())
+        self._pending = x[frames * hop:].copy()
+        return tuple(events)
+
+    def _process(self) -> list[OnsetEvent]:
+        started = time.perf_counter()
+        mag = np.abs(np.fft.rfft(self._frame * self._win))
+        perc = self.hpss.update(mag)
+        kick, snare = self.backend.activations(perc)
+        t_ms = self._index * self.cfg.hop_s * 1000.0
+        self._index += 1
+        out: list[OnsetEvent] = []
+        for event in (self.kick.update(kick, t_ms), self.snare.update(snare, t_ms)):
+            if event is not None:
+                out.append(event)
+        if self.trace is not None:
+            self.trace.append((t_ms, kick, snare, self.kick.threshold, self.snare.threshold))
+        self.last_frame_ms = (time.perf_counter() - started) * 1000.0
+        return out

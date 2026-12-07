@@ -1,0 +1,94 @@
+"""motion/rt_dsp/capture.py — 原生采样率 mono 流 → 无锁环 → 独立 DSP 线程。
+
+push() 只在采集读线程里做「mono 混缩 + 环形写入」，无分配、无锁、无 FFT；
+检测全部在独立线程消费，两个线程靠 RingBuffer 解耦。
+"""
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+
+import numpy as np
+
+from motion.rt_dsp.detector import KickSnareDetector
+from motion.rt_dsp.events import OnsetEvent
+from motion.rt_dsp.ring import RingBuffer
+
+BLOCK = 512          # DSP 每次消费的样本数（与真实回调块同量级）
+
+
+class RtOnsetFeed:
+    def __init__(self, detector: KickSnareDetector | None = None, *,
+                 block: int = BLOCK, on_event=None) -> None:
+        self.detector = detector or KickSnareDetector()
+        self.rate = self.detector.cfg.rate
+        self._ring = RingBuffer(max(1 << 15, block * 32))
+        self._chunk = np.zeros(block, dtype=np.float32)
+        self._events: deque[OnsetEvent] = deque(maxlen=256)
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._on_event = on_event
+        self._t0: float | None = None
+        self.dropped = 0        # 环满丢弃的样本数（诊断）
+
+    # --- 采集侧 ---------------------------------------------------------
+    def push(self, mono: np.ndarray) -> None:
+        """原生采样率单声道 float32 → 环。溢出即丢，绝不阻塞采集。"""
+        if self._t0 is None:
+            self._t0 = time.monotonic()
+        written = self._ring.write(mono)
+        if written < mono.size:
+            self.dropped += int(mono.size - written)
+        if written:
+            self._wake.set()
+
+    def to_mono(self, event: OnsetEvent) -> float:
+        """事件音频时刻 → monotonic 时钟。"""
+        return (self._t0 or time.monotonic()) + event.timestamp_ms / 1000.0
+
+    # --- 消费侧 ---------------------------------------------------------
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="rt-onset-dsp", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            if self._wake.wait(0.05):
+                self._wake.clear()
+            while True:
+                n = self._ring.read_into(self._chunk)
+                if n <= 0:
+                    break
+                for event in self.detector.feed(self._chunk[:n]):
+                    self._events.append(event)
+                    if self._on_event is not None:
+                        self._on_event(event)
+                if n < self._chunk.size:
+                    break
+
+    def drain(self) -> list[OnsetEvent]:
+        """取走自上次调用以来的全部事件（跨线程安全：deque.popleft 原子）。"""
+        out: list[OnsetEvent] = []
+        while True:
+            try:
+                out.append(self._events.popleft())
+            except IndexError:
+                return out
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=1.0)
+            self._thread = None
+
+    def reset(self) -> None:
+        self._ring.reset()
+        self._events.clear()
+        self.detector.reset()

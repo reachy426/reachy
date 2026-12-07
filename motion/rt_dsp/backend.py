@@ -1,0 +1,112 @@
+"""motion/rt_dsp/backend.py — Stage 2 + Stage 3：可替换的激活后端。
+
+ActivationBackend 只吃「纯净打击乐幅度谱 X_P」出 [O_kick, O_snare]，不碰采集、
+不碰下游动作。默认 SubbandFluxBackend = 对数压缩 + 分频带半波整流 flux
+（Bello 2005）+ 抗误触门控；后续接单帧在线 NMF / ONNX 模型只需实现同一协议。
+"""
+from __future__ import annotations
+
+from typing import Protocol
+
+import numpy as np
+
+from motion.rt_dsp.config import EPS, OnsetConfig
+
+
+class ActivationBackend(Protocol):
+    """X_P(t) → (O_kick, O_snare)。实现需自持帧间状态，且 reset() 可清空。"""
+
+    def activations(self, perc: np.ndarray) -> tuple[float, float]: ...
+
+    def reset(self) -> None: ...
+
+
+def spectral_flatness(power: np.ndarray) -> float:
+    """几何均值 / 算术均值 ∈ 0..1：噪声型瞬态接近 1，窄带谐波接近 0。"""
+    mean = float(power.mean()) if power.size else 0.0
+    if mean <= 1e-12:
+        return 0.0
+    return float(np.exp(np.log(power + 1e-12).mean()) / mean)
+
+
+def _ramp(x: float, lo: float, hi: float) -> float:
+    return min(1.0, max(0.0, (x - lo) / (hi - lo))) if hi > lo else float(x >= lo)
+
+
+class SubbandFluxBackend:
+    def __init__(self, cfg: OnsetConfig) -> None:
+        self.cfg = cfg
+        self._kick = cfg.band_bins(cfg.kick_band)
+        self._ref = cfg.band_bins(cfg.kick_ref_band)
+        self._body = cfg.band_bins(cfg.body_band)
+        self._wire = cfg.band_bins(cfg.wire_band)
+        self._flat = cfg.band_bins(cfg.flat_band)
+        self._prev: np.ndarray | None = None
+        self._work = np.zeros(cfg.n_bins, dtype=np.float32)
+        self._dead = np.zeros(cfg.n_bins, dtype=bool)
+        self._decay = float(np.exp(-cfg.hop_s / max(1e-3, cfg.level_tau_s)))
+        self._peak = np.zeros(3, dtype=np.float64)   # kick/body/wire 能量峰保持
+        self._prev_snare = 0.0                       # 使 snare 需连续两帧成立
+        self.r_low = 0.0      # 打击乐低频比（诊断）
+        self.flat_hi = 0.0    # 高频谱平坦度（诊断）
+        self.body_share = 0.0 # 鼓腔/响弦能量比（诊断）
+
+    def reset(self) -> None:
+        self._prev = None
+        self._peak[:] = 0.0
+        self._prev_snare = 0.0
+
+    def _spectral_gate(self, perc: np.ndarray) -> np.ndarray:
+        """帧内相对谱门：把远低于峰值的泄漏/底噪 bin 归零，避免对数域伪通量。"""
+        np.copyto(self._work, perc)
+        peak = float(perc.max())
+        if peak > 0.0:
+            np.less_equal(perc, self.cfg.rel_floor * peak, out=self._dead)
+            self._work[self._dead] = 0.0
+        return self._work
+
+    def activations(self, perc_in: np.ndarray) -> tuple[float, float]:
+        cfg = self.cfg
+        perc = self._spectral_gate(perc_in)
+        y = np.log1p(cfg.gamma * perc)              # 压缩：副歌不压主歌
+        prev = self._prev
+        self._prev = y
+        if prev is None:                            # 首帧无前值：不出激活
+            return 0.0, 0.0
+        dy = y - prev
+        np.maximum(dy, 0.0, out=dy)                 # 正半波通量
+        d_kick = float(dy[self._kick].sum())
+        d_body = float(dy[self._body].sum())
+        d_wire = float(dy[self._wire].sum())
+        # 能量级一致性：近零帧的 log 通量会虚高，用近期峰值比压掉
+        e_kick = float(perc[self._kick].sum())
+        e_body = float(perc[self._body].sum())
+        e_wire = float(perc[self._wire].sum())
+        self._peak *= self._decay
+        level = self._peak.copy()
+        gate_snare = 1.0 if level[2] <= 0 else min(
+            _ramp(e_wire / (level[2] + EPS), *cfg.level_gate),
+            _ramp(e_body / (level[1] + EPS), *cfg.level_gate) if level[1] > 0 else 1.0)
+        np.maximum(self._peak, (e_kick, e_body, e_wire), out=self._peak)
+        # 低频比 = 打击乐谱 40–110Hz / 110–350Hz（幅度，与响度无关）
+        self.r_low = (float(perc[self._kick].sum())
+                      / (float(perc[self._ref].sum()) + EPS))
+        # Kick：低频占优才认；hi-hat/镲片漏低频的下探被压掉
+        lo, hi = cfg.kick_gate
+        kick = d_kick * _ramp(self.r_low, lo, hi)
+        # Snare：鼓腔 + 响弦双频段协同（hf 单独存在只是 hi-hat）
+        self.body_share = e_body / (e_wire + EPS)
+        flat_power = perc_in[self._flat] ** 2      # 平坦度用未门控谱：硬零会毁掉几何均值
+        self.flat_hi = spectral_flatness(flat_power)
+        gate = _ramp(self.body_share, *cfg.body_share_gate)
+        # 平坦度只在响弦区真有内容时判定（空带 → 中性，且此刻 d_wire 必为 0）
+        if float(flat_power.max()) > 0.0:
+            gate *= _ramp(self.flat_hi, *cfg.flat_gate)      # 抗窄带谐波瞬态
+        gate *= gate_snare
+        # 低频主导度：1/(1+R_low)。底鼓锤头咔哒时低频占绝对优势 → 压低 snare；
+        # 军鼓/军鼓叠底鼓时低频被中高频分担 → 放行。
+        gate *= _ramp(1.0 / (1.0 + self.r_low), *cfg.low_dom_gate)
+        snare = (d_body * d_wire) ** 0.5 * gate if d_body > 0.0 and d_wire > 0.0 else 0.0
+        # 持续门：鼓腔+响弦要连响两帧才算军鼓（底鼓锤头/镲片瞬态只占一帧）
+        snare, self._prev_snare = min(snare, self._prev_snare), snare
+        return kick, snare

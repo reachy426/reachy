@@ -41,14 +41,19 @@ def ensure_binary() -> Path | None:
     print(f"[TAP] 已编译：{BINARY}", flush=True)
     return BINARY
 class StreamConverter:
-    """原生格式 float32 交错 PCM → 16kHz 单声道 480 帧，喂给 AudioDsp。"""
+    """原生格式 float32 交错 PCM → 16kHz 单声道 480 帧，喂给 AudioDsp。
+
+    sink 非空时把「原采样率单声道」整块转交实时检测器：纯因果 DSP 在 48k 上跑，
+    Core Audio 回调/读线程侧仍只有混缩与一次拷贝。
+    """
 
     def __init__(self, dsp, rate: int = 48000, channels: int = 2,
-                 target: int = 16000, frame: int = 480) -> None:
+                 target: int = 16000, frame: int = 480, sink=None) -> None:
         self.dsp = dsp
         self.step = max(1e-6, rate / target)
         self.channels = max(1, channels)
         self.frame = frame
+        self.sink = sink
         self.pos = 0.0
         self._buf = np.zeros(0, dtype=np.float32)
         self._out = np.zeros(0, dtype=np.float32)
@@ -59,6 +64,8 @@ class StreamConverter:
         if usable <= 0:
             return
         mono = data[:usable].reshape(-1, self.channels).mean(axis=1).astype(np.float32)
+        if self.sink is not None:      # 原采样率直通实时检测器，不重采样
+            self.sink(mono)
         self._buf = np.concatenate((self._buf, mono))
         out: list[float] = []
         while self.pos + 1 < self._buf.size:
@@ -87,9 +94,10 @@ def kill_stale() -> int:
     return 0 if result.returncode != 0 else 1
 
 class TapCapture:
-    def __init__(self, dsp, bundles: list[str] | None = None) -> None:
+    def __init__(self, dsp, bundles: list[str] | None = None, sink=None) -> None:
         self.dsp = dsp
         self.bundles = bundles or []
+        self.sink = sink
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
@@ -153,7 +161,7 @@ class TapCapture:
     def _pump(self, stdout) -> None:
         self._ready.wait(timeout=2.0)  # 等 Swift 报出原生采样率/声道
         rate, channels = self._format
-        converter = StreamConverter(self.dsp, rate, channels)
+        converter = StreamConverter(self.dsp, rate, channels, sink=self.sink)
         block = FRAME_BYTES * channels // 2
         while not self._stop.is_set():
             chunk = stdout.read(block)
@@ -178,14 +186,33 @@ class TapCapture:
             self._thread.join(timeout=2)
             self._thread = None
 
+def _rt_feed(dsp):
+    """DRUM_ENGINE=rt：起 48k 因果检测线程并绑定到 AudioDsp。"""
+    from config import config
+
+    if config.drum_engine != "rt" or not hasattr(dsp, "bind_rt"):
+        return None
+    from motion.rt_dsp import RtOnsetFeed
+
+    feed = RtOnsetFeed()
+    feed.start()
+    dsp.bind_rt(feed)
+    print(f"[ONSET] 实时检测器已接入：{feed.rate} Hz / hop "
+          f"{feed.detector.cfg.hop}（因果 HPSS → kick/snare）", flush=True)
+    return feed
+
+
 def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str]:
     """按 MUSIC_AUDIO_SOURCE 选择音源；失败返回 (None, 'mic')。"""
     mode = (source or "auto").strip().lower()
     if mode in ("auto", "tap"):
-        capture = TapCapture(dsp)
+        feed = _rt_feed(dsp)
+        capture = TapCapture(dsp, sink=feed.push if feed is not None else None)
         if capture.start():
             print("[GROOVE] 音源=Process Tap（16kHz 无损）", flush=True)
             return capture, "tap"
+        if feed is not None:
+            feed.stop()
         if mode == "tap":
             print("[GROOVE] Process Tap 不可用，降级 mic", flush=True)
             return None, "mic"

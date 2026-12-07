@@ -1,0 +1,159 @@
+"""实时因果 Kick/Snare 检测器：静音无误触、纯 kick 不报 snare、纯 hihat 不报 snare、
+不应期防连击、响度突变自适应、块大小无关、单帧耗时。"""
+import time
+import unittest
+
+import numpy as np
+
+from motion.rt_dsp import KickSnareDetector, RingBuffer, RtOnsetFeed
+
+RATE = 48000
+
+
+def _kick(dur: float, amp: float = 0.9, bpm: float = 120.0) -> np.ndarray:
+    """60 Hz 下扫脉冲（无宽带 click），即验收用「纯 Kick」。"""
+    n, per = int(RATE * dur), int(RATE * 60.0 / bpm)
+    out = np.zeros(n, dtype=np.float32)
+    t = np.arange(int(RATE * 0.25))
+    freq = 60.0 * (1.0 - 0.55 * t / t.size)
+    body = np.sin(2 * np.pi * np.cumsum(freq) / RATE) * np.exp(-t / (RATE * 0.035))
+    for start in range(0, n, per):
+        size = min(t.size, n - start)
+        out[start:start + size] += body[:size] * amp
+    return out
+
+
+def _snare(dur: float, amp: float = 0.8, bpm: float = 120.0) -> np.ndarray:
+    """200 Hz 鼓腔 + 宽带上段噪声响弦。"""
+    rng = np.random.default_rng(1)
+    n, per = int(RATE * dur), int(RATE * 60.0 / bpm)
+    out = np.zeros(n, dtype=np.float32)
+    t = np.arange(int(RATE * 0.15))
+    body = np.sin(2 * np.pi * 200 * t / RATE) * np.exp(-t / (RATE * 0.03))
+    wire = rng.standard_normal(t.size)
+    wire -= np.convolve(wire, np.ones(8) / 8, "same")
+    wire *= np.exp(-t / (RATE * 0.05))
+    hit = (body * 0.8 + wire * 0.5) * amp
+    for start in range(0, n, per):
+        size = min(t.size, n - start)
+        out[start:start + size] += hit[:size]
+    return out.astype(np.float32)
+
+
+def _hihat(dur: float, amp: float = 0.7, bpm: float = 240.0) -> np.ndarray:
+    """只有高频噪声：不得被当成军鼓。"""
+    rng = np.random.default_rng(2)
+    n, per = int(RATE * dur), int(RATE * 60.0 / bpm)
+    out = np.zeros(n, dtype=np.float32)
+    t = np.arange(int(RATE * 0.06))
+    noise = rng.standard_normal(t.size)
+    noise -= np.convolve(noise, np.ones(4) / 4, "same")
+    hit = np.diff(np.concatenate(([0.0], noise))) * np.exp(-t / (RATE * 0.015)) * amp * 0.5
+    for start in range(0, n, per):
+        size = min(t.size, n - start)
+        out[start:start + size] += hit[:size]
+    return out
+
+
+def _run(pcm: np.ndarray, block: int = 512, detector=None):
+    det = detector or KickSnareDetector()
+    events = []
+    for start in range(0, pcm.size, block):
+        events.extend(det.feed(pcm[start:start + block]))
+    return events
+
+
+class OnsetTest(unittest.TestCase):
+    def test_silence_is_quiet(self) -> None:
+        self.assertEqual(_run(np.zeros(RATE * 2, dtype=np.float32)), [])
+
+    def test_pure_kick_no_snare(self) -> None:
+        events = _run(_kick(2.0))
+        kinds = [e.kind for e in events]
+        self.assertGreaterEqual(kinds.count("kick"), 3)
+        self.assertEqual(kinds.count("snare"), 0)
+
+    def test_hihat_no_snare(self) -> None:
+        self.assertEqual([e for e in _run(_hihat(2.0)) if e.kind == "snare"], [])
+
+    def test_snare_detected(self) -> None:
+        events = _run(_snare(2.0))
+        self.assertGreaterEqual(sum(1 for e in events if e.kind == "snare"), 3)
+        self.assertEqual(sum(1 for e in events if e.kind == "kick"), 0)
+
+    def test_refractory_blocks_double_hit(self) -> None:
+        def pair(gap_s: float) -> np.ndarray:
+            hit = _kick(0.25)                 # 单记脉冲
+            out = np.zeros(int(RATE * 1.2), dtype=np.float32)
+            lead = int(0.2 * RATE)            # 越过 85ms 冷启动窗
+            out[lead:lead + hit.size] += hit
+            start = lead + int(gap_s * RATE)
+            out[start:start + hit.size] += hit * 0.9
+            return out
+
+        self.assertEqual(sum(1 for e in _run(pair(0.04)) if e.kind == "kick"), 1)
+        self.assertEqual(sum(1 for e in _run(pair(0.30)) if e.kind == "kick"), 2)
+
+    def test_loudness_jump_adapts(self) -> None:
+        pcm = np.concatenate([_kick(2.0, amp=0.05), _kick(2.0, amp=0.9)])
+        kicks = [e for e in _run(pcm) if e.kind == "kick"]
+        quiet = [e for e in kicks if e.timestamp_ms < 2000.0]
+        loud = [e for e in kicks if e.timestamp_ms >= 2000.0]
+        self.assertGreaterEqual(len(quiet), 2)   # 小音量段照样检出
+        self.assertGreaterEqual(len(loud), 3)    # 突然变大后不哑火
+
+    def test_block_size_invariant(self) -> None:
+        pcm = _kick(1.5) + _snare(1.5) * 0.6
+        whole = _run(pcm, block=512)
+        single = _run(pcm, block=37)             # 离线/实时不同块长必须同一条代码路径
+        self.assertEqual([(e.kind, round(e.timestamp_ms)) for e in whole],
+                         [(e.kind, round(e.timestamp_ms)) for e in single])
+
+    def test_frame_cost_under_budget(self) -> None:
+        det = KickSnareDetector()
+        pcm = _kick(3.0) + _snare(3.0) * 0.5
+        costs = []
+        for start in range(0, pcm.size, 512):
+            det.feed(pcm[start:start + 512])
+            costs.append(det.last_frame_ms)
+        self.assertLess(float(np.percentile(costs, 99)), 1.0)   # P99 < 1 ms/frame
+
+
+class FeedTest(unittest.TestCase):
+    def test_thread_feed_and_drain(self) -> None:
+        pcm = _kick(1.5)
+        feed = RtOnsetFeed()
+        feed.start()
+        try:
+            for start in range(0, pcm.size, 512):
+                feed.push(pcm[start:start + 512])
+                time.sleep(0.002)               # 模拟实时到达节奏
+            time.sleep(0.2)
+            events = feed.drain()
+            self.assertEqual(feed.dropped, 0)   # 环足够大：不丢样本
+            self.assertTrue(any(e.kind == "kick" for e in events))
+            self.assertEqual(feed.drain(), [])
+        finally:
+            feed.stop()
+
+
+class RingTest(unittest.TestCase):
+    def test_wraps_and_keeps_order(self) -> None:
+        ring = RingBuffer(8)
+        self.assertEqual(ring.write(np.arange(6, dtype=np.float32)), 6)
+        out = np.zeros(4, dtype=np.float32)
+        self.assertEqual(ring.read_into(out), 4)
+        self.assertEqual(out.tolist(), [0.0, 1.0, 2.0, 3.0])
+        self.assertEqual(ring.write(np.arange(6, dtype=np.float32)), 6)  # 绕回
+        out = np.zeros(8, dtype=np.float32)
+        self.assertEqual(ring.read_into(out), 8)
+        self.assertEqual(out.tolist(), [4.0, 5.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+
+    def test_overflow_drops_without_blocking(self) -> None:
+        ring = RingBuffer(4)
+        self.assertEqual(ring.write(np.arange(9, dtype=np.float32)), 4)
+        self.assertEqual(len(ring), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

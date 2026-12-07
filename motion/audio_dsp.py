@@ -13,6 +13,7 @@ from motion import drum_debug_bus as debug
 from motion.drum_events import Features  # 统一数据结构（legacy 与 v2 共用）
 from motion.drum_profiles import profile_for
 from motion.drums import DrumEngine
+from motion.onset_engine import OnsetEngine
 
 SAMPLE_RATE = 16000
 LOW_N, HIGH_N = 1024, 256
@@ -96,6 +97,8 @@ class AudioDsp:
                  engine: str | None = None) -> None:
         mode = (engine or _cfg.drum_engine).strip().lower()
         self._v2 = DrumEngine(rate) if mode == "v2" else None
+        # rt = 48k 因果 HPSS 检测（motion/rt_dsp），16k 帧只供音量/张力/低频脉动
+        self._rt = OnsetEngine(rate) if mode == "rt" else None
         self._low_win = np.hanning(LOW_N)[:LOW_WIN].copy()
         self._high_win = np.hanning(HIGH_N)
         self.low_band = low_band
@@ -109,6 +112,10 @@ class AudioDsp:
 
     def set_genre(self, genre: str) -> None:
         """热切换混音模板：重建 6 个鼓件频段、门限、死区与切除频段。"""
+        if self._rt is not None:
+            self._rt.set_genre(genre)
+            self.genre = self._rt.genre
+            return
         if self._v2 is not None:
             self._v2.set_genre(genre)
             self.genre = self._v2.genre
@@ -128,7 +135,17 @@ class AudioDsp:
         self._cut_low = [_bins(lo, hi, LOW_N) for lo, hi in prof.cut]
         self._cut_high = [_bins(lo, hi, HIGH_N) for lo, hi in prof.cut]
 
+    def bind_rt(self, feed) -> None:
+        """DRUM_ENGINE=rt：把实时检测器的推送队列接到 16k 帧适配层。"""
+        if self._rt is not None:
+            self._rt.bind(feed)
+        elif self._v2 is None:
+            self._rt = OnsetEngine(SAMPLE_RATE)
+            self._rt.bind(feed)
+
     def feed(self, frame: np.ndarray, now: float) -> Features:
+        if self._rt is not None:
+            return self._rt.feed(frame, now)
         if self._v2 is not None:
             return self._v2.feed(frame, now)
         # 消费一帧 PCM float32：两路 rfft + numpy，无 I/O
