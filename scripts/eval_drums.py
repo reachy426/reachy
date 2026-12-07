@@ -1,6 +1,6 @@
-"""scripts/eval_drums.py — 离线鼓件评测：F1@±30ms、真实未匹配 FP、逐类 velocity r、延迟。
+"""scripts/eval_drums.py — 离线鼓件评测：F1@±30ms、未匹配 FP、velocity r、延迟。
 
-  python scripts/eval_drums.py --stems DIR --genre edm [--no-backing] [--json]
+  python scripts/eval_drums.py --stems DIR --engine v2|rt|adtof|both [--no-backing] [--json]
 """
 from __future__ import annotations
 
@@ -103,9 +103,8 @@ def _match(hits, truth, cls: str):
     return f1, precision, recall, latency, pairs, fp
 
 
-def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
-             engine: str = "v2") -> dict:
-    hits, supported = run_engine(engine, pcm, rate=RATE, bpm=bpm, genre=genre)
+def score(hits, truth, supported=None) -> dict:
+    """任意后端都能复用：hits=[(class, 秒, velocity)] → 同一套 ±30ms 指标。"""
     report: dict[str, dict] = {}
     pairs: list[tuple[float, float]] = []
     per_class_pairs: dict[str, list[tuple[float, float]]] = {c: [] for c in CLASSES}
@@ -116,7 +115,8 @@ def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
         pairs.extend(cls_pairs)
         per_class_pairs[cls].extend(cls_pairs)
         report[cls] = {"f1": round(f1, 3), "precision": round(precision, 3),
-                       "recall": round(recall, 3), "supported": cls in supported,
+                       "recall": round(recall, 3),
+                       "supported": cls in (supported or CLASSES),
                        "latency_ms": round(1000 * float(np.median(latency)) if latency else 0.0, 1)}
     expected = len(truth)
     # 真实误报率：4 类未匹配任何真值的检出总数 / 真值总数（不再截断相减）
@@ -141,6 +141,12 @@ def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
             "hits": len(hits), "truth": expected}
 
 
+def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
+             engine: str = "v2") -> dict:
+    hits, supported = run_engine(engine, pcm, rate=RATE, bpm=bpm, genre=genre)
+    return score(hits, truth, supported)
+
+
 def stewart_violations() -> int:
     """满幅打击经软膝 + Stewart 联合包络后是否仍越界（应为 0）。"""
     bad = 0
@@ -161,8 +167,9 @@ def main() -> int:
     parser.add_argument("--genre", default="pop", help="混音母类，默认 pop")
     parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--engine", default="v2", choices=("v2", "rt", "both"),
-                        help="判定后端：v2=DrumEngine，rt=48k 因果检测器，both=同台对比")
+    parser.add_argument("--engine", default="v2",
+                        choices=("v2", "rt", "adtof", "both"),
+                        help="判定后端：v2=DrumEngine，rt=48k 因果检测器，adtof=ADTOF 预训练，both=v2+rt")
     args = parser.parse_args()
     if args.stems:
         pcm, truth, bpm = _load_stem_dir(args.stems, backing=not args.no_backing)
@@ -178,9 +185,8 @@ def main() -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         for name, rep in reports.items():
-            print(f"\n[{name}]  hits={rep['hits']} truth={rep['truth']}"
-                  f" 误报率={rep['false_rate']:.3f} 延迟={rep['latency_ms']:.1f}ms")
-            print(f"  {'drum':6s} {'F1':>6s} {'P':>6s} {'R':>6s} {'lat(ms)':>8s}")
+            print(f"\n[{name}] hits={rep['hits']} truth={rep['truth']} 误报率={rep['false_rate']:.3f}"
+                  f" 延迟={rep['latency_ms']:.1f}ms\n  {'drum':6s} {'F1':>6s} {'P':>6s} {'R':>6s} {'lat':>5s}")
             for cls, row in rep["classes"].items():
                 mark = "" if row["supported"] else "  （该引擎不支持）"
                 print(f"  {cls:6s} {row['f1']:6.3f} {row['precision']:6.3f}"

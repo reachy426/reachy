@@ -57,9 +57,28 @@ def detect_rt(pcm: np.ndarray, *, rate: int = RATE16, config=None) -> list[tuple
     return hits
 
 
+_ADTOF = None      # (model, processor) 懒加载单例，权重在外部 checkout 里
+
+
+def detect_adtof(pcm: np.ndarray, *, rate: int = RATE16) -> list[tuple]:
+    """ADTOF 预训练 Frame_RNN 离线整轨（44.1kHz / 10ms 帧 / BiGRU）。"""
+    global _ADTOF
+    import adtof_support as AD  # scripts/ 目录内，依赖外部权重，延迟导入
+
+    if _ADTOF is None:
+        _ADTOF = AD.load_model()
+    model, processor = _ADTOF
+    audio = _upsample(pcm, rate, AD.SR) if rate != AD.SR else pcm.astype(np.float32)
+    peaks = AD.pick_peaks(AD.activations(model, AD.features(audio, processor)))
+    return [(name, t, 1.0) for name, times in peaks.items()
+            if name in ("kick", "snare", "tom", "hat") for t in times]
+
+
 def run(engine: str, pcm: np.ndarray, *, rate: int = RATE16, bpm: float = 120.0,
         genre: str = "pop") -> tuple[list[tuple], tuple[str, ...]]:
     """返回 (hits, 该引擎支持的鼓件类别)。"""
     if engine == "rt":
         return detect_rt(pcm, rate=rate), RT_CLASSES
+    if engine == "adtof":
+        return detect_adtof(pcm, rate=rate), ("kick", "snare", "tom", "hat")
     return detect_v2(pcm, bpm=bpm, genre=genre), ("kick", "snare", "tom", "hat")
