@@ -82,7 +82,7 @@ def _backing(seconds: float, seed: int, *, bass: bool, vocal: bool) -> np.ndarra
 
 def synth_song(bpm: float, seconds: float = 12.0, seed: int = 7, *,
                bass: bool = False, vocal: bool = False, fill: bool = True,
-               soft_kick: bool = False):
+               soft_kick: bool = False, snare_roll: bool = False):
     """四件套：kick 1&3、snare 2&4、hat 八分；fill=True 时末尾加 16 分 kick 滚奏。"""
     beat = 60.0 / bpm
     n = int(RATE * seconds)
@@ -114,6 +114,9 @@ def synth_song(bpm: float, seconds: float = 12.0, seed: int = 7, *,
         else:
             place("hat", at)
         beat_i += 1
+    if snare_roll:  # 01:20 那种 100ms 间隔的军鼓滚奏（加花）
+        for k in range(12):
+            place("snare", tail - 1.2 + k * 0.1, gain=0.7)
     if fill:      # 末尾 16 分 kick 滚奏（上一轮漏检的场景）
         for k in range(8):
             place("kick", tail + 0.2 + k * beat / 4, gain=0.8)
@@ -223,6 +226,7 @@ def main() -> None:
             "synth 140bpm+808+vocal": synth_song(140.0, seed=11, bass=True, vocal=True),
             "synth 94bpm soft-kick+808": synth_song(94.0, seed=5, bass=True, vocal=True,
                                                     soft_kick=True),
+            "synth 120bpm snare-roll": synth_song(120.0, seed=13, snare_roll=True),
         }
         f1s = []
         for name, (pcm, truth) in cases.items():

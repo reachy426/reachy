@@ -51,16 +51,17 @@ class OnsetConfig:
     floor_q: float = 85.0
     rearm_ratio: float = 0.35  # 迟滞重武装：O 跌回上次峰值的此比例才允许再点火
     refractory_kick_s: float = 0.070
-    refractory_snare_s: float = 0.12
+    refractory_snare_s: float = 0.080
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
     shadow_ms: float = 200.0        # 尾音窗：距上一击此窗内的检出必须带新锤头证据
     shadow_click_min: float = 0.05  # d_click/d_kick 下限：尾音实测恒为 0，真实起音中位 0.34
     guard_ms: float = 200.0         # 阴影窗：距上一击在此窗内的候选必须更强才允许点火
-    guard_ratio: float = 0.6        # 候选峰值 ≥ guard_ratio × 上一击峰值才放行（放过滚奏/挡掉衰减尾巴）
+    guard_ratio: float = 0.6        # kick 阴影窗比值：≥ 该比例 × 上一击峰值才放行
+                                    # （snare 关闭：军鼓滚奏/加花密集且都是真实击打）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
     merge_kick_ms: float = 70.0     # kick 合并窗（±）：要放过 100ms 级的密集 kick 滚奏
-    merge_snare_ms: float = 150.0   # snare 合并窗（±）：响弦尾音长，短了会重复触发
+    merge_snare_ms: float = 100.0   # snare 合并窗（±）：要放过 100ms 级的 16 分滚奏
     autocal: bool = False           # 开场自动校准频段（实测对本类流行素材有害：会把 kick 带
                                     # 校准到更响的 808 上，30–75Hz，反而漏掉真 kick）
     calib_frames: int = 1500        # 校准窗口（≈8s @ hop 256）
@@ -71,6 +72,10 @@ class OnsetConfig:
             raise ValueError("hop 不能大于 n_fft")
         if self.l_time < 3 or self.l_freq < 3:
             raise ValueError("HPSS 中值窗至少 3 帧/bin")
+
+    def shadow_ratio(self, kind: str) -> float:
+        """阴影窗比值；0 表示该件不做阴影抑制。"""
+        return self.guard_ratio if kind == "kick" else 0.0
 
     def merge_ms(self, kind: str) -> float:
         return self.merge_snare_ms if kind == "snare" else self.merge_kick_ms

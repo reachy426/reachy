@@ -86,8 +86,9 @@ class PeakPicker:
         event = None
         # 阴影窗：上一击 200ms 内只有明显更强的候选才算新的一击（衰减尾巴 ~0.3–0.5×，
         # 真实滚奏 ~0.8–1.0×），这样 100ms 级的密集 kick 不被吞、也不重复触发。
-        in_guard = start - self._last_at < self.cfg.guard_ms
-        shadowed = in_guard and peak < self.cfg.guard_ratio * self._last_peak
+        ratio = self.cfg.shadow_ratio(self.kind)
+        shadowed = (ratio > 0.0 and start - self._last_at < self.cfg.guard_ms
+                    and peak < ratio * self._last_peak)
         # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 不应期 4) 已武装 5) 非阴影
         if (self._armed and not shadowed and peak > self._prev2 and peak >= value
                 and peak > threshold
