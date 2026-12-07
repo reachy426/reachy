@@ -22,7 +22,7 @@ from music.budget import BUDGET
 
 FRAME, TOL = 160, 0.030
 TARGET = {"kick": 0.85, "snare": 0.78, "tom": 0.65, "hat": 0.72}
-MAX_FALSE = 0.08  # 真实未匹配误报上限
+MAX_FALSE = 0.08        # 真实未匹配误报上限
 
 def _read_wav(path: Path) -> np.ndarray:
     with wave.open(str(path), "rb") as handle:
@@ -57,7 +57,7 @@ def _load_stem_dir(folder: Path, *, backing: bool = True):
         pcm[:track.size] += track
     peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
     if peak > 0.98:                                 # 统一缩放到安全余量，不硬裁剪
-        pcm = pcm * (0.95 / peak)
+        pcm *= 0.95 / peak
     truth: dict[tuple[str, float], float] = {}
     midi = folder / "drums.mid"
     if midi.exists():
@@ -82,10 +82,8 @@ def _match(hits, truth, cls: str):
     expected = [t for (name, t) in truth if name == cls]
     used: set[int] = set()
     tp, latency, pairs = 0, [], []
-    candidates = sorted(
-        (abs(found - target), i, j)
-        for i, target in enumerate(expected)
-        for j, (found, _v) in enumerate(detected) if abs(found - target) <= TOL)
+    candidates = sorted((abs(f - t), i, j) for i, t in enumerate(expected)
+                        for j, (f, _v) in enumerate(detected) if abs(f - t) <= TOL)
     matched_truth: set[int] = set()
     for _dist, i, j in candidates:
         if i in matched_truth or j in used:
@@ -95,10 +93,8 @@ def _match(hits, truth, cls: str):
         tp += 1
         latency.append(abs(detected[j][0] - expected[i]))
         pairs.append((truth[(cls, expected[i])], detected[j][1]))
-    fp = len(detected) - len(used)     # 该类真实未命中真值的误报
-    fn = len(expected) - tp
-    precision = tp / max(1, tp + fp)
-    recall = tp / max(1, tp + fn)
+    fp, fn = len(detected) - len(used), len(expected) - tp     # 该类误报 / 漏检
+    precision, recall = tp / max(1, tp + fp), tp / max(1, tp + fn)
     f1 = 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
     return f1, precision, recall, latency, pairs, fp
 
@@ -124,8 +120,10 @@ def score(hits, truth, supported=None) -> dict:
     r = 0.0
     if len(pairs) >= 3:
         xs, ys = zip(*pairs)
+
         r = float(np.corrcoef(xs, ys)[0, 1]) if np.std(xs) > 0 and np.std(ys) > 0 else 0.0
     latencies = [v["latency_ms"] for v in report.values() if v["latency_ms"]]
+
     def _r(values: list[tuple[float, float]]) -> float:
         if len(values) < 3:
             return 0.0
@@ -141,8 +139,7 @@ def score(hits, truth, supported=None) -> dict:
             "hits": len(hits), "truth": expected}
 
 
-def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
-             engine: str = "v2") -> dict:
+def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop", engine: str = "v2") -> dict:
     hits, supported = run_engine(engine, pcm, rate=RATE, bpm=bpm, genre=genre)
     return score(hits, truth, supported)
 
@@ -164,11 +161,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stems", type=Path, help="分轨目录（<鼓件>.wav + drums.mid）")
     parser.add_argument("--no-gate", action="store_true", help="不按验收线返回非零")
-    parser.add_argument("--genre", default="pop", help="混音母类，默认 pop")
+    parser.add_argument("--genre", default="pop")
     parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--engine", default="v2",
-                        choices=("v2", "rt", "adtof", "both"),
+    parser.add_argument("--engine", default="v2", choices=("v2", "rt", "adtof", "both"),
                         help="判定后端：v2=DrumEngine，rt=48k 因果检测器，adtof=ADTOF 预训练，both=v2+rt")
     args = parser.parse_args()
     if args.stems:
@@ -179,8 +175,7 @@ def main() -> int:
     reports = {name: evaluate(pcm, truth, bpm, genre=args.genre, engine=name)
                for name in engines}
     report = reports[engines[-1]]          # 验收以最后一个引擎为准
-    report["stewart_violations"] = stewart_violations()
-    report["engines"] = reports
+    report["stewart_violations"], report["engines"] = stewart_violations(), reports
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -192,7 +187,7 @@ def main() -> int:
                 print(f"  {cls:6s} {row['f1']:6.3f} {row['precision']:6.3f}"
                       f" {row['recall']:6.3f} {row['latency_ms']:8.1f}{mark}")
         by = report["velocity_r_by_class"]
-        print(f"误报率 {report['false_rate']:.3f} (<{MAX_FALSE}) | velocity r={report['velocity_r']:.2f}"
+        print(f"误报率 {report['false_rate']:.3f} | velocity r={report['velocity_r']:.2f}"
               f"（kick {by['kick']:.2f} / snare {by['snare']:.2f} / tom {by['tom']:.2f}"
               f" / hat {by['hat']:.2f}）| 延迟 {report['latency_ms']:.1f}ms"
               f" | Stewart 违例 {report['stewart_violations']}")
