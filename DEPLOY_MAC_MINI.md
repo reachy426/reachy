@@ -138,12 +138,19 @@ python scripts/selfcheck.py --full-stack-seconds 600   # 满栈浸泡 + 断网�
 
 ```bash
 # 只抓音 + 开调试台，不连机器人（一边 Spotify 听歌一边标注）
+# 音源默认 Process Tap（tools/audio_tap.swift，16kHz 无损）；tap 不可用它才降级麦克风
+DRUM_DEBUG_UI=1 ~/reachy-mini-cli/.venv/bin/python scripts/drum_ui.py
+
+# 备份：BlackHole 虚拟声卡
 DRUM_DEBUG_UI=1 MUSIC_AUDIO_SOURCE=blackhole MUSIC_AUDIO_DEVICE="BlackHole 2ch" \
   ~/reachy-mini-cli/.venv/bin/python scripts/drum_ui.py
 
 # 随主程序一起开
 DRUM_DEBUG_UI=1 ~/reachy-mini-cli/.venv/bin/python -u main.py
 ```
+
+首次用 tap 要先给终端「系统设置 > 隐私与安全性 > 屏幕与系统音频录制」权限，否则 `audio_tap`
+读不到声音（日志会提示降级）。tap 走 `music/tap.py` 的 `kill_stale()`，不会和 `main.py` 抢同一个 tap。
 
 浏览器打开 `http://127.0.0.1:8765/`：顶栏歌名/`mm:ss.s`/母类/BPM/RMS；左上 12 频段柱（红虚线=本曲地板，
 超出高亮）；右上 KICK/SNARE/TOM/HAT 分数条与 `FIRE(0.32)` 刻度；中间 6s 四轨时间轴。
