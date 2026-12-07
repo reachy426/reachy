@@ -38,7 +38,7 @@ def _bandpass(x: np.ndarray, lo: float, hi: float, rate: int = RATE) -> np.ndarr
     return np.fft.irfft(spec, x.size)
 
 
-def _hit(cls: str, seed: int) -> np.ndarray:
+def _hit(cls: str, seed: int, *, soft: bool = False) -> np.ndarray:
     rng = np.random.default_rng(seed)
     n = int(RATE * 0.3)
     t = np.arange(n) / RATE
@@ -46,6 +46,8 @@ def _hit(cls: str, seed: int) -> np.ndarray:
         freq = 62.0 * (1.0 - 0.45 * t / 0.12)
         body = np.sin(2 * np.pi * np.cumsum(np.clip(freq, 30.0, 90.0)) / RATE)
         body *= np.exp(-t / 0.045)
+        if soft:      # 软攻击底鼓：没有 1.8–5kHz 锤头（现代流行常见的 sub-kick）
+            return (0.85 * body).astype(np.float32)
         click = _bandpass(rng.standard_normal(n), 1800.0, 5000.0)
         click /= max(1e-9, float(np.abs(click).max()))
         return (0.75 * body + 0.28 * click * np.exp(-t / 0.004)).astype(np.float32)
@@ -79,13 +81,15 @@ def _backing(seconds: float, seed: int, *, bass: bool, vocal: bool) -> np.ndarra
 
 
 def synth_song(bpm: float, seconds: float = 12.0, seed: int = 7, *,
-               bass: bool = False, vocal: bool = False, fill: bool = True):
+               bass: bool = False, vocal: bool = False, fill: bool = True,
+               soft_kick: bool = False):
     """四件套：kick 1&3、snare 2&4、hat 八分；fill=True 时末尾加 16 分 kick 滚奏。"""
     beat = 60.0 / bpm
     n = int(RATE * seconds)
     pcm = _backing(seconds, seed, bass=bass, vocal=vocal)
     truth: dict[str, list[float]] = {name: [] for name in CLASSES}
-    hits = {cls: _hit(cls, seed + i) for i, cls in enumerate(CLASSES)}
+    hits = {cls: _hit(cls, seed + i, soft=soft_kick and cls == "kick")
+            for i, cls in enumerate(CLASSES)}
     grades = (0.35, 0.55, 0.75, 1.0)
     count = {name: 0 for name in CLASSES}
 
@@ -217,6 +221,8 @@ def main() -> None:
             "synth 90bpm": synth_song(90.0, seed=3),
             "synth 120bpm": synth_song(120.0, seed=7),
             "synth 140bpm+808+vocal": synth_song(140.0, seed=11, bass=True, vocal=True),
+            "synth 94bpm soft-kick+808": synth_song(94.0, seed=5, bass=True, vocal=True,
+                                                    soft_kick=True),
         }
         f1s = []
         for name, (pcm, truth) in cases.items():

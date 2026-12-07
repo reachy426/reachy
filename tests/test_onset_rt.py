@@ -178,7 +178,7 @@ class CalibrationTest(unittest.TestCase):
         for start in range(0, n, per):
             size = min(t.size, n - start)
             pcm[start:start + size] += body[:size] * 0.9
-        det = KickSnareDetector(OnsetConfig(calib_frames=600))
+        det = KickSnareDetector(OnsetConfig(autocal=True, calib_frames=600))
         for start in range(0, pcm.size, 512):
             det.feed(pcm[start:start + 512])
         lo, hi = det.cfg.kick_band

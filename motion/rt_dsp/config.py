@@ -61,7 +61,8 @@ class OnsetConfig:
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
     merge_kick_ms: float = 70.0     # kick 合并窗（±）：要放过 100ms 级的密集 kick 滚奏
     merge_snare_ms: float = 150.0   # snare 合并窗（±）：响弦尾音长，短了会重复触发
-    autocal: bool = True            # 开场自动校准 kick/响弦频段（无需流派标签）
+    autocal: bool = False           # 开场自动校准频段（实测对本类流行素材有害：会把 kick 带
+                                    # 校准到更响的 808 上，30–75Hz，反而漏掉真 kick）
     calib_frames: int = 1500        # 校准窗口（≈8s @ hop 256）
     kinds: tuple[str, str] = field(default=("kick", "snare"))
 
