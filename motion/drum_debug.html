@@ -47,6 +47,10 @@
   <span class="dim">csv</span><span id="dlog" title="">—</span>
   <span class="dim">近失/s</span><span id="rejrate">0</span>
   <button id="mkb" title="1/2/3/4 打点的时间基准">跟拍 0ms</button>
+  <span class="dim">Lead</span>
+  <input id="lead" type="range" min="0" max="300" step="5" value="130" style="width:110px">
+  <span id="leadv">130</span><span class="dim">ms</span>
+  <button id="leadm" title="提前量 -10ms">−</button><button id="leadp" title="提前量 +10ms">+</button>
 </header>
 <main>
   <canvas id="bands" height="180"></canvas>
@@ -56,7 +60,7 @@
     <div id="rej"></div></div>
   <canvas id="timeline" height="200"></canvas>
   <section>
-    <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记 顶栏切「跟拍/补标」</div>
+    <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记 顶栏切「跟拍/补标」/「Lead」</div>
     <div id="log"></div>
     <button id="jsonl">导出标注 JSONL</button> <button id="csv">导出判定 CSV</button>
     <span class="dim">（每首歌一个文件，切歌自动换新）</span>
@@ -76,6 +80,17 @@ el("mkb").onclick = () => {
 };
 const bandsCv = el("bands"), tlCv = el("timeline");
 const bctx = bandsCv.getContext("2d"), tctx = tlCv.getContext("2d");
+
+let leadMs = 130;
+function pushLead(v) {
+  leadMs = Math.max(0, Math.min(300, Math.round(v)));
+  el("lead").value = leadMs; el("leadv").textContent = leadMs;
+  fetch("/api/lead", {method: "POST", headers: {"Content-Type": "application/json"},
+                      body: JSON.stringify({ms: leadMs})}).catch(() => {});
+}
+el("lead").oninput = (e) => pushLead(+e.target.value);
+el("leadm").onclick = () => pushLead(leadMs - 10);
+el("leadp").onclick = () => pushLead(leadMs + 10);
 
 function blocks() {
   el("blocks").innerHTML = DRUMS.map((d, i) =>

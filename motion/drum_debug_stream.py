@@ -10,6 +10,7 @@ import json
 from aiohttp import web
 
 from motion import drum_debug_bus as debug
+from motion.beat_pll import lead_ms
 from motion.drum_session_log import DecisionLog
 
 PUSH_HZ = 25.0
@@ -82,6 +83,7 @@ async def _ws(request: web.Request) -> web.WebSocketResponse:
     queue: asyncio.Queue[str] = request.app["ws_queue"]
     await ws.send_str(json.dumps({"hello": {"fire": FIRE, "snap_ms": SNAP_MS,
                                             "bands": bands(), "drums": DRUMS,
+                                            "lead_ms": round(lead_ms(), 1),
                                             "diag": diag_axes()}}))
     latest = debug.bus.latest()
     last_t = latest.t if latest else 0.0

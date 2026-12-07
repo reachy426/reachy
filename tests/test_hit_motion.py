@@ -77,3 +77,53 @@ class ChannelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PredictiveTest(unittest.TestCase):
+    """锁相后头部改由预测时钟驱动：谷点落在拍点、被动 kick 只留天线。"""
+
+    def _locked(self, bpm: float = 120.0):
+        from motion.beat_pll import BeatPLL
+
+        pll = BeatPLL()
+        t = 0.0
+        for _ in range(6):                     # 6 拍稳拍 → 锁定
+            pll.update(t)
+            pll.note("kick", t)
+            t += 60.0 / bpm
+        return pll
+
+    def test_passive_kick_drives_head_before_lock(self) -> None:
+        hit = HitMotion()                      # 无 PLL = 未锁相兜底
+        hit.note(_F(kick=1.0), 0.0, bpm=120)
+        pitch = max(_peak(hit, at)[0] for at in (0.01, 0.02, 0.025, 0.03))
+        self.assertGreater(pitch, 10.0)         # 头部仍被动磕
+
+    def test_predicted_peak_lands_on_beat(self) -> None:
+        from motion.beat_pll import lead_ms, set_lead_ms
+
+        original = lead_ms()
+        try:
+            pll = self._locked()
+            hit = HitMotion(pll)
+            set_lead_ms(130.0)
+            target = pll.next_beat_time              # 先记住目标拍（update 会推进 t_next）
+            now = target - 0.4
+            while now < target + 0.1:                # 跑过起势窗
+                pll.update(now)
+                hit.pose(now)
+                now += 0.005
+            peaks = [h.t + h.atk for h in hit._hits]
+            self.assertTrue(peaks)
+            beat = round(peaks[-1] / 0.5) * 0.5     # 120 BPM 拍格
+            self.assertAlmostEqual(peaks[-1], beat, delta=0.01)
+        finally:
+            set_lead_ms(original)
+
+    def test_locked_suppresses_passive_kick_head(self) -> None:
+        pll = self._locked()
+        hit = HitMotion(pll)
+        hit.note(_F(kick=1.0), pll.next_beat_time - 0.4, bpm=120)
+        heads = [h for h in hit._hits if h.head]
+        self.assertFalse(heads)                 # 被动 kick 的头部件被接管
+        self.assertTrue(hit._hits)              # 天线/机身仍触发

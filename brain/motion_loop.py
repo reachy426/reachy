@@ -15,6 +15,7 @@ from brain.music import music
 from brain.proactive import Greeter
 from config import config
 from motion.audio_dsp import Features
+from motion.beat_pll import BeatPLL
 from motion.groove import STATUS_INTERVAL, Groove
 from motion.hit_motion import HitMotion
 from motion.jitter import Jitter
@@ -49,7 +50,9 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
 
     groove = Groove(config.music_groove_enabled,
                     conf_gate=0.25 if not config.music_audio_device else 0.4)
-    hits, jitter = HitMotion(), Jitter()
+    pll = BeatPLL()
+    hits, jitter = HitMotion(pll), Jitter()
+    pll_marks = [0.0, ""]          # (已消费的事件时刻, 曲目标识)
     engine = MusicRuntime(getattr(fsm, "dsp", None))
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
@@ -65,6 +68,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         t = now - t0
         dsp = getattr(fsm, "dsp", None)
         features = dsp.snapshot() if dsp is not None else None
+        snapshot = engine.worker.snapshot() if engine.worker is not None else None
         music_on = music.enabled or engine.mic_music
         paused = bool(features and features.paused)
         busy = music_on or fsm.state in (State.THINKING, State.SPEAKING)
@@ -80,7 +84,6 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         else:
             groove_ok = (idle and not fsm.affect.dozing and config.music_groove_enabled
                          and not paused and (music_on or not voice))
-            snapshot = engine.worker.snapshot() if engine.worker is not None else None
             groove.update(features, now, voice=voice and not music_on, allowed=groove_ok,
                           prior_bpm=snapshot.prior_bpm if snapshot else None)
             if music_on:
@@ -91,6 +94,18 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             sway_features = replace(features, kick=0.0, snare=0.0, hat=0.0, tom=0.0)
             beat = groove.pose_at(t, sway_features)
         beat, body_extra, status = engine.tick(now, t, features, groove)
+        # 锁相预测：吃掉本次新入队的 kick/snare 真实时刻（已扣流水线延迟）
+        if music_on and features is not None:
+            track = getattr(snapshot, "name", "")
+            pll.set_prior(getattr(snapshot, "prior_bpm", None) or 0.0)
+            if paused or (track and track != pll_marks[1]):
+                pll.reset(); hits.reset()
+                pll_marks[0], pll_marks[1] = 0.0, track
+            for event in getattr(features, "events", ()):
+                if event.t > pll_marks[0]:
+                    pll_marks[0] = event.t
+                    pll.note(event.drum_class, event.t)
+            pll.update(now)
         hit_pose = None
         if music_on and features is not None:
             hits.note(features, now, bpm=groove.bpm,

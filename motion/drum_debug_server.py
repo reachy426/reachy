@@ -125,6 +125,29 @@ async def _undo(request: web.Request) -> web.Response:
     return web.json_response({"removed": removed, "id": ident})
 
 
+async def _lead(request: web.Request) -> web.Response:
+    """头部提前量实时校准：看着 Reachy 磕头拧到严丝合缝，无需重启。"""
+    from motion.beat_pll import LEAD_RANGE, lead_ms, set_lead_ms
+
+    value: float | None = None
+    if request.can_read_body:
+        try:
+            body = await request.json()
+            value = float(body.get("ms"))
+        except (ValueError, TypeError, UnicodeDecodeError):
+            raise web.HTTPBadRequest(text="body 需为 {\"ms\": 数值}")
+    elif "ms" in request.query:
+        try:
+            value = float(request.query["ms"])
+        except ValueError:
+            raise web.HTTPBadRequest(text="ms 非法")
+    if value is None:
+        return web.json_response({"lead_ms": round(lead_ms(), 1),
+                                  "range": list(LEAD_RANGE)})
+    applied = set_lead_ms(value)
+    return web.json_response({"lead_ms": round(applied, 1), "range": list(LEAD_RANGE)})
+
+
 def make_app() -> web.Application:
     app = web.Application()
     app["session"] = Session()
@@ -134,6 +157,7 @@ def make_app() -> web.Application:
                     web.get("/api/annotations", _list),
                     web.get("/api/decisions.csv", _decisions),
                     web.post("/api/annotate", _annotate),
+                    web.get("/api/lead", _lead), web.post("/api/lead", _lead),
                     web.delete("/api/annotations/{ident}", _undo)])
     return app
 
