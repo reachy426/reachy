@@ -12,6 +12,10 @@ import numpy as np
 
 from motion.rt_dsp.config import EPS, OnsetConfig
 
+# 判定台账的诊断列顺序（CSV 与调试台共用）
+DIAG_KEYS = ("d_kick", "d_wire", "r_low", "g_kick", "body_share", "flat_hi",
+             "level_gate", "g_snare")
+
 
 class ActivationBackend(Protocol):
     """X_P(t) → (O_kick, O_snare)。实现需自持帧间状态，且 reset() 可清空。"""
@@ -59,6 +63,9 @@ class SubbandFluxBackend:
         self.gate_flat = 1.0  # 高频平坦度门（诊断）
         self.gate_level = 1.0 # 能量级一致性门（诊断）
         self.gate_low = 1.0   # 反向低频主导度门（诊断）
+        self.d_kick = 0.0     # 门控前的原始激活（诊断：判断是带外还是被门控吃掉）
+        self.d_wire = 0.0
+        self.diag: tuple[float, ...] = (0.0,) * len(DIAG_KEYS)
 
     def reset(self) -> None:
         self._prev = None
@@ -84,9 +91,9 @@ class SubbandFluxBackend:
             return 0.0, 0.0
         dy = y - prev
         np.maximum(dy, 0.0, out=dy)                 # 正半波通量
-        d_kick = float(dy[self._kick].sum()) / self._n_kick
+        d_kick = self.d_kick = float(dy[self._kick].sum()) / self._n_kick
         d_body = float(dy[self._body].sum()) / self._n_body
-        d_wire = float(dy[self._wire].sum()) / self._n_wire
+        d_wire = self.d_wire = float(dy[self._wire].sum()) / self._n_wire
         # 能量级一致性：近零帧的 log 通量会虚高，用近期峰值比压掉
         e_kick = float(perc[self._kick].sum())
         e_body = float(perc[self._body].sum())
@@ -106,7 +113,7 @@ class SubbandFluxBackend:
         self.gate_kick = _ramp(self.r_low, lo, hi)
         kick = d_kick * self.gate_kick
         # Snare：鼓腔 + 响弦双频段协同（hf 单独存在只是 hi-hat）
-        self.body_share = e_body / (e_wire + EPS)
+        self.body_share = min(e_body / (e_wire + EPS), 999.0)   # 响弦空带时钳位，别爆表
         flat_power = perc_in[self._flat] ** 2      # 平坦度用未门控谱：硬零会毁掉几何均值
         self.flat_hi = spectral_flatness(flat_power)
         gate = _ramp(self.body_share, *cfg.body_share_gate)
@@ -122,4 +129,6 @@ class SubbandFluxBackend:
         snare = (d_body * d_wire) ** 0.5 * gate if d_body > 0.0 and d_wire > 0.0 else 0.0
         # 持续门：鼓腔+响弦要连响两帧才算军鼓（底鼓锤头/镲片瞬态只占一帧）
         snare, self._prev_snare = min(snare, self._prev_snare), snare
+        self.diag = (d_kick, d_wire, self.r_low, self.gate_kick, self.body_share,
+                     self.flat_hi, self.gate_level, self.gate_low * self.gate_flat)
         return kick, snare

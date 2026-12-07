@@ -16,6 +16,7 @@ class OnsetConfig:
     n_fft: int = 2048          # 48k 下 23.4 Hz/bin，保住底鼓低频分辨力
     hop: int = 256             # 5.33 ms @48k
     l_time: int = 11           # 因果 HPSS 时间中值窗（只用过去帧）
+    l_stride: int = 3          # 抽帧步长：l_time×l_stride = 覆盖时长（11×3 ≈ 176ms）
     l_freq: int = 15           # 频率邻域中值窗
     gamma: float = 50.0        # ln(1 + gamma * X_P) 动态压缩
     rel_floor: float = 1e-2    # 谱门：低于帧峰 -40dB 的 bin 归零（滤泄漏/底噪）
@@ -44,6 +45,8 @@ class OnsetConfig:
     refractory_kick_s: float = 0.100
     refractory_snare_s: float = 0.085
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
+    reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
+    reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
     kinds: tuple[str, str] = field(default=("kick", "snare"))
 
     def __post_init__(self) -> None:
@@ -51,6 +54,11 @@ class OnsetConfig:
             raise ValueError("hop 不能大于 n_fft")
         if self.l_time < 3 or self.l_freq < 3:
             raise ValueError("HPSS 中值窗至少 3 帧/bin")
+
+    @property
+    def l_span(self) -> int:
+        """HPSS 谐波背景实际覆盖的帧数（含抽帧）。"""
+        return self.l_time * self.l_stride
 
     @property
     def n_bins(self) -> int:

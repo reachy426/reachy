@@ -11,3 +11,4 @@ class OnsetEvent:
     velocity: float        # 0..1 力度
     raw_score: float       # 原始激活值 O[t-1]
     threshold: float       # 触发时的因果动态阈值
+    diag: tuple[float, ...] = ()   # 峰值帧的门控诊断（调试台账用）

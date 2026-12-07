@@ -47,6 +47,7 @@ class OnsetEngine:
     def bind(self, feed) -> None:
         """绑定 RtOnsetFeed（采集线程 → 无锁环 → 检测线程）。"""
         self._feed = feed
+        feed.detector.track_rejects = debug.ACTIVE   # 关掉时零开销
 
     def set_genre(self, genre: str) -> None:
         self.genre = genre           # 实时检测器与流派无关，只记录
@@ -81,6 +82,7 @@ class OnsetEngine:
                         "t": feed.to_mono(event), "drum": event.kind,
                         "key": meta.key, "track": meta.name, "artist": meta.artist,
                         "pos": debug.bus.position_ms(now), "clock": debug.bus.clock(now),
+                        "diag": [round(v, 4) for v in event.diag],
                         "velocity": round(event.velocity, 3),
                         "raw": round(event.raw_score, 4),
                         "thr": round(event.threshold, 4)})
@@ -90,6 +92,16 @@ class OnsetEngine:
                     self._snare = max(self._snare, event.velocity)
                 self._events.append(DrumEvent(feed.to_mono(event), event.kind,
                                               event.velocity, event.velocity))
+        if debug.ACTIVE and feed is not None:
+            for kind, at_ms, reason, raw, thr, diag in feed.drain_rejects():
+                stamp = self._feed.to_mono_ms(at_ms)
+                meta = debug.bus.meta
+                debug.bus.events.append({
+                    "t": stamp, "drum": kind, "key": meta.key, "track": meta.name,
+                    "artist": meta.artist, "pos": debug.bus.position_ms(now),
+                    "clock": debug.bus.clock(now), "source": "reject",
+                    "reason": reason, "raw": round(raw, 4), "thr": round(thr, 4),
+                    "diag": [round(v, 4) for v in diag]})
         dt = max(0.0, now - self._last_now)
         decay = math.exp(-dt / DECAY_S)
         self._kick, self._snare = self._kick * decay, self._snare * decay
@@ -105,16 +117,12 @@ class OnsetEngine:
         ok, osn, tk, ts = self._feed.take_hold()   # 块内峰值，避免 33Hz 采样漏尖峰
         shape = (ok / (ok + tk + 1e-9), osn / (osn + ts + 1e-9))
         backend = getattr(self._feed.detector, "backend", None)
-        r_low = float(getattr(backend, "r_low", 0.0))
-        diag = (
-            r_low,                                            # 打击乐低频比（kick 门）
-            1.0 / (1.0 + r_low),                              # 低频主导度（snare 反向门）
-            float(getattr(backend, "body_share", 0.0)),      # 鼓腔/响弦能量比
-            float(getattr(backend, "flat_hi", 0.0)),         # 高频谱平坦度
-            float(getattr(backend, "gate_level", 1.0)),      # 帧能量/近期峰值
-            float(self._feed.detector.kick.armed),            # 武装态：0 = 尾音未回位
-            float(self._feed.detector.snare.armed),
-        )
+        raw = tuple(float(v) for v in getattr(backend, "diag", ()))
+        r_low = raw[2] if len(raw) > 2 else 0.0
+        # 面板列：门控因子 + 低频主导度 + 两条武装态（与 DIAG_KEYS 前 6 项对齐）
+        base = (r_low, 1.0 / (1.0 + r_low), *(raw[i] for i in (4, 5, 6, 3, 7)))
+        diag = base + (float(self._feed.detector.kick.armed),
+                       float(self._feed.detector.snare.armed))
         debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),
                           (shape[0], shape[1], 0.0, 0.0),
                           {"kick": self._kick, "snare": self._snare}, self._best, diag,

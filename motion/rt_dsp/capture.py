@@ -58,6 +58,10 @@ class RtOnsetFeed:
         """事件音频时刻 → monotonic 时钟。"""
         return (self._t0 or time.monotonic()) + event.timestamp_ms / 1000.0
 
+    def to_mono_ms(self, timestamp_ms: float) -> float:
+        """音频时间轴毫秒 → monotonic 时钟（近失记录用）。"""
+        return (self._t0 or time.monotonic()) + timestamp_ms / 1000.0
+
     # --- 消费侧 ---------------------------------------------------------
     def start(self) -> None:
         if self._thread is not None:
@@ -91,6 +95,14 @@ class RtOnsetFeed:
         hold = self._hold
         out = (hold[0], hold[1], hold[2], hold[3])
         hold[0] = hold[1] = 0.0
+        return out
+
+    def drain_rejects(self) -> list[tuple]:
+        """取走自上次以来的近失记录（kind, t_ms, reason, raw, thr, diag）。"""
+        out: list[tuple] = []
+        rejects = self.detector.rejects
+        while rejects:
+            out.append(rejects.popleft())
         return out
 
     def drain(self) -> list[OnsetEvent]:

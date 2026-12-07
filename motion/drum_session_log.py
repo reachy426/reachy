@@ -12,7 +12,10 @@ from pathlib import Path
 from motion import drum_debug_bus as debug
 
 HEADER = ("track", "artist", "preset", "position_ms", "clock", "kind", "source",
-          "velocity", "raw_score", "threshold", "note")
+          "velocity", "raw_score", "threshold", "note",
+          "reason",            # reject 行的拒绝原因；auto/FN/FP 留空
+          "d_kick", "d_wire",  # 门控前的原始激活：判断是带外还是被门控吃掉
+          "r_low", "g_kick", "body_share", "flat_hi", "level_gate", "g_snare")
 UNKNOWN = "unknown"
 
 
@@ -86,10 +89,13 @@ class DecisionLog:
             if position is None:                      # 旧引擎事件没有位置，按时间戳推
                 position = debug.bus.position_ms(stamp)
             clock = event.get("clock") or debug.bus.clock(stamp)
+            source = event.get("source") or "auto"
+            velocity = event.get("velocity", 0.0) if source == "auto" else ""
+            diag = list(event.get("diag") or ())
             self._write(key, (name, artist, meta.preset or meta.mother, position,
-                              clock, event.get("drum", ""), "auto",
-                              event.get("velocity", 0.0), event.get("raw", ""),
-                              event.get("thr", ""), ""))
+                              clock, event.get("drum", ""), source, velocity,
+                              event.get("raw", ""), event.get("thr", ""), "",
+                              event.get("reason", ""), *diag[:8]))
             written += 1
         return written
 

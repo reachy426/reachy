@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import time
+from collections import deque
+from dataclasses import replace
 
 import numpy as np
 
@@ -31,6 +33,11 @@ class KickSnareDetector:
         self._index = 0                                  # 已产出的 hop 帧数
         self.last_frame_ms = 0.0      # 最近一帧 DSP 耗时
         self.trace: list[tuple[float, float, float, float, float]] | None = None
+        self.track_rejects = False    # 近失遥测（仅调试台开启）
+        self.rejects: deque[tuple] = deque(maxlen=64)
+        self._diag = self.backend.diag if hasattr(self.backend, "diag") else ()
+        self._diag_prev: tuple[float, ...] = ()
+        self._reject_at = {"kick": -1e9, "snare": -1e9}
 
     def reset(self) -> None:
         self.hpss.reset()
@@ -40,6 +47,7 @@ class KickSnareDetector:
         self._frame[:] = 0.0
         self._pending = np.zeros(0, dtype=np.float32)
         self._index = 0
+        self.rejects.clear()
 
     def enable_trace(self, on: bool = True) -> None:
         """记录每帧 (t_ms, O_kick, O_snare, thr_kick, thr_snare)，供离线出图。"""
@@ -68,13 +76,31 @@ class KickSnareDetector:
         mag = np.abs(np.fft.rfft(self._frame * self._win))
         perc = self.hpss.update(mag)
         kick, snare = self.backend.activations(perc)
+        self._diag_prev, self._diag = self._diag, getattr(self.backend, "diag", ())
         t_ms = self._index * self.cfg.hop_s * 1000.0
         self._index += 1
         out: list[OnsetEvent] = []
         for event in (self.kick.update(kick, t_ms), self.snare.update(snare, t_ms)):
-            if event is not None:
-                out.append(event)
+            if event is not None:                 # 峰值帧的诊断快照随事件一起带走
+                out.append(replace(event, diag=self._diag_prev))
+        if self.track_rejects:            # 判定台账：解释「为什么这一击没判」
+            for picker in (self.kick, self.snare):
+                self._maybe_reject(picker)
         if self.trace is not None:
             self.trace.append((t_ms, kick, snare, self.kick.threshold, self.snare.threshold))
         self.last_frame_ms = (time.perf_counter() - started) * 1000.0
         return out
+
+    def _maybe_reject(self, picker: PeakPicker) -> None:
+        """把显著的被拒局部极大值记进队列（限幅 + 同类最小间隔）。"""
+        if not picker.reject or picker.reject_at <= self._reject_at[picker.kind]:
+            return
+        if picker.reject_thr <= 0.0:      # 冷启动窗口内没有有效门限，不记
+            return
+        if picker.reject_raw < self.cfg.reject_min_ratio * picker.reject_thr:
+            return
+        if picker.reject_at - self._reject_at[picker.kind] < self.cfg.reject_gap_s * 1000:
+            return
+        self._reject_at[picker.kind] = picker.reject_at
+        self.rejects.append((picker.kind, picker.reject_at, picker.reject,
+                             picker.reject_raw, picker.reject_thr, self._diag_prev))

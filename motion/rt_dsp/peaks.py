@@ -30,6 +30,10 @@ class PeakPicker:
         self._last_at = -1e9                    # 上次触发帧时刻
         self._armed = True                      # 迟滞武装：未跌回 rearm 比例前不再点火
         self._last_peak = 0.0                   # 上次触发时的峰值
+        self.reject = ""                        # 最近一次被拒的局部极大值原因
+        self.reject_at = -1e9                   # 该极大值的帧时刻
+        self.reject_raw = 0.0                   # 该极大值的原始值
+        self.reject_thr = 0.0                   # 该帧当时的门限（不与后续帧错配）
         self.value = 0.0                        # 最近 O[t]（诊断/出图）
         self.threshold = 0.0                    # 最近一次判定阈值（诊断）
         self.median = 0.0
@@ -42,6 +46,8 @@ class PeakPicker:
         self._armed = True
         self._last_peak = 0.0
         self.value = self.threshold = self.median = 0.0
+        self.reject, self.reject_at, self.reject_raw = "", -1e9, 0.0
+        self.reject_thr = 0.0
 
     def _threshold(self) -> float:
         """因果动态阈值；窗口不够时返回 inf（冷启动绝不点火）。"""
@@ -76,6 +82,15 @@ class PeakPicker:
             self._last_at = start
             self._last_peak = peak
             self._armed = False                 # 锁定到衰减到位
+        elif peak > self._prev2 and peak >= value:
+            # 局部极大但没点火：记下原因，供判定台账回溯（近失遥测）
+            if not self._armed:
+                self.reject = "unarmed"
+            elif start - self._last_at < self.refractory_ms:
+                self.reject = "refractory"
+            else:
+                self.reject = "below"
+            self.reject_at, self.reject_raw, self.reject_thr = start, peak, threshold
         self._ref = max(self._ref, peak)        # 把 t-1 的峰值纳入参考
         self._prev2, self._prev, self._prev_at = peak, value, t_ms
         self._hist.append(value)
