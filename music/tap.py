@@ -187,10 +187,23 @@ class TapCapture:
             self._thread = None
 
 def _rt_feed(dsp):
-    """DRUM_ENGINE=rt：起 48k 因果检测线程并绑定到 AudioDsp。"""
+    """实时判定后端：按 DRUM_ENGINE 起检测线程并绑定（rt / adtof）。"""
     from config import config
 
-    if config.drum_engine != "rt" or not hasattr(dsp, "bind_rt"):
+    mode = (config.drum_engine or "").strip().lower()
+    if mode == "adtof":
+        from motion.adtof.capture import AdtofFeed
+
+        feed = AdtofFeed(native_rate=48000)
+        feed.stream.warmup()
+        feed.start()
+        dsp.bind(feed)
+        print(f"[ONSET] ADTOF 滑窗已接入：W{feed.stream.window} "
+              f"A{feed.stream.lookahead} S{feed.stream.step} "
+              f"≈{feed.stream.latency_ms:.0f}ms → kick/snare/tom/hat"
+              f"（{feed.stream.path.name}）", flush=True)
+        return feed
+    if mode != "rt" or not hasattr(dsp, "bind_rt"):
         return None
     from motion.rt_dsp import RtOnsetFeed
 

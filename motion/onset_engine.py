@@ -1,7 +1,7 @@
-"""motion/onset_engine.py — DRUM_ENGINE=rt 适配层：实时事件 → 既有 Features。
+"""motion/onset_engine.py — 实时判定后端（rt / adtof）→ 既有 Features。
 
-48 kHz 因果检测在独立 DSP 线程里跑（motion/rt_dsp/capture.py），这里只负责：
-吃 16 kHz 帧算音量/张力/低频脉动，把到达的 OnsetEvent 折算成 Features 与
+检测在独立 DSP 线程里跑（rt: motion/rt_dsp，adtof: motion/adtof），这里只负责：
+吃 16 kHz 帧算音量/张力/低频脉动，把到达的 OnsetEvent 折算成四类力度脉冲与
 DrumEvent，喂给不变的 Groove/动作层。上游重采样与下游舵机都不改。
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ class OnsetEngine:
         self.genre = genre
         self._feed = None
         self._seq = 0
-        self._kick = self._snare = 0.0
+        self._pulse = {"kick": 0.0, "snare": 0.0, "tom": 0.0, "hat": 0.0}
         self._flux = 0.0
         self._level_ref = 0.02
         self._last_loud = 0.0
@@ -45,15 +45,18 @@ class OnsetEngine:
 
     # --- 接线 -----------------------------------------------------------
     def bind(self, feed) -> None:
-        """绑定 RtOnsetFeed（采集线程 → 无锁环 → 检测线程）。"""
+        """绑定实时 feed（RtOnsetFeed / AdtofFeed：采集线程 → 环 → 检测线程）。"""
         self._feed = feed
-        feed.detector.track_rejects = debug.ACTIVE   # 关掉时零开销
+        if hasattr(feed, "detector"):                # 只有 rt 引擎有近失遥测
+            feed.detector.track_rejects = debug.ACTIVE
 
     def set_genre(self, genre: str) -> None:
         self.genre = genre           # 实时检测器与流派无关，只记录
 
     def reset(self) -> None:
-        self._kick = self._snare = self._flux = 0.0
+        for kind in self._pulse:
+            self._pulse[kind] = 0.0
+        self._flux = 0.0
         self._prev_mag = None
 
     def snapshot(self) -> Features:
@@ -69,7 +72,7 @@ class OnsetEngine:
             return 0.0
         return float(np.maximum(0.0, mag[self._low] - prev[self._low]).sum())
 
-    def _pulse(self, now: float) -> None:
+    def _consume(self, now: float) -> None:
         feed = self._feed
         events = feed.drain() if feed is not None else ()
         if feed is not None and events:
@@ -86,13 +89,11 @@ class OnsetEngine:
                         "velocity": round(event.velocity, 3),
                         "raw": round(event.raw_score, 4),
                         "thr": round(event.threshold, 4)})
-                if event.kind == "kick":
-                    self._kick = max(self._kick, event.velocity)
-                else:
-                    self._snare = max(self._snare, event.velocity)
+                if event.kind in self._pulse:      # 四类（rt 只有 kick/snare）
+                    self._pulse[event.kind] = max(self._pulse[event.kind], event.velocity)
                 self._events.append(DrumEvent(feed.to_mono(event), event.kind,
                                               event.velocity, event.velocity))
-        if debug.ACTIVE and feed is not None:
+        if debug.ACTIVE and feed is not None and hasattr(feed, "drain_rejects"):
             for kind, at_ms, reason, raw, thr, diag in feed.drain_rejects():
                 stamp = feed.to_mono_ms(at_ms)
                 meta = debug.bus.meta
@@ -104,15 +105,26 @@ class OnsetEngine:
                     "diag": [round(v, 4) for v in diag]})
         dt = max(0.0, now - self._last_now)
         decay = math.exp(-dt / DECAY_S)
-        self._kick, self._snare = self._kick * decay, self._snare * decay
+        for kind in self._pulse:
+            self._pulse[kind] *= decay
         self._last_now = now
 
-    def _publish(self, now: float, level: float) -> None:
-        """DRUM_DEBUG_UI=1 时把 O_kick/O_snare 与其阈值发到调试总线（双带轴）。
+    def _publish_adtof(self, now: float, level: float) -> bool:
+        """ADTOF：四类激活 + 各自固定门限直接上图。"""
+        feed = self._feed
+        acts = tuple(float(v) for v in getattr(feed, "last_frame_acts", ()))
+        if len(acts) < 4:
+            return False
+        thr = tuple(float(v) for v in getattr(feed, "thresholds", ()))
+        debug.bus.publish(now, level, acts, acts, thr, acts,
+                          dict(self._pulse), self._best, (), record_events=False)
+        return True
 
-        diag 通道把门控因子也发出去：调参时直接看到「这次为什么没判 / 被判掉了」。
-        """
+    def _publish(self, now: float, level: float) -> None:
+        """DRUM_DEBUG_UI=1 时把激活与阈值发到调试总线（rt 双带 / adtof 四带）。"""
         if not debug.ACTIVE or self._feed is None:
+            return
+        if self._publish_adtof(now, level):
             return
         ok, osn, tk, ts = self._feed.take_hold()   # 块内峰值，避免 33Hz 采样漏尖峰
         shape = (ok / (ok + tk + 1e-9), osn / (osn + ts + 1e-9))
@@ -125,7 +137,8 @@ class OnsetEngine:
                        float(self._feed.detector.snare.armed))
         debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),
                           (shape[0], shape[1], 0.0, 0.0),
-                          {"kick": self._kick, "snare": self._snare}, self._best, diag,
+                          {"kick": self._pulse["kick"], "snare": self._pulse["snare"]},
+                          self._best, diag,
                           record_events=False)   # 检出记录由 _pulse 写，避免力度脉冲灌进台账
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
@@ -134,7 +147,7 @@ class OnsetEngine:
         if signal.size == 0:
             return self._last
         level = float(np.sqrt(np.mean(np.square(signal))))
-        self._pulse(now)
+        self._consume(now)
         flux = self._low_flux(signal)
         self._flux += FLUX_A * (flux - self._flux) if flux > self._flux \
             else 0.12 * (flux - self._flux)
@@ -142,9 +155,11 @@ class OnsetEngine:
             self._last_loud = now
             self._level_ref += 0.01 * (level - self._level_ref)
         tension = min(2.0, level / max(SILENT_FLOOR, self._level_ref))
+        pulse = self._pulse
         self._last = Features(
             self._seq, level, self._flux, tension,
             (now - self._last_loud) >= PAUSE_SEC,
-            self._snare, self._kick, 0.0, 0.0, tuple(self._events))
+            pulse["snare"], pulse["kick"], pulse["hat"], pulse["tom"],
+            tuple(self._events))
         self._publish(now, level)
         return self._last

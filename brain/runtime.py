@@ -11,7 +11,7 @@ from brain.music_intent import handle as handle_music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
-from motion.audio_dsp import BLACKHOLE_BAND, LOW_BAND, AudioDsp
+from motion.dsp_factory import BLACKHOLE_BAND, LOW_BAND, make_dsp
 from motion.dance import DanceAnimation, is_dance_command
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
@@ -43,7 +43,7 @@ class ReachyFSM:
         self._unspoken = Unspoken()
         self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self._duplex = None
-        self.dsp = AudioDsp(BLACKHOLE_BAND if config.music_audio_device else LOW_BAND)
+        self.dsp = make_dsp(BLACKHOLE_BAND if config.music_audio_device else LOW_BAND)
         self.capture = None
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()

@@ -23,6 +23,8 @@ RT_BANDS = ("O_k", "O_s")
 # rt 引擎的调参诊断通道：为什么这一帧没判成
 RT_DIAG = ("R_low", "w_dom", "body", "flat", "lvl", "g_kick", "g_click", "g_snap",
            "ARM_k", "ARM_s")
+# ADTOF：四类激活 + 各自固定门限，没有门控因子可看
+ADTOF_BANDS = ("kick", "snare", "tom", "hat")
 
 DRUMS = ("kick", "snare", "tom", "hat")
 KINDS = ("FN", "FP")
@@ -32,7 +34,13 @@ def _rt() -> bool:
     return config.drum_engine == "rt"
 
 
+def _adtof() -> bool:
+    return config.drum_engine == "adtof"
+
+
 def bands() -> tuple[str, ...]:
+    if _adtof():
+        return ADTOF_BANDS
     return RT_BANDS if _rt() else BANDS
 
 

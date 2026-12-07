@@ -20,10 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # 直接 python sc
 
 def _capture():
     from config import config
-    from motion.audio_dsp import AudioDsp
+    from motion.dsp_factory import make_dsp
     from music.tap import start_source
 
-    dsp = AudioDsp()
+    dsp = make_dsp()
     capture, mode = start_source(dsp, config.music_audio_source, config.music_audio_device)
     if capture is None:
         print("[DEBUG] Process Tap 不可用，已降级麦克风；"
