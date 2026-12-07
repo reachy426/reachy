@@ -66,6 +66,7 @@
 const DRUMS = ["kick","snare","tom","hat"];
 const COLORS = ["--kick","--snare","--tom","--hat"].map(n => getComputedStyle(document.documentElement).getPropertyValue(n).trim());
 const SPAN = 6.0, SNAP = 0.2, FIRE = 0.32;
+const el = id => document.getElementById(id);      // 必须最先定义：下面所有绑定都用它
 let frames = [], hits = [], marks = [], items = [], rejects = [], frozen = false, now = 0, hello = null;
 // 打点基准：跟拍=0（稳拍时零延迟敲击），补标=-300ms（回看刚才那一击）
 let markBack = 0.0;
@@ -73,7 +74,6 @@ el("mkb").onclick = () => {
   markBack = markBack === 0.0 ? -0.3 : 0.0;
   el("mkb").textContent = markBack === 0.0 ? "跟拍 0ms" : "补标 -300ms";
 };
-const el = id => document.getElementById(id);
 const bandsCv = el("bands"), tlCv = el("timeline");
 const bctx = bandsCv.getContext("2d"), tctx = tlCv.getContext("2d");
 
