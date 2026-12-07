@@ -91,8 +91,10 @@ class _Peak:
 
 
 class AudioDsp:
-    def __init__(self, low_band: tuple[float, float] = LOW_BAND, *, rate: int = SAMPLE_RATE) -> None:
-        self._v2 = DrumEngine(rate) if _cfg.drum_engine == "v2" else None
+    def __init__(self, low_band: tuple[float, float] = LOW_BAND, *, rate: int = SAMPLE_RATE,
+                 engine: str | None = None) -> None:
+        mode = (engine or _cfg.drum_engine).strip().lower()
+        self._v2 = DrumEngine(rate) if mode == "v2" else None
         self._low_win = np.hanning(LOW_N)[:LOW_WIN].copy()
         self._high_win = np.hanning(HIGH_N)
         self.low_band = low_band

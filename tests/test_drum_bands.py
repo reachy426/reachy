@@ -42,7 +42,7 @@ def _band_noise(lo, hi, amp=0.30, decay=55, n=FRAME * 10, seed=3) -> np.ndarray:
 
 def _run(wave, preroll=10):
     """静音预热后注入波形，返回 [(帧号, 四通道值)] 的点火帧。"""
-    dsp = AudioDsp()
+    dsp = AudioDsp(engine="legacy")
     now, hits = 0.0, []
     for i, frame in enumerate(_frames(np.concatenate([np.zeros(FRAME * preroll, np.float32), wave]))):
         feat = dsp.feed(frame, now)

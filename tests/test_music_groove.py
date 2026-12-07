@@ -98,16 +98,39 @@ class MixerCapTest(unittest.TestCase):
             head, _antennas, body = mixer.compose(
                 step * dt, dt, step * dt, speaking=False, rms=0.0, face=None, gaze_gain=0.0,
                 groove=(math.radians(20), math.radians(15), math.radians(15),
-                        math.radians(35), math.radians(-35)))
+                        math.radians(35), math.radians(-35)),
+                hit=(math.radians(20), math.radians(15), math.radians(15),
+                     math.radians(35), math.radians(-35)), preset="edm")
             yaw = math.degrees(math.atan2(head[1, 0], head[0, 0]))
             pitch = math.degrees(math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0])))
-            self.assertLessEqual(abs(yaw), 22.0 + 1e-6)
-            self.assertLessEqual(abs(pitch), 20.0 + 1e-6)
-            self.assertLessEqual(math.dist(last, (yaw, pitch)), 200.0 * dt + 1e-6)
+            self.assertLessEqual(abs(yaw), 15.0 + 1e-6)
+            self.assertLessEqual(abs(pitch), 18.0 + 1e-6)
+            self.assertLessEqual(math.dist(last, (yaw, pitch)), 180.0 * dt + 1e-6)
             last = (yaw, pitch)
             self.assertLessEqual(
                 abs(math.degrees(math.atan2(head[1, 0], head[0, 0])) - math.degrees(body)), 60.0)
-        self.assertGreater(last[1], 4.0)
+        self.assertGreater(last[1], 2.0)   # 预算 25/75 下仍要有可见点头
+
+    def test_joint_pitch_roll_envelope_and_single_exit(self):
+        """sway+hit 都满幅时仍满足 |pitch|+|roll| ≤ 24°（Stewart 联合包络）。"""
+        mixer = self._mixer()
+        for step in range(120):
+            dt = 0.02
+            head, antennas, _body = mixer.compose(
+                step * dt, dt, step * dt, speaking=False, rms=0.0, face=None,
+                gaze_gain=0.0,
+                groove=(math.radians(25), math.radians(25), math.radians(25),
+                        math.radians(40), math.radians(-40)),
+                hit=(math.radians(25), math.radians(25), math.radians(25),
+                     math.radians(40), math.radians(-40)), preset="metal")
+            pitch = abs(math.degrees(
+                math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0]))))
+            roll = abs(math.degrees(math.atan2(head[2, 1], head[2, 2])))
+            self.assertLessEqual(pitch, 18.0 + 1e-6)
+            self.assertLessEqual(roll, 18.0 + 1e-6)
+            self.assertLessEqual(pitch + roll, 24.0 + 1e-6)
+            self.assertEqual(len(antennas), 2)
+        self.assertGreater(pitch, 1.0)
 
     def test_non_music_caps_unchanged(self):
         mixer = self._mixer()

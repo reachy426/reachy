@@ -134,7 +134,7 @@ class LockThrottleTest(unittest.TestCase):
         from motion.audio_dsp import AudioDsp
         from motion.groove import Groove
 
-        dsp, groove = AudioDsp(), Groove()
+        dsp, groove = AudioDsp(engine="legacy"), Groove()
         buffer = io.StringIO()
 
         def drive(seconds, bpm=120.0, start=0.0):

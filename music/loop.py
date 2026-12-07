@@ -161,6 +161,7 @@ class MusicRuntime:
         if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
             self.worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
         self.preset_name = decision.preset
+        self.tom_bias = float(getattr(getattr(self.dsp, "last_frame", None), "tom_bias", 0.0))
         self._apply_template(decision.preset)
         volume = playback.volume if playback is not None else None
         gain = volume_gain(volume)

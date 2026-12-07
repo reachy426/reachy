@@ -31,7 +31,7 @@ def _frame(kick: bool, level: float = 0.02) -> np.ndarray:
 def _track(bpm: float, seconds: float = 12.0, *, jitter: float = 0.0, seed: int = 7):
     """合成 80Hz 底鼓点击轨：返回 (groove, dsp)。"""
     rng = random.Random(seed)
-    dsp, groove = AudioDsp(), Groove()
+    dsp, groove = AudioDsp(engine="legacy"), Groove()
     period, t, next_beat = 60.0 / bpm, 0.0, 0.0
     with contextlib.redirect_stdout(io.StringIO()):
         while t < seconds:
@@ -64,7 +64,7 @@ class TempoTest(unittest.TestCase):
 
     def test_irregular_speech_onsets_never_lock(self):
         rng = random.Random(3)
-        dsp, groove = AudioDsp(), Groove()
+        dsp, groove = AudioDsp(engine="legacy"), Groove()
         t, next_hit = 0.0, 0.0
         with contextlib.redirect_stdout(io.StringIO()):
             while t < 12.0:
@@ -107,7 +107,7 @@ class AutocorrBoundsTest(unittest.TestCase):
     def test_267_frames_at_low_and_high_bpm_never_raises(self):
         for bpm in (60.0, 65.0, 70.0, 75.0, 120.0, 160.0):
             with self.subTest(bpm=bpm):
-                dsp, groove = AudioDsp(), Groove()
+                dsp, groove = AudioDsp(engine="legacy"), Groove()
                 period, t, nxt, frames = 60.0 / bpm, 0.0, 0.0, 0
                 with contextlib.redirect_stdout(io.StringIO()):
                     while frames < 267:

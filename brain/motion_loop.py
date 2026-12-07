@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from dataclasses import replace
 
 from brain.music import music
 from brain.proactive import Greeter
 from config import config
 from motion.audio_dsp import Features
 from motion.groove import STATUS_INTERVAL, Groove
-from motion.hit_hold import HitHold
+from motion.hit_motion import HitMotion
 from motion.jitter import Jitter
 from motion.life_moves import apply as life_moves
 from motion.mixer import library_limits
@@ -48,7 +49,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
 
     groove = Groove(config.music_groove_enabled,
                     conf_gate=0.25 if not config.music_audio_device else 0.4)
-    hits, jitter = HitHold(), Jitter()
+    hits, jitter = HitMotion(), Jitter()
     engine = MusicRuntime(getattr(fsm, "dsp", None))
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
@@ -86,11 +87,17 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                 music.note_sound(features.level, now)  # 有声即续期：间奏/人声不退出
                 if music.expired(now):
                     music.exit("音乐停止，恢复对话")
-            beat = groove.pose_at(t, features)
+            # sway 只吃律动与瞬态摆动：把鼓点速度清零，避免与 hit 层重复
+            sway_features = replace(features, kick=0.0, snare=0.0, hat=0.0, tom=0.0)
+            beat = groove.pose_at(t, sway_features)
         beat, body_extra, status = engine.tick(now, t, features, groove)
+        hit_pose = None
         if music_on and features is not None:
-            hits.note(features, now)
-            beat = jitter.add(hits.add(beat, now), features, now)
+            hits.note(features, now, bpm=groove.bpm,
+                      tom_bias=getattr(engine, "tom_bias", 0.0))
+            hit_pose = hits.pose(now)
+            body_extra += hits.body(now)          # 底鼓带动的机身纽动
+            beat = jitter.add(beat, features, now)  # 小动作折进 sway 预算
         if status:
             print(status, flush=True)
         face = vision.latest() if vision is not None else None
@@ -121,9 +128,10 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                 now, dt, t, speaking=fsm.state is State.SPEAKING, rms=fsm.current_rms,
                 face=face, gaze_gain=gain, think=think,
                 groove=beat if (idle and (music.enabled or engine.mic_music)) else None,
+                hit=hit_pose, preset=getattr(engine, "preset_name", None),
                 music_pulse=getattr(engine, "pulse", 0.0) > 0.5)
             if music.enabled or engine.mic_music:
-                body += body_extra + math.radians(7.0) * hits.kick_env(now)
+                body += body_extra
             _yaw, body = clamp_neck(_head_yaw(head), body)
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)

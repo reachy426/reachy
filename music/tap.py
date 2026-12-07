@@ -1,6 +1,6 @@
-"""music/tap.py — macOS Process Tap 抓音（编译 audio_tap 并读 16kHz PCM stdout）。
+"""music/tap.py — Process Tap 抓音：编译 audio_tap 后读 16kHz PCM stdout。
 
-失败/无权限 → 明确提示并返回 None，主程序自动降级 mic，绝不阻塞启动。
+失败/无权限 → 提示并返回 None，主程序自动降级 mic，绝不阻塞启动。
 """
 
 from __future__ import annotations
@@ -17,9 +17,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "tools" / "audio_tap.swift"
 BINARY = Path(os.path.expanduser("~/.reachy-mini/bin/audio_tap"))
-FRAME_BYTES = 480 * 4
-BACKOFF_SEC = 3.0
-
+FRAME_BYTES, BACKOFF_SEC = 480 * 4, 3.0
 
 def ensure_binary() -> Path | None:
     """有现成二进制直接用；否则 swiftc 编译一次。失败返回 None。"""
@@ -42,8 +40,6 @@ def ensure_binary() -> Path | None:
         return None
     print(f"[TAP] 已编译：{BINARY}", flush=True)
     return BINARY
-
-
 class StreamConverter:
     """原生格式 float32 交错 PCM → 16kHz 单声道 480 帧，喂给 AudioDsp。"""
 
@@ -64,7 +60,7 @@ class StreamConverter:
             return
         mono = data[:usable].reshape(-1, self.channels).mean(axis=1).astype(np.float32)
         self._buf = np.concatenate((self._buf, mono))
-        out = []
+        out: list[float] = []
         while self.pos + 1 < self._buf.size:
             index = int(self.pos)
             frac = self.pos - index
@@ -80,6 +76,15 @@ class StreamConverter:
             chunk, self._out = self._out[:self.frame], self._out[self.frame:]
             self.dsp.feed(chunk, time.monotonic())
 
+def kill_stale() -> int:
+    """杀掉残留的 audio_tap：多实例抢同一个 Process Tap 会导致 rms=0.000。"""
+    try:
+        result = subprocess.run(["pkill", "-f", str(BINARY)], capture_output=True,
+                                timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    time.sleep(0.2)   # 等内核回收 tap 句柄
+    return 0 if result.returncode != 0 else 1
 
 class TapCapture:
     def __init__(self, dsp, bundles: list[str] | None = None) -> None:
@@ -95,7 +100,10 @@ class TapCapture:
         binary = ensure_binary()
         if binary is None:
             return False
-        self._thread = threading.Thread(target=self._run, args=(binary,), name="audio-tap", daemon=True)
+        if kill_stale():
+            print("[TAP] 已清理残留 audio_tap 进程", flush=True)
+        self._thread = threading.Thread(target=self._run, args=(binary,),
+                                       name="audio-tap", daemon=True)
         self._thread.start()
         return True
 
@@ -155,16 +163,20 @@ class TapCapture:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.terminate()          # Swift 侧响应 SIGTERM 后正常退出
             try:
-                self._proc.wait(timeout=2)
+                proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                self._proc.kill()
+                proc.kill()           # 兜底：强杀后再 wait，杜绝僵尸
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
         if self._thread is not None:
             self._thread.join(timeout=2)
             self._thread = None
-
 
 def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str]:
     """按 MUSIC_AUDIO_SOURCE 选择音源；失败返回 (None, 'mic')。"""

@@ -140,7 +140,7 @@ class PriorTest(unittest.TestCase):
         self.assertIsNone(fold_bpm(None))
 
     def test_prior_lock_ignores_distractors(self):
-        dsp, groove = AudioDsp(), Groove()
+        dsp, groove = AudioDsp(engine="legacy"), Groove()
         t = 0.0
         with mock.patch("builtins.print"):
             while t < 12.0:
@@ -160,7 +160,7 @@ class PriorTest(unittest.TestCase):
     def test_track_change_clears_prior(self):
         groove = Groove()
         groove.prior_bpm, groove.locked, groove.bpm = 118.0, True, 118.0
-        dsp = AudioDsp()
+        dsp = AudioDsp(engine="legacy")
         with mock.patch("builtins.print"):
             groove.update(dsp.feed(np.zeros(480, dtype=np.float32), 0.0), 0.0,
                           voice=False, allowed=True, prior_bpm=None)

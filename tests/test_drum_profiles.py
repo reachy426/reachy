@@ -34,7 +34,7 @@ def _band_noise(lo, hi, amp=0.30, decay=55, seed=3, n=FRAME * 10):
 
 def _hits(wave, genre):
     """按母类模板跑一遍，返回 [(帧号, {通道: 强度})]。"""
-    dsp = AudioDsp()
+    dsp = AudioDsp(engine="legacy")
     dsp.set_genre(genre)
     now, out = 0.0, []
     for i, frame in enumerate(_frames(np.concatenate([QUIET, wave]))):
@@ -114,7 +114,7 @@ class AntiMaskingTest(unittest.TestCase):
             self.assertGreater(fired[name], 0.3)
 
     def test_switching_template_changes_state(self):
-        dsp = AudioDsp()
+        dsp = AudioDsp(engine="legacy")
         dsp.set_genre("hiphop")
         self.assertEqual(dsp.genre, "hiphop")
         dsp.set_genre("metal")

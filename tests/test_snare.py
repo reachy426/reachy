@@ -76,7 +76,7 @@ class FeatureTest(unittest.TestCase):
         return _kick(n) if kind == "kick" else _snare(n)
 
     def test_kick_and_snare_bursts_differ(self):
-        dsp = AudioDsp()
+        dsp = AudioDsp(engine="legacy")
         now = 0.0
         for _ in range(30):
             dsp.feed(_frame("quiet"), now)
@@ -101,7 +101,7 @@ class FeatureTest(unittest.TestCase):
         self.assertLess(kick.snare, 0.35)            # 底鼓click不冒充军鼓
 
     def test_voice_does_not_register_as_snare(self):
-        dsp = AudioDsp()
+        dsp = AudioDsp(engine="legacy")
         now = 0.0
         last = None
         for _ in range(40):
@@ -112,7 +112,7 @@ class FeatureTest(unittest.TestCase):
         self.assertLess(last.kick, 0.3)
 
     def test_sustained_noise_does_not_read_as_hits(self):
-        dsp = AudioDsp()
+        dsp = AudioDsp(engine="legacy")
         now = 0.0
         last = None
         for _ in range(150):

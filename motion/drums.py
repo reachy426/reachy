@@ -10,6 +10,7 @@ from collections import deque
 import numpy as np
 
 from motion import drum_classify as clf
+from motion.auto_gain import AutoGain
 from motion.drum_classify import Weights, sensitivity, weights_for
 from motion.drum_events import DRUMS, DrumEvent, Features
 from motion.noise_floor import FluxFloor
@@ -18,6 +19,7 @@ from motion.song_template import SongTemplate
 from motion.spectral import N_BANDS, SpectralBank
 
 SILENT_FLOOR, PAUSE_SEC = 0.004, 1.5
+
 FLUX_A = 0.65
 HIST = 8              # 80ms 能量历史（10ms hop）
 PRE_SPAN = (4, 7)     # 起音前 40–70ms 当局部基线
@@ -41,6 +43,7 @@ class DrumEngine:
         self._last_loud = 0.0
         self._last = Features(0, 0.0, 0.0, 1.0, True)
         self._level_ref = 0.02
+        self.auto_gain = AutoGain()
         self.bpm = 0.0
         self.profile = weights_for(genre)
         self.genre = self.profile.name
@@ -77,8 +80,10 @@ class DrumEngine:
         self.bank.reset()
         self.template.reset()
         self.noise_floor.reset()
+        self.auto_gain = AutoGain()
         self._energy.clear()
         self._level_ref = 0.02
+        self.auto_gain = AutoGain()
         # 力度参考：每类最近 12 次击打的幅值滑动最大值（只在新峰值时抬升，窗口滑走后自然回落）
         self._class_peaks = {name: deque(maxlen=12) for name in DRUMS}
         self._flux_peaks = {name: deque(maxlen=12) for name in DRUMS}
@@ -140,6 +145,7 @@ class DrumEngine:
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1
+        frame = self.auto_gain.apply(frame)
         par = self.bank.update(frame)  # 静音帧也进统计：MAD 需要底噪样本
         self.last_frame = par
         self._energy.append((now, *par.energy))

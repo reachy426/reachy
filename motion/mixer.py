@@ -15,7 +15,7 @@ import random
 
 from reachy_mini.utils import create_head_pose
 
-from motion.safety import ANTENNA_LIMIT, clamp_sym
+from motion.safety import ANTENNA_LIMIT, clamp_sym, soft_knee, stewart_clamp
 
 CONTROL_HZ = 50.0
 PERIOD = 1.0 / CONTROL_HZ
@@ -28,12 +28,12 @@ _SACCADE_MIN, _SACCADE_MAX = 3.0, 6.0  # 微扫间隔（秒）
 _SACCADE_TAU = 0.6                    # 微扫平滑时间常数
 _DOZE_PITCH_CAP = math.radians(12.0)  # 打盹态放宽低头（对话态仍 4°）
 # 音乐态放开到自然舒展的幅度（仍低于硬件物理上限，颈部线束另有 60° 约束）
-_MUSIC_PITCH_CAP = math.radians(20.0)  # 音乐态放开到物理上限
-_MUSIC_PULSE_PITCH_CAP = math.radians(20.0)
-_MUSIC_ROLL_CAP = math.radians(25.0)   # 官方 dances 库侧倾实测最大 ±25°
-_MUSIC_YAW_CAP = math.radians(22.0)
+_MUSIC_PITCH_CAP = math.radians(18.0)  # spec：单轴 ≤18°
+_MUSIC_PULSE_PITCH_CAP = math.radians(18.0)
+_MUSIC_ROLL_CAP = math.radians(18.0)
+_MUSIC_YAW_CAP = math.radians(15.0)
 # 官方库 simple_nod 峰值 239°/s / yeah_nod 748°/s；45°/s 会把击打全部磨平
-_MUSIC_RATE = math.radians(200.0)      # 非音乐态仍 12°/s
+_MUSIC_RATE = math.radians(180.0)      # 非音乐态仍 12°/s
 
 
 def library_limits() -> dict[str, float]:
@@ -74,16 +74,30 @@ class MotionMixer:
     def compose(self, now: float, dt: float, t: float, *, speaking: bool, rms: float,
                 face, gaze_gain: float,
                 groove: tuple[float, ...] | None = None, music_pulse: bool = False,
-                think: tuple[float, float, float, float] | None = None):
+                think: tuple[float, float, float, float] | None = None,
+                hit: tuple[float, ...] | None = None, preset: str | None = None):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
-        music = groove is not None and any(abs(v) > 1e-6 for v in groove)
-        if music:  # 音乐律动层：允许更大的点头/侧摆
-            pitch, yaw, roll = groove[0], groove[1], groove[2]
-            right = groove[3]
-            left = groove[4] if len(groove) > 4 else groove[3]
+        sway = tuple(groove or (0.0,) * 5)
+        sway = sway if len(sway) == 5 else (sway + (sway[-1],) * (5 - len(sway)))[:5]
+        beat = tuple(hit or (0.0,) * 5)
+        beat = beat if len(beat) == 5 else (beat + (beat[-1],) * (5 - len(beat)))[:5]
+        music = any(abs(v) > 1e-6 for v in sway) or any(abs(v) > 1e-6 for v in beat)
+        if music:  # 唯一出口：角度预算 + 软膝，sway 与 hit 不再各自叠加后硬截断
+            from music.budget import budget_for
+            hit_gain, hh_gain, sway_share, hit_share = budget_for(preset)
+            pitch = soft_knee(sway[0] * sway_share + beat[0] * hit_share * hit_gain,
+                              _MUSIC_PITCH_CAP)
+            yaw = soft_knee(sway[1] * sway_share + beat[1] * hit_share * hit_gain,
+                            _MUSIC_YAW_CAP)
+            roll = soft_knee(sway[2] * sway_share + beat[2] * hit_share * hit_gain,
+                             _MUSIC_ROLL_CAP)
+            pitch, roll = stewart_clamp(pitch, roll)   # 联合包络：|pitch|+|roll| ≤ 24°
             head = head @ create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
-            antennas = [clamp_sym(a + b, ANTENNA_LIMIT) for a, b in zip(antennas, (right, left))]
+            right = sway[3] * sway_share + beat[3] * hit_share * hh_gain
+            left = sway[4] * sway_share + beat[4] * hit_share * hh_gain
+            antennas = [clamp_sym(antennas[0] + right, ANTENNA_LIMIT),
+                        clamp_sym(antennas[1] + left, ANTENNA_LIMIT)]
         if speaking:
             talk_head, talk_antennas = self.talking.pose_at(t, rms)   # L2 说话层
             head = head @ talk_head
@@ -101,7 +115,12 @@ class MotionMixer:
         if self.affect.dozing:
             return (self.limiter.apply(head, dt, pitch_cap=_DOZE_PITCH_CAP), antennas,
                     self.body.update(now, dt))
-        if music:
+        if music:  # 最终出口前再套一次联合包络：L0 呼吸/overlay 也会加俯仰与侧倾
+            yaw = math.atan2(head[1, 0], head[0, 0])
+            pitch = math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0]))
+            roll = math.atan2(head[2, 1], head[2, 2])
+            pitch, roll = stewart_clamp(pitch, roll)
+            head = create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
             pitch_cap = _MUSIC_PULSE_PITCH_CAP if music_pulse else _MUSIC_PITCH_CAP
             return (self.limiter.apply(head, dt, pitch_cap=pitch_cap,
                                       yaw_cap=_MUSIC_YAW_CAP, roll_cap=_MUSIC_ROLL_CAP,

@@ -114,7 +114,7 @@ class Settings:
     local_llm_model: str = _env("LOCAL_LLM_MODEL", _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit"))
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
     # 鼓件感知引擎：legacy = 8 母类×6 窄频段（默认）；v2 = spectral/onsets/classify 新链路
-    drum_engine: str = _env("DRUM_ENGINE", "legacy").strip().lower()
+    drum_engine: str = _env("DRUM_ENGINE", "v2").strip().lower()
     # BPM 慢摆默认关：只保留 kick/snare 击打 + 瞬时随机小动作，动作不再碎
     music_bpm_sway: bool = _bool("MUSIC_BPM_SWAY", False)
     # BPM 数据是否参与动作（0=只听鼓组瞬态；估算与日志照常输出）
