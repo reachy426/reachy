@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from motion.rt_dsp import KickSnareDetector, RingBuffer, RtOnsetFeed
+from motion.rt_dsp import KickSnareDetector, OnsetConfig, RingBuffer, RtOnsetFeed
 
 RATE = 48000
 
@@ -20,6 +20,26 @@ def _kick(dur: float, amp: float = 0.9, bpm: float = 120.0) -> np.ndarray:
     for start in range(0, n, per):
         size = min(t.size, n - start)
         out[start:start + size] += body[:size] * amp
+    return out
+
+
+def _kick_click(dur: float, amp: float = 0.9, bpm: float = 120.0) -> np.ndarray:
+    """真实底鼓：60 Hz 下扫主体 + 3 kHz 带限锤头（任何真实录音都有）。"""
+    n, per = int(RATE * dur), int(RATE * 60.0 / bpm)
+    out = np.zeros(n, dtype=np.float32)
+    t = np.arange(int(RATE * 0.25))
+    freq = 60.0 * (1.0 - 0.55 * t / t.size)
+    body = np.sin(2 * np.pi * np.cumsum(freq) / RATE) * np.exp(-t / (RATE * 0.035))
+    rng = np.random.default_rng(11)
+    spec = np.fft.rfft(rng.standard_normal(t.size))
+    freq = np.fft.rfftfreq(t.size, 1.0 / RATE)
+    spec[(freq < 1800.0) | (freq > 5000.0)] = 0.0            # 真实锤头：1.8–5kHz 带限
+    click = np.fft.irfft(spec, t.size)
+    click /= max(1e-9, float(np.abs(click).max()))
+    hit = (body + 0.3 * click * np.exp(-t / (RATE * 0.004))) * amp
+    for start in range(0, n, per):
+        size = min(t.size, n - start)
+        out[start:start + size] += hit[:size]
     return out
 
 
@@ -68,9 +88,15 @@ class OnsetTest(unittest.TestCase):
         self.assertEqual(_run(np.zeros(RATE * 2, dtype=np.float32)), [])
 
     def test_pure_kick_no_snare(self) -> None:
+        """规范用例：无锤头的 60 Hz 下扫脉冲不得被判成 snare。"""
         events = _run(_kick(2.0))
+        self.assertEqual([e for e in events if e.kind == "snare"], [])
+
+    def test_real_kick_detected(self) -> None:
+        """真实底鼓（带锤头 click）必须检出，且不得判成 snare。"""
+        events = _run(_kick_click(3.0))
         kinds = [e.kind for e in events]
-        self.assertGreaterEqual(kinds.count("kick"), 3)
+        self.assertGreaterEqual(kinds.count("kick"), 4)
         self.assertEqual(kinds.count("snare"), 0)
 
     def test_hihat_no_snare(self) -> None:
@@ -83,7 +109,7 @@ class OnsetTest(unittest.TestCase):
 
     def test_refractory_blocks_double_hit(self) -> None:
         def pair(gap_s: float) -> np.ndarray:
-            hit = _kick(0.25)                 # 单记脉冲
+            hit = _kick_click(0.25)           # 单记脉冲（含锤头）
             out = np.zeros(int(RATE * 1.2), dtype=np.float32)
             lead = int(0.2 * RATE)            # 越过 85ms 冷启动窗
             out[lead:lead + hit.size] += hit
@@ -95,7 +121,7 @@ class OnsetTest(unittest.TestCase):
         self.assertEqual(sum(1 for e in _run(pair(0.30)) if e.kind == "kick"), 2)
 
     def test_loudness_jump_adapts(self) -> None:
-        pcm = np.concatenate([_kick(2.0, amp=0.05), _kick(2.0, amp=0.9)])
+        pcm = np.concatenate([_kick_click(2.0, amp=0.05), _kick_click(2.0, amp=0.9)])
         kicks = [e for e in _run(pcm) if e.kind == "kick"]
         quiet = [e for e in kicks if e.timestamp_ms < 2000.0]
         loud = [e for e in kicks if e.timestamp_ms >= 2000.0]
@@ -125,7 +151,7 @@ class OnsetTest(unittest.TestCase):
         self.assertEqual(len(snares), 1)
 
     def test_block_size_invariant(self) -> None:
-        pcm = _kick(1.5) + _snare(1.5) * 0.6
+        pcm = _kick_click(1.5) + _snare(1.5) * 0.6
         whole = _run(pcm, block=512)
         single = _run(pcm, block=37)             # 离线/实时不同块长必须同一条代码路径
         self.assertEqual([(e.kind, round(e.timestamp_ms)) for e in whole],
@@ -133,7 +159,7 @@ class OnsetTest(unittest.TestCase):
 
     def test_frame_cost_under_budget(self) -> None:
         det = KickSnareDetector()
-        pcm = _kick(3.0) + _snare(3.0) * 0.5
+        pcm = _kick_click(3.0) + _snare(3.0) * 0.5
         costs = []
         for start in range(0, pcm.size, 512):
             det.feed(pcm[start:start + 512])
@@ -141,17 +167,32 @@ class OnsetTest(unittest.TestCase):
         self.assertLess(float(np.percentile(costs, 99)), 1.0)   # P99 < 1 ms/frame
 
 
+class CalibrationTest(unittest.TestCase):
+    def test_kick_band_found_from_signal(self) -> None:
+        """P1：低频 45Hz 的 kick 应把 kick 带自校准到它附近（不依赖流派标签）。"""
+        n, per = int(RATE * 4.0), int(RATE * 0.5)
+        pcm = np.zeros(n, dtype=np.float32)
+        t = np.arange(int(RATE * 0.25))
+        body = np.sin(2 * np.pi * np.cumsum(45.0 * (1 - 0.3 * t / t.size)) / RATE)
+        body *= np.exp(-t / (RATE * 0.035))
+        for start in range(0, n, per):
+            size = min(t.size, n - start)
+            pcm[start:start + size] += body[:size] * 0.9
+        det = KickSnareDetector(OnsetConfig(calib_frames=600))
+        for start in range(0, pcm.size, 512):
+            det.feed(pcm[start:start + 512])
+        lo, hi = det.cfg.kick_band
+        self.assertTrue(det.calibrator.done)
+        self.assertIn("kick_band", det.calibrator.applied)
+        self.assertLess(abs((lo + hi) / 2 - 45.0), 25.0)
+
+
 class RejectTelemetryTest(unittest.TestCase):
     def test_near_miss_records_reason_and_diag(self) -> None:
         """P0：被拒的局部极大值要带原因与门控诊断，才能解释 FN。"""
-        hit = _kick(0.25)
-        pcm = np.zeros(int(RATE * 1.2), dtype=np.float32)
-        lead = int(0.2 * RATE)
-        pcm[lead:lead + hit.size] += hit            # 两记相距 40ms：第二记必被不应期挡下
-        pcm[lead + int(0.04 * RATE):lead + int(0.04 * RATE) + hit.size] += hit * 0.9
         det = KickSnareDetector()
         det.track_rejects = True
-        det.feed(pcm)
+        det.feed((_kick(1.5) * 0.1).astype(np.float32))   # 力度不足：局部极大但过不了门限
         self.assertTrue(det.rejects, "应当记录近失")
         kind, _at_ms, reason, raw, thr, diag = det.rejects[-1]
         self.assertIn(kind, ("kick", "snare"))
@@ -173,7 +214,7 @@ class RejectTelemetryTest(unittest.TestCase):
 
 class FeedTest(unittest.TestCase):
     def test_thread_feed_and_drain(self) -> None:
-        pcm = _kick(1.5)
+        pcm = _kick_click(1.5)
         feed = RtOnsetFeed()
         feed.start()
         try:

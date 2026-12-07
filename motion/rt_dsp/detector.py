@@ -12,6 +12,7 @@ from dataclasses import replace
 import numpy as np
 
 from motion.rt_dsp.backend import ActivationBackend, SubbandFluxBackend
+from motion.rt_dsp.calibrate import BandCalibrator
 from motion.rt_dsp.config import OnsetConfig, from_env
 from motion.rt_dsp.events import OnsetEvent
 from motion.rt_dsp.hpss import CausalHPSS
@@ -24,6 +25,7 @@ class KickSnareDetector:
         self.cfg = cfg or from_env()
         self.backend = backend or SubbandFluxBackend(self.cfg)
         self.hpss = CausalHPSS(self.cfg)
+        self.calibrator = BandCalibrator(self.cfg)
         cfg = self.cfg
         self.kick = PeakPicker(cfg, "kick", cfg.delta_kick, cfg.refractory_kick_s)
         self.snare = PeakPicker(cfg, "snare", cfg.delta_snare, cfg.refractory_snare_s)
@@ -76,6 +78,11 @@ class KickSnareDetector:
         started = time.perf_counter()
         mag = np.abs(np.fft.rfft(self._frame * self._win))
         perc = self.hpss.update(mag)
+        if self.calibrator.observe(perc):      # 开场自校准：频段搬到位后重算切片
+            retune = getattr(self.backend, "retune", None)
+            if retune is not None:
+                retune()
+            print(f"[ONSET] 频段自校准：{self.calibrator.summary()}", flush=True)
         kick, snare = self.backend.activations(perc)
         self._diag_prev, self._diag = self._diag, tuple(getattr(self.backend, "diag", ()))
         t_ms = self._index * self.cfg.hop_s * 1000.0

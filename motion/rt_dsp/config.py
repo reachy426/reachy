@@ -31,7 +31,7 @@ class OnsetConfig:
     # 门控
     kick_gate: tuple[float, float] = (0.5, 1.0)       # R_low 低于下限 → kick 归零
     click_gate: tuple[float, float] = (0.004, 0.015)  # d_click/d_kick 软衰减（808 滑音 ≈ 0）
-    click_floor: float = 0.6                          # click 门的下限：只衰减不清零
+    click_floor: float = 0.2                          # click 门的下限：真鼓都有锤头，纯正弦 808 会被压掉
     body_share_gate: tuple[float, float] = (0.01, 0.08)  # 鼓腔/响弦能量比（踩镲 ≈ 0）
     flat_gate: tuple[float, float] = (0.02, 0.18)          # 平坦度软门限
     level_gate: tuple[float, float] = (0.02, 0.08)         # 帧能量 / 近期峰值（滤近零伪通量）
@@ -53,7 +53,9 @@ class OnsetConfig:
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
-    merge_ms: float = 60.0          # 同类检出合并窗（±，保留最强，消掉余震重触）
+    merge_ms: float = 110.0         # 同类检出合并窗（±，保留最强，消掉余震重触）
+    autocal: bool = True            # 开场自动校准 kick/响弦频段（无需流派标签）
+    calib_frames: int = 1500        # 校准窗口（≈8s @ hop 256）
     kinds: tuple[str, str] = field(default=("kick", "snare"))
 
     def __post_init__(self) -> None:
@@ -91,6 +93,7 @@ class OnsetConfig:
 # 现场调参用的环境变量（不改代码即可压 808 误触 / 调灵敏度）
 ENV_FIELDS = {
     "ONSET_CLICK_FLOOR": ("click_floor", float),
+    "ONSET_AUTOCAL": ("autocal", lambda v: v.lower() in ("1", "true", "yes", "on")),
     "ONSET_DELTA_KICK": ("delta_kick", float),
     "ONSET_DELTA_SNARE": ("delta_snare", float),
     "ONSET_FLOOR_GAIN": ("floor_gain", float),

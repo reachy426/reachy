@@ -72,6 +72,17 @@ class SubbandFluxBackend:
         self.d_wire = 0.0
         self.diag: tuple[float, ...] = (0.0,) * len(DIAG_KEYS)
 
+    def retune(self) -> None:
+        """频段被自校准改动后重算切片与归一化因子（不动帧间状态）。"""
+        cfg = self.cfg
+        self._kick = cfg.band_bins(cfg.kick_band)
+        self._wire = cfg.band_bins(cfg.wire_band)
+        self._body = cfg.band_bins(cfg.body_band)
+        self._flat = cfg.band_bins(cfg.flat_band)
+        self._n_kick = float(self._kick.stop - self._kick.start)
+        self._n_wire = float(self._wire.stop - self._wire.start)
+        self._n_body = float(self._body.stop - self._body.start)
+
     def reset(self) -> None:
         self._prev = None
         self._peak[:] = 0.0
