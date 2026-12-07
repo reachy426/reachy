@@ -115,6 +115,9 @@ class Settings:
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
     # 鼓件感知引擎：legacy = 8 母类×6 窄频段（默认）；v2 = spectral/onsets/classify 新链路
     drum_engine: str = _env("DRUM_ENGINE", "v2").strip().lower()
+    # 本地调试台：1 才启动 Web 频谱/标注服务；关闭时主链路零开销
+    drum_debug_ui: bool = _bool("DRUM_DEBUG_UI", False)
+    drum_debug_port: int = _int("DRUM_DEBUG_PORT", 8765)
     # BPM 慢摆默认关：只保留 kick/snare 击打 + 瞬时随机小动作，动作不再碎
     music_bpm_sway: bool = _bool("MUSIC_BPM_SWAY", False)
     # BPM 数据是否参与动作（0=只听鼓组瞬态；估算与日志照常输出）

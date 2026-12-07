@@ -97,6 +97,7 @@ cp .env.example .env                   # 设备名用 python scripts/list_device
 | `VISION_ENABLED` / `VISION_FPS` / `VISION_LOST_SECONDS` | `true` / `5` / `2.5` | 视觉开关与频率 |
 | `VISION_MAX_YAW_DEG` / `VISION_MAX_PITCH_DEG` / `VISION_RATE_DEG_S` | `6` / `4` / `12` | 注视限幅与限速 |
 | `VISION_DEAD_ZONE` / `VISION_EMA` / `VISION_INVERT_*` | `0.08` / `0.25` / `false` | 死区、平滑、方向 |
+| `DRUM_DEBUG_UI` / `DRUM_DEBUG_PORT` | `0` / `8765` | 本地频谱+标注台；`1` 才启动，关闭时主链路零开销 |
 
 ## 6. 防休眠与自检
 
@@ -129,3 +130,27 @@ python scripts/selfcheck.py --full-stack-seconds 600   # 满栈浸泡 + 断网�
 - 转头平滑、开着视觉时的语音打断、真实点头幅度：未在真机测完。
 - SDK 机械上限（相对偏航 65°、机身 160°）是电机行程，不是稳定站立范围；注视已封顶 yaw 6° / pitch 4° / 12°/s。
 - 猫跟随：无人脸时才小幅跟随「正在动的最大猫」，不识别个体（robot/vision.py）。
+
+## 8. 鼓点调试台（可选，默认关）
+
+`DRUM_DEBUG_UI=1` 才会启动，监听 `127.0.0.1:${DRUM_DEBUG_PORT:-8765}`；v2 与 legacy 引擎都接同一套遥测，
+关闭时主链路只剩一次模块属性读取，不改检测与运动逻辑。
+
+```bash
+# 只抓音 + 开调试台，不连机器人（一边 Spotify 听歌一边标注）
+DRUM_DEBUG_UI=1 MUSIC_AUDIO_SOURCE=blackhole MUSIC_AUDIO_DEVICE="BlackHole 2ch" \
+  ~/reachy-mini-cli/.venv/bin/python scripts/drum_ui.py
+
+# 随主程序一起开
+DRUM_DEBUG_UI=1 ~/reachy-mini-cli/.venv/bin/python -u main.py
+```
+
+浏览器打开 `http://127.0.0.1:8765/`：顶栏歌名/`mm:ss.s`/母类/BPM/RMS；左上 12 频段柱（红虚线=本曲地板，
+超出高亮）；右上 KICK/SNARE/TOM/HAT 分数条与 `FIRE(0.32)` 刻度；中间 6s 四轨时间轴。
+快捷键 `1/2/3/4` 标 FN（自动回退 300ms 补偿人耳延迟）、`Q/W/E/R` 标 FP（取最近 1s 内该类最后一次程序命中）、
+`Space` 冻结；点轨道上的程序点=FP，点空白=FN。标记落 `logs/drum_annotations.jsonl`（0600，含 ±200ms 特征窗与
+曲目元数据），撤销写墓碑记录不改旧行；底栏可导出 JSONL/CSV。
+
+legacy 引擎只有 6 个窄频段，映射到 12 谱带轴：kick→sub+kick_body、tom→low/mid/high_tom、snare_body、
+kick_click→kick_click、snare_snap→snare_snap、hihat→metallic；`drum_res`/`attack_mid`/`high_air` 恒 0
+（legacy 无此段），地板线也不显示。

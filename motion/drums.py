@@ -10,6 +10,7 @@ from collections import deque
 import numpy as np
 
 from motion import drum_classify as clf
+from motion import drum_debug_bus as debug
 from motion.auto_gain import AutoGain
 from motion.drum_classify import Weights, sensitivity, weights_for
 from motion.drum_events import DRUMS, DrumEvent, Features
@@ -191,6 +192,9 @@ class DrumEngine:
             self._seq, par.level, self._flux, tension,
             (now - self._last_loud) >= PAUSE_SEC,
             fired["snare"], fired["kick"], fired["hat"], fired["tom"], events)
+        if debug.ACTIVE:  # 关闭时只剩一次模块属性读取
+            debug.bus.publish(now, par.level, par.flux, strengths, self.noise_floor.floors,
+                              (scores.kick, scores.snare, scores.tom, scores.hat), fired, best)
         return self._last
 
     def snapshot(self) -> Features:

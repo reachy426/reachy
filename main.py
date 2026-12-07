@@ -48,6 +48,10 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
             asyncio.create_task(fsm.listen_loop(duplex, vad_listen, vad_speak, stt, stop_event)),
             asyncio.create_task(fsm.respond_loop(duplex, llm, tts, stop_event)),
         ]
+        if config.drum_debug_ui:  # 本地频谱/标注台，DRUM_DEBUG_UI=1 才起
+            from motion.drum_debug_server import serve
+
+            tasks.append(serve())
         tasks.append(asyncio.create_task(stop_event.wait()))
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in done: t.result()  # 任一协程异常即冒泡

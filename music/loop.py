@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from brain.music import music
 from config import config
+from motion import drum_debug_bus as debug
 from motion.drum_profiles import profile_for
 from motion.groove import fold_bpm
 from music.bpm_lookup import lookup as deezer_bpm
@@ -74,6 +75,10 @@ class MusicRuntime:
         self._prior_track = ""
         self._prior_logged = ""
         self.pulse = 0.0
+        if debug.ACTIVE:  # 标注瞬间用 AppleScript 位置修正轮询滞后
+            from music.applescript import position
+
+            debug.bus.set_calibrator(position)
 
     def _apply_template(self, preset: str) -> None:
         """曲风变化时热切换 8 大混音母类模板（干扰切除 + 鼓件门限/死区）。"""

@@ -9,6 +9,7 @@ from collections import deque
 
 import numpy as np
 
+from motion import drum_debug_bus as debug
 from motion.drum_events import Features  # 统一数据结构（legacy 与 v2 共用）
 from motion.drum_profiles import profile_for
 from motion.drums import DrumEngine
@@ -179,7 +180,20 @@ class AudioDsp:
             self._seq, level, self._flux, tension, (now - self._last_loud) >= PAUSE_SEC,
             self._snare_peak.fire(snare, now), self._kick_peak.fire(kick, now),
             self._hat_peak.fire(hat, now), self._tom_peak.fire(tom, now))
+        if debug.ACTIVE:
+            self._debug_publish(now, level, v, self._last)
         return self._last
+
+    def _debug_publish(self, now: float, level: float, raw: dict[str, float],
+                       feat: Features) -> None:
+        """legacy 6 窄频段 → v2 的 12 谱带轴；未覆盖槽位留 0，地板恒 0（无校准）。"""
+        kick, tom, body = raw["kick"], raw["tom"], raw["snare_body"]
+        click, snap, hat = raw["kick_click"], raw["snare_snap"], raw["hihat"]
+        flux = (kick, kick, tom, tom, tom, body, 0.0, 0.0, click, snap, hat, 0.0)
+        debug.bus.publish(now, level, flux, (kick, tom, body, click, snap, hat),
+                          (0.0,) * 12, (feat.kick, feat.snare, feat.tom, feat.hat),
+                          {"kick": feat.kick, "snare": feat.snare,
+                           "tom": feat.tom, "hat": feat.hat})
 
     def configure(self, low_band: tuple[float, float]) -> None:
         # 保留调用点：鼓件频段由混音模板决定

@@ -23,3 +23,6 @@ bench_out/
 
 # 运行时对话 Markdown 镜像
 logs/
+
+# uv（工具链锁，勿入库）
+uv.lock

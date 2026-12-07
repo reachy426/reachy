@@ -70,6 +70,39 @@ def parse_applescript(output: str):
                     is_playing=state == "playing", volume=volume)
 
 
+POSITION_SCRIPT = """
+if application "{player}" is not running then return ""
+tell application "{player}"
+  try
+    if player state is not playing then return ""
+    return (player position as text)
+  on error
+    return ""
+  end try
+end tell
+"""
+
+
+def position(timeout: float = 1.5) -> float | None:
+    """当前播放位置（秒）→ 毫秒；仅用于标注瞬间校准本地插值时钟。"""
+    for player in PLAYERS:
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", POSITION_SCRIPT.format(player=player)],
+                capture_output=True, text=True, timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        text = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not text:
+            continue
+        try:
+            return float(text.replace(",", ".")) * 1000.0
+        except ValueError:
+            continue
+    return None
+
+
 class AppleScriptSource:
     def __init__(self) -> None:
         self._seen: set[str] = set()
