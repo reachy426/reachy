@@ -155,12 +155,11 @@ class DrumEngine:
                               floors=self.noise_floor.floors,
                               template_bonus=self.template.bonus(par.share),
                               tom_suppress=side)
-        loudest = max(strengths) if strengths else 0.0
         fired: dict[str, float] = {}
         stamps: dict[str, float] = {}
         for name in DRUMS:
-            hit_at = self._triggers[name].update(getattr(scores, name) * loudest,
-                                                 now, self.bpm)
+            # 分类分数已含该件自己的独立强度；再乘全局最大强度会压掉轻拍
+            hit_at = self._triggers[name].update(getattr(scores, name), now, self.bpm)
             if hit_at <= 0.0:
                 fired[name] = 0.0
                 continue

@@ -138,6 +138,9 @@ def classify(strengths: tuple[float, ...], share: tuple[float, ...], *,
     # snare 的鼓腔不能远低于响弦（0.87–1.86），且低频不能压过金属（<3.0）；
     # hihat 的金属必须高于鼓腔（0.84–132）。这些比值跨曲风稳定，不用帧内份额。
     kick_low_met = ramp(low_flux / max(1e-6, met_flux), 1.5, 2.8)
+    # 原声底鼓常与镲片同拍，met 被抬高；sub 强击帧按 sub/met 再给一条通路
+    kick_sub_met = ramp(fl[SUB] / max(1e-6, met_flux), 0.8, 2.0)
+    kick_low_met = max(kick_low_met, 0.85 * kick_sub_met)
     snare_body_snap = ramp(body_flux / max(1e-6, snap_flux), 0.5, 0.9)
     snare_not_kick = 1.0 - ramp(low_flux / max(1e-6, met_flux), 2.4, 3.4)
     hat_met_body = ramp(met_flux / max(1e-6, body_flux), 0.15, 0.40)

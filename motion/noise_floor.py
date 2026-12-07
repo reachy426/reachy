@@ -20,6 +20,9 @@ MIN_QUIET = 30
 QUIET_PCT = 90.0
 MIN_FLOOR, MAX_FLOOR = 0.20, 1.30
 FLOOR_GAIN = 2.2        # 本底 p90 × 增益 = 地板（高于底噪 1 倍多才判起音）
+# 金属带(hihat)单独用更低分位：密集 16 分轻拍会污染“安静帧”，p90 会把它抬高
+MET_BAND = 10
+MET_PCT, MET_GAIN, MET_CAP = 50.0, 1.6, 0.75
 SKIP_STRENGTH = 0.5
 LEVEL_FACTOR = 3.0
 DEFAULT_FLOOR = 0.35
@@ -64,5 +67,11 @@ class FluxFloor:
             return
         arr = np.asarray(quiet, dtype=np.float64)
         pct = np.percentile(arr, QUIET_PCT, axis=0)
-        self._floors = tuple(float(min(MAX_FLOOR, max(MIN_FLOOR, FLOOR_GAIN * v)))
-                             for v in pct)
+        met = np.percentile(arr[:, MET_BAND], MET_PCT) if arr.shape[0] else 0.0
+        floors = []
+        for index, value in enumerate(pct):
+            if index == MET_BAND:
+                floors.append(float(min(MET_CAP, max(MIN_FLOOR, MET_GAIN * met))))
+            else:
+                floors.append(float(min(MAX_FLOOR, max(MIN_FLOOR, FLOOR_GAIN * value))))
+        self._floors = tuple(floors)
