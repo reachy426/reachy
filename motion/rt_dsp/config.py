@@ -29,9 +29,10 @@ class OnsetConfig:
     wire_band: tuple[float, float] = (1800.0, 6000.0)     # 响弦
     flat_band: tuple[float, float] = (2000.0, 6000.0)     # 谱平坦度检测区
     # 门控
-    kick_gate: tuple[float, float] = (0.5, 1.0)       # R_low 低于下限 → kick 归零
+    kick_gate: tuple[float, float] = (0.35, 0.8)      # 低频存在性（软加权）
     click_gate: tuple[float, float] = (0.004, 0.015)  # d_click/d_kick 软衰减（808 滑音 ≈ 0）
-    click_floor: float = 0.2                          # click 门的下限：真鼓都有锤头，纯正弦 808 会被压掉
+    click_floor: float = 1.0                          # 锤头门下限：1.0 = 关闭（软攻击 kick 也能过）
+                                                      # 808 重的素材设 0.2 可压掉纯正弦低音
     body_share_gate: tuple[float, float] = (0.01, 0.08)  # 鼓腔/响弦能量比（踩镲 ≈ 0）
     flat_gate: tuple[float, float] = (0.02, 0.18)          # 平坦度软门限
     level_gate: tuple[float, float] = (0.02, 0.08)         # 帧能量 / 近期峰值（滤近零伪通量）
@@ -49,11 +50,11 @@ class OnsetConfig:
     floor_q: float = 85.0
     rearm_ratio: float = 0.35  # 迟滞重武装：O 跌回上次峰值的此比例才允许再点火
     refractory_kick_s: float = 0.100
-    refractory_snare_s: float = 0.085
+    refractory_snare_s: float = 0.12
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
-    merge_ms: float = 110.0         # 同类检出合并窗（±，保留最强，消掉余震重触）
+    merge_ms: float = 150.0         # 同类检出合并窗（±，保留最强，消掉余震重触）
     autocal: bool = True            # 开场自动校准 kick/响弦频段（无需流派标签）
     calib_frames: int = 1500        # 校准窗口（≈8s @ hop 256）
     kinds: tuple[str, str] = field(default=("kick", "snare"))

@@ -125,10 +125,11 @@ class SubbandFluxBackend:
         # 低频比 = 打击乐谱 40–110Hz / 110–350Hz（幅度，与响度无关）
         self.r_low = (float(perc[self._kick].sum())
                       / (float(perc[self._ref].sum()) + EPS))
-        # Kick：低频软加权 × 鼓槌点击协同（808 纯正弦没有 1.5–4kHz 瞬态）
+        # Kick：低频软加权 × (锤头协同 OR 低频比正常)
+        #   纯 808 正弦：无 1.5–4kHz 锤头 且 R_low 高达 10–25（只有低频）→ 被压掉；
+        #   软攻击真 kick：无锤头但 R_low≈1–2（有中低频body）→ 放行。
         lo, hi = cfg.kick_gate
         self.gate_kick = _ramp(self.r_low, lo, hi)
-        # 纯正弦 808 没有 1.5–4kHz 瞬态 → 只把 kick 软衰减到 click_floor，不清零
         self.gate_click = (cfg.click_floor + (1.0 - cfg.click_floor)
                            * _ramp(d_click / (d_kick + EPS), *cfg.click_gate))
         kick = d_kick * self.gate_kick * self.gate_click
