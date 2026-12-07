@@ -68,6 +68,13 @@ def _attribute(fn: dict, rejects: list[dict]) -> tuple[str, str, float]:
     return f"过门限前被压低：{weak[0]}={weak[1]:.2f}（raw {raw:.2f} / thr {thr:.2f}）", weak[0], weak[1]
 
 
+JITTER_MS = 120.0     # 标注抖动：FN 距同件检出小于此值视为「其实检到了」
+
+
+def _matched(t_ms: float, autos: list[float], span: float = JITTER_MS) -> bool:
+    return any(abs(t_ms - a) <= span for a in autos)
+
+
 def report(path: Path) -> None:
     with path.open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
@@ -83,6 +90,14 @@ def report(path: Path) -> None:
     print(f"  检出 {len(auto)} | FN {len(fn)} | FP {len(fp)} | 近失 {len(rejects)}"
           f" | 近失原因 {dict(Counter(r['reason'] for r in rejects))}")
     for kind in ("kick", "snare"):
+        autos = sorted(float(r["position_ms"]) for r in auto if r["kind"] == kind)
+        marks = [float(r["position_ms"]) for r in fn if r["kind"] == kind]
+        jitter = sum(1 for t in marks if _matched(t, autos))
+        net = len(marks) - jitter
+        recall = len(autos) / (len(autos) + net) if (len(autos) + net) else 0.0
+        print(f"  {kind:5s}: 召回≈{recall:.0%}（检出 {len(autos)}，净漏 {net}，"
+              f"另 {jitter} 条 FN 落在检出 ±{JITTER_MS:.0f}ms 内=标注抖动）")
+    for kind in ("kick", "snare"):
         ts = sorted(float(r["position_ms"]) for r in auto if r["kind"] == kind)
         dup = sum(1 for a, b in pairwise(ts) if 80 <= b - a <= 220)
         margins = [(float(r["raw_score"]), float(r["threshold"]))
@@ -91,10 +106,12 @@ def report(path: Path) -> None:
         ratio = st.median([a / b for a, b in margins]) if margins else float("nan")
         print(f"  {kind:5s}: 检出 {len(ts):3d} 重复对 {dup:2d} 余量中位 {ratio:.2f}")
     for kind in ("kick", "snare"):
-        subset = [r for r in fn if r["kind"] == kind]
+        autos = sorted(float(r["position_ms"]) for r in auto if r["kind"] == kind)
+        subset = [r for r in fn if r["kind"] == kind
+                  and not _matched(float(r["position_ms"]), autos)]
         if not subset:
             continue
-        print(f"\n  {kind} 的 {len(subset)} 条 FN 归因：")
+        print(f"\n  {kind} 的 {len(subset)} 条净 FN 归因：")
         tally: Counter[str] = Counter()
         for row in subset:
             why, _weak, _value = _attribute(row, rejects)

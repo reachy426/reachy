@@ -42,8 +42,8 @@ class OnsetConfig:
     alpha: float = 2.0
     window_s: float = 0.4
     beta: float = 3.0          # MAD 项：宽带噪声的抖动抬升门限
-    delta_kick: float = 1.3    # 每 bin 均值 flux 的绝对底噪保护（P1 归一后与 snare 同量级）
-    delta_snare: float = 0.2
+    delta_kick: float = 1.3    # 每 bin 均值 flux 的绝对底噪保护（1.0 会让纯 snare 轨冒出 kick）
+    delta_snare: float = 0.3
     floor_gain: float = 0.20   # 相对底噪：thr += floor_gain * 近期峰值水平
     ref_tau_s: float = 3.0     # 力度归一用的近期峰值保持衰减常数
     floor_window_s: float = 1.5    # 门限底噪窗：取该窗 O 的 P85（本曲自适应）
