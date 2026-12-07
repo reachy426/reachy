@@ -46,6 +46,7 @@
   <span class="dim">ws</span><span id="status" class="off">off</span>
   <span class="dim">csv</span><span id="dlog" title="">—</span>
   <span class="dim">近失/s</span><span id="rejrate">0</span>
+  <button id="mkb" title="1/2/3/4 打点的时间基准">跟拍 0ms</button>
 </header>
 <main>
   <canvas id="bands" height="180"></canvas>
@@ -55,7 +56,7 @@
     <div id="rej"></div></div>
   <canvas id="timeline" height="200"></canvas>
   <section>
-    <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记</div>
+    <div class="kbd">1/2/3/4=FN(kick/snare/tom/hat) Q/W/E/R=FP Space=冻结 点击轨道=标记 顶栏切「跟拍/补标」</div>
     <div id="log"></div>
     <button id="jsonl">导出标注 JSONL</button> <button id="csv">导出判定 CSV</button>
     <span class="dim">（每首歌一个文件，切歌自动换新）</span>
@@ -66,6 +67,12 @@ const DRUMS = ["kick","snare","tom","hat"];
 const COLORS = ["--kick","--snare","--tom","--hat"].map(n => getComputedStyle(document.documentElement).getPropertyValue(n).trim());
 const SPAN = 6.0, SNAP = 0.2, FIRE = 0.32;
 let frames = [], hits = [], marks = [], items = [], rejects = [], frozen = false, now = 0, hello = null;
+// 打点基准：跟拍=0（稳拍时零延迟敲击），补标=-300ms（回看刚才那一击）
+let markBack = 0.0;
+el("mkb").onclick = () => {
+  markBack = markBack === 0.0 ? -0.3 : 0.0;
+  el("mkb").textContent = markBack === 0.0 ? "跟拍 0ms" : "补标 -300ms";
+};
 const el = id => document.getElementById(id);
 const bandsCv = el("bands"), tlCv = el("timeline");
 const bctx = bandsCv.getContext("2d"), tctx = tlCv.getContext("2d");
@@ -266,7 +273,7 @@ addEventListener("keydown", ev => {
   const k = ev.key.toLowerCase();
   if (ev.code === "Space") { frozen = !frozen; ev.preventDefault(); return; }
   const fn = { "1": 0, "2": 1, "3": 2, "4": 3 }, fp = { q: 0, w: 1, e: 2, r: 3 };
-  if (k in fn) annotate("FN", DRUMS[fn[k]], f.t - 0.3);
+  if (k in fn) annotate("FN", DRUMS[fn[k]], f.t + markBack);
   else if (k in fp) {
     const i = fp[k];
     const last = hits.filter(h => h.drum === i && h.t > f.t - 1.0).pop();

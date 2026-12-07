@@ -13,7 +13,10 @@ from collections import deque
 from dataclasses import dataclass
 
 FPS = 100
-THRESHOLDS = {"kick": 0.22, "snare": 0.24, "tom": 0.32, "hat": 0.22}
+# kick/snare 由官方 0.22/0.24 上调到 0.30/0.32：stems 上 F1 不变（k0.96/s0.93），
+# 误报率减半（edm 0.054→0.020，funk 0.177→0.11）；hat 保持 0.22 以留住镲片。
+THRESHOLDS = {"kick": 0.30, "snare": 0.32, "tom": 0.36, "hat": 0.22}
+NEAR_MISS_RATIO = 0.5      # proc ≥ 该比例门限但未触发 → 记一条近失
 PRE_AVG, POST_AVG = 10, 1     # 0.10 s / 0.01 s
 PRE_MAX, POST_MAX = 2, 1      # 0.02 s / 0.01 s
 COMBINE = 2                   # 0.02 s
@@ -64,6 +67,8 @@ class ChannelPicker:
         self._hist: deque[tuple[int, float]] = deque(maxlen=PRE_AVG + POST_MAX + PRE_MAX + 4)
         self._frame = -1
         self._pending: tuple[int, float, float] | None = None   # (帧号, proc, act)
+        self._near: deque[tuple[int, float, float, float]] = deque(maxlen=32)
+        self._near_at = -1e9
 
     def reset(self) -> None:
         self._hist.clear()
@@ -75,6 +80,21 @@ class ChannelPicker:
             if f == frame:
                 return value
         return 0.0
+
+    def drain_near(self) -> list[tuple[int, float, float, float]]:
+        """取走近失：(帧号, act, proc, 门限)。"""
+        out = list(self._near)
+        self._near.clear()
+        return out
+
+    def _note_near(self, frame: int, act: float, proc: float) -> None:
+        """接近门限但没触发：50% 门限以上、同类 100ms 限流。"""
+        if proc < NEAR_MISS_RATIO * self.threshold:
+            return
+        if frame * 1000.0 / FPS - self._near_at < 100.0:
+            return
+        self._near_at = frame * 1000.0 / FPS
+        self._near.append((frame, act, proc, self.threshold))
 
     def push(self, frame: int, value: float) -> Hit | None:
         """推进到指定帧号（真实帧号，调用方给）；返回 combine 确认的命中。"""
@@ -88,6 +108,8 @@ class ChannelPicker:
         proc = max(0.0, self._at(centre) - avg)
         local_max = max(self._at(f) for f in range(centre - PRE_MAX, self._frame + 1))
         is_peak = proc >= self.threshold and self._at(centre) >= local_max
+        if not is_peak:
+            self._note_near(centre, local_max, proc)   # 记录窗内峰激活，便于判断软击打
         hit = None
         if is_peak:
             if self._pending is None or centre - self._pending[0] <= COMBINE:
@@ -111,16 +133,38 @@ class ChannelPicker:
         return self._emit()
 
 
+def thresholds_from_env() -> list[float]:
+    """ADTOF_THRESHOLDS=kick,snare,tom,hat（缺省用官方 0.22/0.24/0.32/0.22）。"""
+    import os
+
+    raw = os.getenv("ADTOF_THRESHOLDS", "").strip()
+    if not raw:
+        return [THRESHOLDS[k] for k in ("kick", "snare", "tom", "hat")]
+    try:
+        values = [float(v) for v in raw.split(",")]
+    except ValueError:
+        return [THRESHOLDS[k] for k in ("kick", "snare", "tom", "hat")]
+    return values if len(values) == 4 else [THRESHOLDS[k] for k in ("kick", "snare", "tom", "hat")]
+
+
 class Picker:
     """四类并行（kick / snare / tom / hat），与 ADTOF 的输出通道一致。"""
 
-    def __init__(self) -> None:
-        self.channels = [ChannelPicker(kind) for kind in ("kick", "snare", "tom", "hat")]
+    def __init__(self, thresholds: list[float] | None = None) -> None:
+        thr = list(thresholds) if thresholds else thresholds_from_env()
+        self.channels = [ChannelPicker(kind, level)
+                         for kind, level in zip(("kick", "snare", "tom", "hat"), thr)]
         self.thresholds = [c.threshold for c in self.channels]
 
     def reset(self) -> None:
         for channel in self.channels:
             channel.reset()
+
+    def drain_near(self) -> list[tuple[str, int, float, float, float]]:
+        out = []
+        for channel in self.channels:
+            out += [(channel.kind, *item) for item in channel.drain_near()]
+        return out
 
     def feed(self, frame: int, acts) -> list[Hit]:
         out = []

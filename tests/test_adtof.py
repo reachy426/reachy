@@ -60,7 +60,7 @@ class PickerTest(unittest.TestCase):
         for at, level in ((40, 0.8), (90, 0.5), (91, 0.55), (150, 0.9)):
             acts[at] = level
         online = []
-        picker = Picker()
+        picker = Picker([0.22, 0.24, 0.32, 0.22])   # 与离线对照用同一组门限
         for frame in range(acts.size):
             online += [(h.timestamp_ms, h.kind) for h in picker.feed(frame, [acts[frame]] * 4)]
         offline = [i * 10.0 for i, _ in pick_peaks(acts, 0.22)]
@@ -68,7 +68,7 @@ class PickerTest(unittest.TestCase):
         self.assertEqual(kicks, offline)          # 四类共用同一峰选逻辑，这里只看 kick
 
     def test_silence_produces_no_hits(self) -> None:
-        picker = Picker()
+        picker = Picker([0.22, 0.24, 0.32, 0.22])
         hits = []
         for frame in range(200):
             hits += picker.feed(frame, [0.0, 0.0, 0.0, 0.0])
@@ -125,6 +125,19 @@ class _FakeFeed:
 
 
 class EngineTest(unittest.TestCase):
+    def test_near_miss_reports_below_threshold_peak(self) -> None:
+        """近失遥测：接近门限但没触发的峰要留下 act/thr，便于判断软击打。"""
+        picker = Picker([0.30, 0.32, 0.36, 0.22])
+        acts = np.zeros(120, dtype=np.float32)
+        acts[50:54] = (0.20, 0.26, 0.24, 0.18)      # 峰值 0.26 低于 0.30
+        for frame in range(acts.size):
+            picker.feed(frame, [acts[frame]] * 4)
+        near = picker.drain_near()
+        self.assertTrue(any(kind == "kick" for kind, *_ in near))
+        kick_near = next(item for item in near if item[0] == "kick")
+        self.assertAlmostEqual(kick_near[2], 0.26, delta=0.05)
+        self.assertEqual(picker.drain_near(), [])   # 取走即清空
+
     def test_four_classes_reach_features(self) -> None:
         engine = OnsetEngine()
         engine.bind(_FakeFeed())

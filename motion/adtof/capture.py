@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import deque
@@ -37,6 +38,10 @@ class AdtofFeed:
         self._resampler: Resampler | None = None
         self.dropped = 0
         self.last_frame_acts = (0.0, 0.0, 0.0, 0.0)
+        # 事件时间戳回溯：扣除已知流水线固定延迟（模型前瞻+STFT 半窗+峰选），
+        # 让调试台竖线落在真实音频起音点上。ADTOF_LATENCY_MS 可覆盖（含 tap 缓冲）。
+        env = os.getenv("ADTOF_LATENCY_MS", "").strip()
+        self.latency_ms = float(env) if env else float(self.stream.latency_ms)
 
     # --- 采集侧 ---------------------------------------------------------
     def push(self, mono: np.ndarray) -> None:
@@ -49,11 +54,18 @@ class AdtofFeed:
             self._wake.set()
 
     def to_mono(self, event: OnsetEvent) -> float:
-        """与 RtOnsetFeed 同签名：事件音频时刻 → monotonic 时钟。"""
+        """与 RtOnsetFeed 同签名：事件音频时刻 → monotonic 时钟（已扣流水线延迟）。"""
         return self.to_mono_ms(event.timestamp_ms)
 
     def to_mono_ms(self, timestamp_ms: float) -> float:
-        return (self._t0 or time.monotonic()) + float(timestamp_ms) / 1000.0
+        stamp = (self._t0 or time.monotonic()) + float(timestamp_ms) / 1000.0
+        return stamp - self.latency_ms / 1000.0
+
+    def drain_rejects(self) -> list[tuple]:
+        """近失遥测（与 rt feed 同格式）：(kind, at_ms, reason, raw, thr, diag)。"""
+        return [(kind, frame * 10.0, "near", round(act, 4), round(thr, 4),
+                 (round(proc, 4),))
+                for kind, frame, act, proc, thr in self.picker.drain_near()]
 
     # --- 消费侧 ---------------------------------------------------------
     def start(self) -> None:
@@ -115,6 +127,7 @@ class AdtofFeed:
         self._ring.reset()
         self._events.clear()
         self.picker.reset()
+        self.picker.drain_near()
         self.stream.features.reset()
         self._resampler = None
 

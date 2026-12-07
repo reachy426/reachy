@@ -75,23 +75,29 @@ class Agc:
     """
 
     def __init__(self, rate: int = SR, target: float = AGC_TARGET,
-                 tau_s: float = AGC_TAU_S, max_gain: float = AGC_MAX_GAIN) -> None:
-        self.target = target
-        self.alpha = 1.0 - np.exp(-1.0 / (tau_s * rate))
-        self.max_gain = max_gain
+                 tau_s: float = AGC_TAU_S, max_gain: float = AGC_MAX_GAIN,
+                 peak_ceiling: float = 0.98) -> None:
+        self.rate, self.tau_s, self.target = rate, tau_s, target
+        self.max_gain, self.ceiling = max_gain, peak_ceiling
         self.rms: float | None = None
         self.gain = 1.0
 
     def apply(self, x: np.ndarray) -> np.ndarray:
+        """逐块增益：alpha 按【块内样本数】折算，块大小变化也保持同一时间常数。"""
         if x.size == 0:
             return x
+        alpha = 1.0 - np.exp(-x.size / (self.tau_s * self.rate))
         block = float(np.sqrt(np.mean(np.square(x))))
-        self.rms = block if self.rms is None else self.rms + self.alpha * (block - self.rms)
+        self.rms = block if self.rms is None else self.rms + alpha * (block - self.rms)
         if self.rms < SILENCE_RMS:
             self.gain = 1.0
         else:
             self.gain = float(np.clip(self.target / self.rms, 1.0, self.max_gain))
-        return (x * self.gain).astype(np.float32)
+        out = x * self.gain
+        peak = float(np.max(np.abs(out))) if out.size else 0.0
+        if peak > self.ceiling:                 # 软限幅：绝不把 >1.0 送进滤波组
+            out = np.tanh(out / self.ceiling) * self.ceiling
+        return out.astype(np.float32)
 
 
 class AdtofStream:
