@@ -23,7 +23,8 @@ class PeakPicker:
         self.refractory_ms = float(refractory_s) * 1000.0
         self._decay = math.exp(-cfg.hop_s / max(1e-3, cfg.ref_tau_s))
         self._hist: deque[float] = deque(maxlen=cfg.window_frames)   # O[t-W .. t]
-        self._ref = 0.0                         # 近期峰值水平（指数衰减峰保持）
+        self._floor: deque[float] = deque(maxlen=max(8, round(cfg.floor_window_s / cfg.hop_s)))
+        self._ref = 0.0                         # 近期峰值水平（指数衰减峰保持，仅力度归一）
         self._prev = 0.0                        # O[t-1]
         self._prev2 = 0.0                       # O[t-2]
         self._prev_at = 0.0                     # t-1 帧时刻
@@ -34,18 +35,20 @@ class PeakPicker:
         self.reject_at = -1e9                   # 该极大值的帧时刻
         self.reject_raw = 0.0                   # 该极大值的原始值
         self.reject_thr = 0.0                   # 该帧当时的门限（不与后续帧错配）
+        self.floor = 0.0                        # 近期 O 分位数（诊断）
         self.value = 0.0                        # 最近 O[t]（诊断/出图）
         self.threshold = 0.0                    # 最近一次判定阈值（诊断）
         self.median = 0.0
 
     def reset(self) -> None:
         self._hist.clear()
+        self._floor.clear()
         self._ref = self._prev = self._prev2 = 0.0
         self._prev_at = 0.0
         self._last_at = -1e9
         self._armed = True
         self._last_peak = 0.0
-        self.value = self.threshold = self.median = 0.0
+        self.value = self.threshold = self.median = self.floor = 0.0
         self.reject, self.reject_at, self.reject_raw = "", -1e9, 0.0
         self.reject_thr = 0.0
 
@@ -56,8 +59,16 @@ class PeakPicker:
         arr = np.fromiter(self._hist, np.float32, len(self._hist))
         self.median = float(np.median(arr))
         mad = float(np.median(np.abs(arr - self.median)))
+        # 底噪项：本曲近 1.5s 的 O 分位数（稀疏段落自动退化为 delta 下限），
+        # 不再用「最响那一击」的峰值保持 —— 那会把门限钉在信号上方 3s。
+        self.floor = (float(np.percentile(np.fromiter(self._floor, np.float32,
+                                                      len(self._floor)), self.cfg.floor_q))
+                      if len(self._floor) >= 8 else 0.0)
+        # 底噪项取「峰值保持」与「近期分位数」的较大者：稀疏段落由峰值保持压尾音，
+        # 连续低音（808）段落两者都高，门限不会被拉到信号下方。
+        floor = max(self._ref, self.floor)
         self.threshold = (self.cfg.alpha * self.median + self.cfg.beta * mad
-                          + self.delta + self.cfg.floor_gain * self._ref)
+                          + max(self.delta, self.cfg.floor_gain * floor))
         return self.threshold
 
     @property
@@ -94,5 +105,6 @@ class PeakPicker:
         self._ref = max(self._ref, peak)        # 把 t-1 的峰值纳入参考
         self._prev2, self._prev, self._prev_at = peak, value, t_ms
         self._hist.append(value)
+        self._floor.append(value)
         self.value = value
         return event

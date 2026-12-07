@@ -16,11 +16,13 @@ from collections import Counter
 from itertools import pairwise
 from pathlib import Path
 
-VALUES = ("d_kick", "d_wire", "r_low", "g_kick", "body_share", "flat_hi",
+VALUES = ("d_kick", "d_wire", "r_low", "g_kick", "g_click", "body_share", "flat_hi",
           "level_gate", "g_snare")
+GATES = ("g_kick", "g_click", "g_snare")   # 真正会乘到激活上的门（r_low 是原始比值）
 # 门控因子 → 调参建议
 HINTS = {
-    "g_kick": "R_low 低频主导门：808/贝斯抢了 40–110Hz（考虑加 click 门或重定义 R_low）",
+    "g_kick": "R_low 低频主导门：808/贝斯抢了 40–110Hz（需要 click 协同或重定义 R_low）",
+    "g_click": "鼓槌点击协同门：1.5–4kHz 没有同步瞬态（纯正弦低音 / 软鼓槌）",
     "g_snare": "响弦门（body/flat/低频主导度之一塌了）：带外或被低频压住",
     "g_snap": "同 g_snare（旧列名）",
     "body_share": "鼓腔/响弦能量比：150–300Hz 腔体不在预期位置（P1 频段自校准）",
@@ -52,7 +54,7 @@ def _attribute(fn: dict, rejects: list[dict]) -> tuple[str, str, float]:
     hit = _nearest(rejects, fn["kind"], float(fn["position_ms"]))
     if hit is None:
         return "无近失记录（激活量从未接近阈值 → 带外/HPSS 被吃）", "-", 0.0
-    factors = {k: _num(hit.get(k)) for k in VALUES[-6:]}
+    factors = {k: _num(hit.get(k)) for k in GATES}
     factors = {k: v for k, v in factors.items() if v is not None}
     if hit["source"] != "reject":
         return "判定已触发但时间偏移 >50ms（对齐/延迟问题）", "-", 0.0

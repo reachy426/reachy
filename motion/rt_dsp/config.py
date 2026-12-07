@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 
 EPS = 1e-9
@@ -22,12 +23,15 @@ class OnsetConfig:
     rel_floor: float = 1e-2    # 谱门：低于帧峰 -40dB 的 bin 归零（滤泄漏/底噪）
     # 频段（Hz）
     kick_band: tuple[float, float] = (40.0, 110.0)
+    click_band: tuple[float, float] = (1500.0, 4000.0)    # 鼓槌点击：纯 808 正弦在此区近乎零
     kick_ref_band: tuple[float, float] = (110.0, 350.0)   # 贝斯误触参照
     body_band: tuple[float, float] = (150.0, 300.0)       # 军鼓腔体
     wire_band: tuple[float, float] = (1800.0, 6000.0)     # 响弦
     flat_band: tuple[float, float] = (2000.0, 6000.0)     # 谱平坦度检测区
     # 门控
     kick_gate: tuple[float, float] = (0.5, 1.0)       # R_low 低于下限 → kick 归零
+    click_gate: tuple[float, float] = (0.004, 0.015)  # d_click/d_kick 软衰减（808 滑音 ≈ 0）
+    click_floor: float = 0.6                          # click 门的下限：只衰减不清零
     body_share_gate: tuple[float, float] = (0.01, 0.08)  # 鼓腔/响弦能量比（踩镲 ≈ 0）
     flat_gate: tuple[float, float] = (0.02, 0.18)          # 平坦度软门限
     level_gate: tuple[float, float] = (0.02, 0.08)         # 帧能量 / 近期峰值（滤近零伪通量）
@@ -38,15 +42,18 @@ class OnsetConfig:
     window_s: float = 0.4
     beta: float = 3.0          # MAD 项：宽带噪声的抖动抬升门限
     delta_kick: float = 1.3    # 每 bin 均值 flux 的绝对底噪保护（P1 归一后与 snare 同量级）
-    delta_snare: float = 0.3
+    delta_snare: float = 0.2
     floor_gain: float = 0.20   # 相对底噪：thr += floor_gain * 近期峰值水平
-    ref_tau_s: float = 3.0     # 近期峰值水平的衰减时间常数
+    ref_tau_s: float = 3.0     # 力度归一用的近期峰值保持衰减常数
+    floor_window_s: float = 1.5    # 门限底噪窗：取该窗 O 的 P85（本曲自适应）
+    floor_q: float = 85.0
     rearm_ratio: float = 0.35  # 迟滞重武装：O 跌回上次峰值的此比例才允许再点火
     refractory_kick_s: float = 0.100
     refractory_snare_s: float = 0.085
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
+    merge_ms: float = 60.0          # 同类检出合并窗（±，保留最强，消掉余震重触）
     kinds: tuple[str, str] = field(default=("kick", "snare"))
 
     def __post_init__(self) -> None:
@@ -79,3 +86,28 @@ class OnsetConfig:
         stop = math.ceil(hi * self.n_fft / self.rate)
         stop = min(self.n_fft // 2, max(start + 1, stop))
         return slice(start, stop)
+
+
+# 现场调参用的环境变量（不改代码即可压 808 误触 / 调灵敏度）
+ENV_FIELDS = {
+    "ONSET_CLICK_FLOOR": ("click_floor", float),
+    "ONSET_DELTA_KICK": ("delta_kick", float),
+    "ONSET_DELTA_SNARE": ("delta_snare", float),
+    "ONSET_FLOOR_GAIN": ("floor_gain", float),
+    "ONSET_REARM": ("rearm_ratio", float),
+    "ONSET_STRIDE": ("l_stride", int),
+}
+
+
+def from_env() -> OnsetConfig:
+    """默认配置 + ONSET_* 环境变量覆盖。"""
+    overrides: dict[str, float] = {}
+    for name, (attr, cast) in ENV_FIELDS.items():
+        raw = os.getenv(name, "").strip()
+        if not raw:
+            continue
+        try:
+            overrides[attr] = cast(raw)
+        except ValueError:
+            print(f"[ONSET] 忽略非法 {name}={raw!r}", flush=True)
+    return OnsetConfig(**overrides)

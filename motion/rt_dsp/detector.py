@@ -12,7 +12,7 @@ from dataclasses import replace
 import numpy as np
 
 from motion.rt_dsp.backend import ActivationBackend, SubbandFluxBackend
-from motion.rt_dsp.config import OnsetConfig
+from motion.rt_dsp.config import OnsetConfig, from_env
 from motion.rt_dsp.events import OnsetEvent
 from motion.rt_dsp.hpss import CausalHPSS
 from motion.rt_dsp.peaks import PeakPicker
@@ -21,7 +21,7 @@ from motion.rt_dsp.peaks import PeakPicker
 class KickSnareDetector:
     def __init__(self, cfg: OnsetConfig | None = None,
                  backend: ActivationBackend | None = None) -> None:
-        self.cfg = cfg or OnsetConfig()
+        self.cfg = cfg or from_env()
         self.backend = backend or SubbandFluxBackend(self.cfg)
         self.hpss = CausalHPSS(self.cfg)
         cfg = self.cfg
@@ -38,6 +38,7 @@ class KickSnareDetector:
         self._diag: tuple[float, ...] = tuple(getattr(self.backend, "diag", ()))
         self._diag_prev: tuple[float, ...] = ()
         self._reject_at = {"kick": -1e9, "snare": -1e9}
+        self._fired: dict[str, tuple[float, float]] = {}   # kind -> (帧时刻, raw)，合并用
 
     def reset(self) -> None:
         self.hpss.reset()
@@ -81,11 +82,20 @@ class KickSnareDetector:
         self._index += 1
         out: list[OnsetEvent] = []
         for event in (self.kick.update(kick, t_ms), self.snare.update(snare, t_ms)):
-            if event is not None:                 # 峰值帧的诊断快照随事件一起带走
-                out.append(replace(event, diag=self._diag_prev))
+            if event is None:
+                continue
+            last = self._fired.get(event.kind)
+            if last is not None and abs(event.timestamp_ms - last[0]) < self.cfg.merge_ms:
+                if event.raw_score <= last[1]:     # ±60ms 内只留最强的一击
+                    continue
+                if out:
+                    out.pop()
+            self._fired[event.kind] = (event.timestamp_ms, event.raw_score)
+            out.append(replace(event, diag=self._diag_prev))   # 峰值帧诊断随事件带走
         if self.track_rejects:            # 判定台账：解释「为什么这一击没判」
             for picker in (self.kick, self.snare):
                 self._maybe_reject(picker)
+                picker.reject = ""        # 本帧已消费：绝不与后续帧的诊断错配
         if self.trace is not None:
             self.trace.append((t_ms, kick, snare, self.kick.threshold, self.snare.threshold))
         self.last_frame_ms = (time.perf_counter() - started) * 1000.0

@@ -145,10 +145,10 @@ class RejectTelemetryTest(unittest.TestCase):
     def test_near_miss_records_reason_and_diag(self) -> None:
         """P0：被拒的局部极大值要带原因与门控诊断，才能解释 FN。"""
         hit = _kick(0.25)
-        pcm = np.zeros(int(RATE * 2.2), dtype=np.float32)
-        for amp, at in ((0.9, 0.2), (0.5, 0.7), (0.25, 1.2), (0.12, 1.7)):
-            start = int(at * RATE)
-            pcm[start:start + hit.size] += hit * amp   # 递减力度：尾段会卡在门限外
+        pcm = np.zeros(int(RATE * 1.2), dtype=np.float32)
+        lead = int(0.2 * RATE)
+        pcm[lead:lead + hit.size] += hit            # 两记相距 40ms：第二记必被不应期挡下
+        pcm[lead + int(0.04 * RATE):lead + int(0.04 * RATE) + hit.size] += hit * 0.9
         det = KickSnareDetector()
         det.track_rejects = True
         det.feed(pcm)
@@ -158,14 +158,14 @@ class RejectTelemetryTest(unittest.TestCase):
         self.assertIn(reason, ("below", "refractory", "unarmed"))
         self.assertGreater(raw, 0.0)
         self.assertGreater(thr, 0.0)          # 冷启动窗口的记录已被过滤
-        self.assertEqual(len(diag), 8)        # DIAG_KEYS：d_kick…g_snare
+        self.assertEqual(len(diag), 9)        # DIAG_KEYS：d_kick…g_snare
 
     def test_reject_off_by_default(self) -> None:
         hit = _kick(0.25)
-        pcm = np.zeros(int(RATE * 2.2), dtype=np.float32)
-        for amp, at in ((0.9, 0.2), (0.5, 0.7), (0.25, 1.2), (0.12, 1.7)):
-            start = int(at * RATE)
-            pcm[start:start + hit.size] += hit * amp
+        pcm = np.zeros(int(RATE * 1.2), dtype=np.float32)
+        lead = int(0.2 * RATE)
+        pcm[lead:lead + hit.size] += hit
+        pcm[lead + int(0.04 * RATE):lead + int(0.04 * RATE) + hit.size] += hit * 0.9
         det = KickSnareDetector()
         det.feed(pcm)
         self.assertFalse(det.rejects)
@@ -211,7 +211,7 @@ class DebugBusTest(unittest.TestCase):
             self.assertIsNotNone(frame)
             self.assertEqual(len(frame.flux), 2)          # O_kick / O_snare 双带轴
             self.assertEqual(len(frame.floor), 2)
-            self.assertEqual(len(frame.diag), 9)          # 门控因子 + 两条 ARM
+            self.assertEqual(len(frame.diag), 10)         # 7 门控因子 + 两条 ARM + w_dom
             self.assertTrue(all(0.0 <= v <= 1.0 for v in frame.score))
             self.assertTrue(debug.bus.events)             # 命中写进标注事件流
             feed.stop()

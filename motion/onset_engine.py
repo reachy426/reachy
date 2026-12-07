@@ -119,8 +119,8 @@ class OnsetEngine:
         backend = getattr(self._feed.detector, "backend", None)
         raw = tuple(float(v) for v in getattr(backend, "diag", ()))
         r_low = raw[2] if len(raw) > 2 else 0.0
-        # 面板列：门控因子 + 低频主导度 + 两条武装态（与 DIAG_KEYS 前 6 项对齐）
-        base = (r_low, 1.0 / (1.0 + r_low), *(raw[i] for i in (4, 5, 6, 3, 7)))
+        # 面板列：门控因子 + 低频主导度 + 两条武装态（对齐 RT_DIAG）
+        base = (r_low, 1.0 / (1.0 + r_low), *(raw[i] for i in (5, 6, 7, 3, 4, 8)))
         diag = base + (float(self._feed.detector.kick.armed),
                        float(self._feed.detector.snare.armed))
         debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),

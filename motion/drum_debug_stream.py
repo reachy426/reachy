@@ -21,7 +21,7 @@ BANDS = ("sub", "kick_body", "low_tom", "mid_tom", "high_tom", "snare_body",
 # DRUM_ENGINE=rt 的检测器只有两条激活 + 两条阈值线，轴名随之切换
 RT_BANDS = ("O_k", "O_s")
 # rt 引擎的调参诊断通道：为什么这一帧没判成
-RT_DIAG = ("R_low", "w_dom", "body", "flat", "lvl", "g_kick", "g_snap",
+RT_DIAG = ("R_low", "w_dom", "body", "flat", "lvl", "g_kick", "g_click", "g_snap",
            "ARM_k", "ARM_s")
 
 DRUMS = ("kick", "snare", "tom", "hat")

@@ -15,7 +15,8 @@ HEADER = ("track", "artist", "preset", "position_ms", "clock", "kind", "source",
           "velocity", "raw_score", "threshold", "note",
           "reason",            # reject 行的拒绝原因；auto/FN/FP 留空
           "d_kick", "d_wire",  # 门控前的原始激活：判断是带外还是被门控吃掉
-          "r_low", "g_kick", "body_share", "flat_hi", "level_gate", "g_snare")
+          "r_low", "g_kick", "g_click", "body_share", "flat_hi", "level_gate",
+          "g_snare")
 UNKNOWN = "unknown"
 
 

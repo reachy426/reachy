@@ -13,8 +13,8 @@ import numpy as np
 from motion.rt_dsp.config import EPS, OnsetConfig
 
 # 判定台账的诊断列顺序（CSV 与调试台共用）
-DIAG_KEYS = ("d_kick", "d_wire", "r_low", "g_kick", "body_share", "flat_hi",
-             "level_gate", "g_snare")
+DIAG_KEYS = ("d_kick", "d_wire", "r_low", "g_kick", "g_click", "body_share",
+             "flat_hi", "level_gate", "g_snare")
 
 
 class ActivationBackend(Protocol):
@@ -45,6 +45,7 @@ class SubbandFluxBackend:
         self._body = cfg.band_bins(cfg.body_band)
         self._wire = cfg.band_bins(cfg.wire_band)
         self._flat = cfg.band_bins(cfg.flat_band)
+        self._click = cfg.band_bins(cfg.click_band)
         self._prev: np.ndarray | None = None
         self._work = np.zeros(cfg.n_bins, dtype=np.float32)
         self._dead = np.zeros(cfg.n_bins, dtype=bool)
@@ -56,13 +57,17 @@ class SubbandFluxBackend:
         self._n_kick = float(self._kick.stop - self._kick.start)
         self._n_body = float(self._body.stop - self._body.start)
         self._n_wire = float(self._wire.stop - self._wire.start)
+        self._n_click = float(self._click.stop - self._click.start)
         self.r_low = 0.0      # 打击乐低频比（诊断）
         self.flat_hi = 0.0    # 高频谱平坦度（诊断）
         self.body_share = 0.0 # 鼓腔/响弦能量比（诊断）
         self.gate_kick = 1.0  # 低频主导度门（诊断）
+        self.gate_click = 1.0 # 鼓槌点击协同门（诊断）
+        self.d_click = 0.0
         self.gate_flat = 1.0  # 高频平坦度门（诊断）
         self.gate_level = 1.0 # 能量级一致性门（诊断）
         self.gate_low = 1.0   # 反向低频主导度门（诊断）
+        self.gate_snare = 1.0 # snare 各门乘积（诊断）
         self.d_kick = 0.0     # 门控前的原始激活（诊断：判断是带外还是被门控吃掉）
         self.d_wire = 0.0
         self.diag: tuple[float, ...] = (0.0,) * len(DIAG_KEYS)
@@ -94,6 +99,7 @@ class SubbandFluxBackend:
         d_kick = self.d_kick = float(dy[self._kick].sum()) / self._n_kick
         d_body = float(dy[self._body].sum()) / self._n_body
         d_wire = self.d_wire = float(dy[self._wire].sum()) / self._n_wire
+        d_click = self.d_click = float(dy[self._click].sum()) / self._n_click
         # 能量级一致性：近零帧的 log 通量会虚高，用近期峰值比压掉
         e_kick = float(perc[self._kick].sum())
         e_body = float(perc[self._body].sum())
@@ -108,10 +114,13 @@ class SubbandFluxBackend:
         # 低频比 = 打击乐谱 40–110Hz / 110–350Hz（幅度，与响度无关）
         self.r_low = (float(perc[self._kick].sum())
                       / (float(perc[self._ref].sum()) + EPS))
-        # Kick：低频占优才认；hi-hat/镲片漏低频的下探被压掉
+        # Kick：低频软加权 × 鼓槌点击协同（808 纯正弦没有 1.5–4kHz 瞬态）
         lo, hi = cfg.kick_gate
         self.gate_kick = _ramp(self.r_low, lo, hi)
-        kick = d_kick * self.gate_kick
+        # 纯正弦 808 没有 1.5–4kHz 瞬态 → 只把 kick 软衰减到 click_floor，不清零
+        self.gate_click = (cfg.click_floor + (1.0 - cfg.click_floor)
+                           * _ramp(d_click / (d_kick + EPS), *cfg.click_gate))
+        kick = d_kick * self.gate_kick * self.gate_click
         # Snare：鼓腔 + 响弦双频段协同（hf 单独存在只是 hi-hat）
         self.body_share = min(e_body / (e_wire + EPS), 999.0)   # 响弦空带时钳位，别爆表
         flat_power = perc_in[self._flat] ** 2      # 平坦度用未门控谱：硬零会毁掉几何均值
@@ -129,6 +138,7 @@ class SubbandFluxBackend:
         snare = (d_body * d_wire) ** 0.5 * gate if d_body > 0.0 and d_wire > 0.0 else 0.0
         # 持续门：鼓腔+响弦要连响两帧才算军鼓（底鼓锤头/镲片瞬态只占一帧）
         snare, self._prev_snare = min(snare, self._prev_snare), snare
-        self.diag = (d_kick, d_wire, self.r_low, self.gate_kick, self.body_share,
-                     self.flat_hi, self.gate_level, self.gate_low * self.gate_flat)
+        self.gate_snare = gate * self.gate_low
+        self.diag = (d_kick, self.d_wire, self.r_low, self.gate_kick, self.gate_click,
+                     self.body_share, self.flat_hi, self.gate_level, self.gate_snare)
         return kick, snare
