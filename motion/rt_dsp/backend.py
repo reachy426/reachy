@@ -130,7 +130,10 @@ class SubbandFluxBackend:
         #   软攻击真 kick：无锤头但 R_low≈1–2（有中低频body）→ 放行。
         lo, hi = cfg.kick_gate
         self.gate_kick = _ramp(self.r_low, lo, hi)
-        self.gate_click = (cfg.click_floor + (1.0 - cfg.click_floor)
+        # 锤头门只在低频「过纯」（R_low 高=没有中低频 body）时才压到下限，
+        # 软攻击真 kick 的 R_low 在 0.5–2，照常放行。
+        floor = 1.0 - (1.0 - cfg.click_floor) * _ramp(self.r_low, *cfg.click_floor_r)
+        self.gate_click = (floor + (1.0 - floor)
                            * _ramp(d_click / (d_kick + EPS), *cfg.click_gate))
         kick = d_kick * self.gate_kick * self.gate_click
         # Snare：鼓腔 + 响弦双频段协同（hf 单独存在只是 hi-hat）

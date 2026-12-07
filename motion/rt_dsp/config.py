@@ -31,8 +31,9 @@ class OnsetConfig:
     # 门控
     kick_gate: tuple[float, float] = (0.35, 0.8)      # 低频存在性（软加权）
     click_gate: tuple[float, float] = (0.004, 0.015)  # d_click/d_kick 软衰减（808 滑音 ≈ 0）
-    click_floor: float = 1.0                          # 锤头门下限：1.0 = 关闭（软攻击 kick 也能过）
-                                                      # 808 重的素材设 0.2 可压掉纯正弦低音
+    click_floor: float = 0.2                          # 锤头门下限（只在低频过于「纯」时启用）
+    click_floor_r: tuple[float, float] = (3.0, 6.0)   # R_low 高于此区间才把下限压到 click_floor
+                                                      # 真 kick R_low≈0.5–2（放行），纯正弦低音 5–25（压掉）
     body_share_gate: tuple[float, float] = (0.01, 0.08)  # 鼓腔/响弦能量比（踩镲 ≈ 0）
     flat_gate: tuple[float, float] = (0.02, 0.18)          # 平坦度软门限
     level_gate: tuple[float, float] = (0.02, 0.08)         # 帧能量 / 近期峰值（滤近零伪通量）
@@ -52,6 +53,8 @@ class OnsetConfig:
     refractory_kick_s: float = 0.070
     refractory_snare_s: float = 0.12
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
+    shadow_ms: float = 200.0        # 尾音窗：距上一击此窗内的检出必须带新锤头证据
+    shadow_click_min: float = 0.05  # d_click/d_kick 下限：尾音实测恒为 0，真实起音中位 0.34
     guard_ms: float = 200.0         # 阴影窗：距上一击在此窗内的候选必须更强才允许点火
     guard_ratio: float = 0.6        # 候选峰值 ≥ guard_ratio × 上一击峰值才放行（放过滚奏/挡掉衰减尾巴）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
