@@ -196,7 +196,7 @@ class RejectTelemetryTest(unittest.TestCase):
         self.assertTrue(det.rejects, "应当记录近失")
         kind, _at_ms, reason, raw, thr, diag = det.rejects[-1]
         self.assertIn(kind, ("kick", "snare"))
-        self.assertIn(reason, ("below", "refractory", "unarmed"))
+        self.assertIn(reason, ("below", "refractory", "unarmed", "shadow"))
         self.assertGreater(raw, 0.0)
         self.assertGreater(thr, 0.0)          # 冷启动窗口的记录已被过滤
         self.assertEqual(len(diag), 9)        # DIAG_KEYS：d_kick…g_snare

@@ -60,6 +60,8 @@ def _attribute(fn: dict, rejects: list[dict]) -> tuple[str, str, float]:
         return "判定已触发但时间偏移 >50ms（对齐/延迟问题）", "-", 0.0
     reason = hit.get("reason", "")
     raw, thr = _num(hit.get("raw_score")) or 0.0, _num(hit.get("threshold")) or 0.0
+    if reason == "shadow":
+        return "阴影窗内候选太弱（衰减尾巴，已按设计挡住）", "-", 0.0
     if reason == "unarmed":
         return "迟滞未回位（rearm_ratio 偏紧）", "-", 0.0
     if reason == "refractory":

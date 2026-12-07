@@ -84,8 +84,13 @@ class PeakPicker:
         if not self._armed and min(peak, value) <= self.cfg.rearm_ratio * self._last_peak:
             self._armed = True
         event = None
-        # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 最小不应期 4) 已武装
-        if (self._armed and peak > self._prev2 and peak >= value and peak > threshold
+        # 阴影窗：上一击 200ms 内只有明显更强的候选才算新的一击（衰减尾巴 ~0.3–0.5×，
+        # 真实滚奏 ~0.8–1.0×），这样 100ms 级的密集 kick 不被吞、也不重复触发。
+        in_guard = start - self._last_at < self.cfg.guard_ms
+        shadowed = in_guard and peak < self.cfg.guard_ratio * self._last_peak
+        # 1) 局部极值（唯一的前瞻，1 帧） 2) 动态阈值 3) 不应期 4) 已武装 5) 非阴影
+        if (self._armed and not shadowed and peak > self._prev2 and peak >= value
+                and peak > threshold
                 and start - self._last_at >= self.refractory_ms):
             span = max(self._ref, 1.2 * threshold) - threshold
             velocity = min(1.0, max(0.0, (peak - threshold) / (span + EPS)))
@@ -95,7 +100,9 @@ class PeakPicker:
             self._armed = False                 # 锁定到衰减到位
         elif peak > self._prev2 and peak >= value:
             # 局部极大但没点火：记下原因，供判定台账回溯（近失遥测）
-            if not self._armed:
+            if shadowed:
+                self.reject = "shadow"
+            elif not self._armed:
                 self.reject = "unarmed"
             elif start - self._last_at < self.refractory_ms:
                 self.reject = "refractory"

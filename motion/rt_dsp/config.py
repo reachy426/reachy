@@ -49,12 +49,15 @@ class OnsetConfig:
     floor_window_s: float = 1.5    # 门限底噪窗：取该窗 O 的 P85（本曲自适应）
     floor_q: float = 85.0
     rearm_ratio: float = 0.35  # 迟滞重武装：O 跌回上次峰值的此比例才允许再点火
-    refractory_kick_s: float = 0.100
+    refractory_kick_s: float = 0.070
     refractory_snare_s: float = 0.12
     warmup_frames: int = 16    # 冷启动不判峰（≈85 ms）
+    guard_ms: float = 200.0         # 阴影窗：距上一击在此窗内的候选必须更强才允许点火
+    guard_ratio: float = 0.6        # 候选峰值 ≥ guard_ratio × 上一击峰值才放行（放过滚奏/挡掉衰减尾巴）
     reject_min_ratio: float = 0.5   # 近失遥测：候选峰值 ≥ 该比例的阈值才记录
     reject_gap_s: float = 0.06      # 同类近失最小间隔（限流到 ≤16/s）
-    merge_ms: float = 150.0         # 同类检出合并窗（±，保留最强，消掉余震重触）
+    merge_kick_ms: float = 70.0     # kick 合并窗（±）：要放过 100ms 级的密集 kick 滚奏
+    merge_snare_ms: float = 150.0   # snare 合并窗（±）：响弦尾音长，短了会重复触发
     autocal: bool = True            # 开场自动校准 kick/响弦频段（无需流派标签）
     calib_frames: int = 1500        # 校准窗口（≈8s @ hop 256）
     kinds: tuple[str, str] = field(default=("kick", "snare"))
@@ -64,6 +67,9 @@ class OnsetConfig:
             raise ValueError("hop 不能大于 n_fft")
         if self.l_time < 3 or self.l_freq < 3:
             raise ValueError("HPSS 中值窗至少 3 帧/bin")
+
+    def merge_ms(self, kind: str) -> float:
+        return self.merge_snare_ms if kind == "snare" else self.merge_kick_ms
 
     @property
     def l_span(self) -> int:

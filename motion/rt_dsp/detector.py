@@ -92,7 +92,7 @@ class KickSnareDetector:
             if event is None:
                 continue
             last = self._fired.get(event.kind)
-            if last is not None and abs(event.timestamp_ms - last[0]) < self.cfg.merge_ms:
+            if last is not None and abs(event.timestamp_ms - last[0]) < self.cfg.merge_ms(event.kind):
                 if event.raw_score <= last[1]:     # ±60ms 内只留最强的一击
                     continue
                 if out:
