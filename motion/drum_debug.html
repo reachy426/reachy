@@ -88,7 +88,6 @@ ws.onmessage = ev => {
   if (msg.frames && msg.frames.length) {
     for (const f of msg.frames) {
       frames.push(f);
-      f.fired.forEach((v, i) => { if (v > 0) hits.push({ t: f.t, drum: i, v }); });
       if (!frozen) now = f.t;
     }
     const cut = now - SPAN - 2;
@@ -97,8 +96,11 @@ ws.onmessage = ev => {
   }
   if (msg.events && msg.events.length) {
     for (const e of msg.events) {
-      if (e.source === "reject") rejects.push(e);
+      if (e.source === "reject") { rejects.push(e); continue; }
+      // 一次检出 = 一根脉冲线（与判定 CSV 的 auto 行 1:1）
+      hits.push({ t: e.t, drum: DRUMS.indexOf(e.drum), v: e.velocity || 0 });
     }
+    hits = hits.filter(h => h.t >= now - SPAN - 2).slice(-600);
     rejects = rejects.filter(r => r.t >= now - SPAN - 2).slice(-200);
     el("rejrate").textContent = String(rejects.filter(r => r.t > now - 6).length);
   }

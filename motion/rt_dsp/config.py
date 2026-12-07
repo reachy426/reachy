@@ -120,13 +120,13 @@ ENV_FIELDS = {
 
 def from_env() -> OnsetConfig:
     """默认配置 + ONSET_* 环境变量覆盖。"""
-    overrides: dict[str, float] = {}
+    cfg = OnsetConfig()
     for name, (attr, cast) in ENV_FIELDS.items():
         raw = os.getenv(name, "").strip()
         if not raw:
             continue
         try:
-            overrides[attr] = cast(raw)
-        except ValueError:
+            setattr(cfg, attr, cast(raw))
+        except (TypeError, ValueError):
             print(f"[ONSET] 忽略非法 {name}={raw!r}", flush=True)
-    return OnsetConfig(**overrides)
+    return cfg

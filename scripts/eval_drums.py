@@ -14,9 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
+from drum_eval_backends import run as run_engine
 from drum_synth import CLASSES, RATE, synth
 
-from motion.drums import DrumEngine
 from motion.safety import soft_knee, stewart_clamp
 from music.budget import BUDGET
 
@@ -75,18 +75,6 @@ def _load_stem_dir(folder: Path, *, backing: bool = True):
     return pcm, truth, 120.0
 
 
-def detect(pcm, bpm: float = 120.0, genre: str = "pop"):
-    engine = DrumEngine(RATE)
-    engine.set_genre(genre)
-    engine.bpm = bpm
-    fps = RATE / FRAME
-    hits: list[tuple[str, float, float]] = []
-    for i in range(pcm.size // FRAME):
-        now = i / fps
-        feats = engine.feed(pcm[i * FRAME:(i + 1) * FRAME], now)
-        for event in feats.events:
-            hits.append((event.drum_class, event.t, event.velocity))
-    return hits
 
 def _match(hits, truth, cls: str):
     """单类 1-to-1 最优匹配：按时间差全局升序配对，返回未匹配检出数供 FP 统计。"""
@@ -115,8 +103,9 @@ def _match(hits, truth, cls: str):
     return f1, precision, recall, latency, pairs, fp
 
 
-def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
-    hits = detect(pcm, bpm, genre)
+def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop",
+             engine: str = "v2") -> dict:
+    hits, supported = run_engine(engine, pcm, rate=RATE, bpm=bpm, genre=genre)
     report: dict[str, dict] = {}
     pairs: list[tuple[float, float]] = []
     per_class_pairs: dict[str, list[tuple[float, float]]] = {c: [] for c in CLASSES}
@@ -127,7 +116,7 @@ def evaluate(pcm, truth, bpm: float = 120.0, genre: str = "pop") -> dict:
         pairs.extend(cls_pairs)
         per_class_pairs[cls].extend(cls_pairs)
         report[cls] = {"f1": round(f1, 3), "precision": round(precision, 3),
-                       "recall": round(recall, 3),
+                       "recall": round(recall, 3), "supported": cls in supported,
                        "latency_ms": round(1000 * float(np.median(latency)) if latency else 0.0, 1)}
     expected = len(truth)
     # 真实误报率：4 类未匹配任何真值的检出总数 / 真值总数（不再截断相减）
@@ -172,20 +161,30 @@ def main() -> int:
     parser.add_argument("--genre", default="pop", help="混音母类，默认 pop")
     parser.add_argument("--no-backing", action="store_true", help="忽略 backing.wav")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--engine", default="v2", choices=("v2", "rt", "both"),
+                        help="判定后端：v2=DrumEngine，rt=48k 因果检测器，both=同台对比")
     args = parser.parse_args()
     if args.stems:
         pcm, truth, bpm = _load_stem_dir(args.stems, backing=not args.no_backing)
     else:
         pcm, truth, bpm = synth()
-    report = evaluate(pcm, truth, bpm, genre=args.genre)
+    engines = ("v2", "rt") if args.engine == "both" else (args.engine,)
+    reports = {name: evaluate(pcm, truth, bpm, genre=args.genre, engine=name)
+               for name in engines}
+    report = reports[engines[-1]]          # 验收以最后一个引擎为准
     report["stewart_violations"] = stewart_violations()
+    report["engines"] = reports
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print(f"{'drum':6s} {'F1':>6s} {'P':>6s} {'R':>6s} {'lat(ms)':>8s}  目标")
-        for cls, row in report["classes"].items():
-            print(f"{cls:6s} {row['f1']:6.3f} {row['precision']:6.3f} {row['recall']:6.3f}"
-                  f" {row['latency_ms']:8.1f}  {TARGET[cls]:.2f}")
+        for name, rep in reports.items():
+            print(f"\n[{name}]  hits={rep['hits']} truth={rep['truth']}"
+                  f" 误报率={rep['false_rate']:.3f} 延迟={rep['latency_ms']:.1f}ms")
+            print(f"  {'drum':6s} {'F1':>6s} {'P':>6s} {'R':>6s} {'lat(ms)':>8s}")
+            for cls, row in rep["classes"].items():
+                mark = "" if row["supported"] else "  （该引擎不支持）"
+                print(f"  {cls:6s} {row['f1']:6.3f} {row['precision']:6.3f}"
+                      f" {row['recall']:6.3f} {row['latency_ms']:8.1f}{mark}")
         by = report["velocity_r_by_class"]
         print(f"误报率 {report['false_rate']:.3f} (<{MAX_FALSE}) | velocity r={report['velocity_r']:.2f}"
               f"（kick {by['kick']:.2f} / snare {by['snare']:.2f} / tom {by['tom']:.2f}"

@@ -28,9 +28,16 @@ class SynthEvalTest(unittest.TestCase):
 
     def test_hits_are_detected_within_one_frame_of_truth(self):
         pcm, _truth, bpm = eval_drums.synth(seed=1, seconds=6.0)
-        hits = eval_drums.detect(pcm, bpm)
+        hits = eval_drums.run_engine("v2", pcm, rate=eval_drums.RATE, bpm=bpm)[0]
         self.assertTrue(hits)
         self.assertTrue(all(isinstance(h[0], str) for h in hits))
+
+    def test_rt_engine_runs_on_same_audio(self):
+        """rt 后端能在同一段分轨上跑通，并只报它支持的鼓件。"""
+        pcm, _truth, _bpm = eval_drums.synth(seed=2, seconds=4.0)
+        hits, supported = eval_drums.run_engine("rt", pcm, rate=eval_drums.RATE)
+        self.assertEqual(set(supported), {"kick", "snare"})
+        self.assertTrue(all(name in supported for name, _t, _v in hits))
 
     def test_stewart_envelope_has_zero_violations(self):
         self.assertEqual(eval_drums.stewart_violations(), 0)

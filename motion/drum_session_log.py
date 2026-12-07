@@ -37,6 +37,7 @@ class DecisionLog:
         self._files: dict[str, Path] = {}
         self._count: dict[str, int] = {}
         self._title: dict[str, tuple[str, str]] = {}
+        self._buffered: dict[str, list[tuple]] = {}   # 缓冲后按 position_ms 重写
 
     # --- 文件管理 -------------------------------------------------------
     def _ensure(self, key: str, name: str, artist: str) -> Path:
@@ -65,11 +66,24 @@ class DecisionLog:
             c in text for c in ',"\n') else text
 
     def _write(self, key: str, row: tuple) -> None:
-        path = self._ensure(key, self._title.get(key, ("", ""))[0],
-                            self._title.get(key, ("", ""))[1])
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(",".join(self._cell(v) for v in row) + "\n")
-        self._count[key] = self._count.get(key, 0) + 1
+        """缓冲一行；真正落盘在 flush() 里按 position_ms 排序重写，
+        保证「人工标记先写、检测行后到」也不会出现时间轴倒挂。"""
+        self._ensure(key, self._title.get(key, ("", ""))[0],
+                     self._title.get(key, ("", ""))[1])
+        self._buffered.setdefault(key, []).append(row)
+
+    def flush(self, key: str) -> None:
+        rows = self._buffered.get(key)
+        if not rows:
+            return
+        path = self._files[key]
+        rows.sort(key=lambda r: float(r[3] or 0.0))       # position_ms
+        body = "".join(",".join(self._cell(v) for v in row) + "\n" for row in rows)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(",".join(HEADER) + "\n" + body, encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(path)
+        self._count[key] = len(rows)
         self.roll(debug.bus.meta)
 
     # --- 写入 -----------------------------------------------------------
@@ -98,6 +112,8 @@ class DecisionLog:
                               event.get("raw", ""), event.get("thr", ""), "",
                               event.get("reason", ""), *diag[:8]))
             written += 1
+        if written:
+            self.flush(key)
         return written
 
     def annotate(self, record: dict) -> None:
@@ -110,6 +126,7 @@ class DecisionLog:
                           record.get("position_ms", 0), record.get("clock", ""),
                           record.get("drum", ""), record.get("kind", ""), "", "", "",
                           record.get("note", "")))
+        self.flush(key)
 
     def summary(self) -> dict:
         title = self._title.get(debug.bus.meta.key, ("", ""))

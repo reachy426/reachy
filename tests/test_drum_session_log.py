@@ -84,6 +84,18 @@ class DecisionLogTest(unittest.TestCase):
         self.assertEqual(rows[1]["kind"], "kick")
         self.assertEqual(rows[1]["note"], "漏检")
 
+    def test_rows_are_sorted_by_position(self) -> None:
+        """人工标记先写、检测行后到，落盘也必须按 position_ms 单调。"""
+        self.log.annotate({"kind": "FN", "drum": "kick", "clock": "00:02.0",
+                           "position_ms": 2000, "note": "",
+                           "meta": {"name": "Song", "artist": "Artist", "preset": "edm"}})
+        self.log.ingest([_event(100.5), _event(101.0, "snare")])
+        with self.log.path.open(encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([int(r["position_ms"]) for r in rows], sorted(
+            int(r["position_ms"]) for r in rows))
+        self.assertEqual(len(rows), 3)
+
     def test_csv_export_falls_back_to_header(self) -> None:
         self.assertEqual(self.log.csv().strip(), ",".join(HEADER))
 
