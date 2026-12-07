@@ -100,13 +100,13 @@ class AdtofStream:
     def __init__(self, path: Path | None = None, *, window: int | None = None,
                  step: int | None = None, lookahead: int | None = None,
                  agc: bool = True) -> None:
-        # 档位：默认 W206 A4 S2（≈63 ms / 单核 22%）；ADTOF_STEP=5 → ≈93 ms / 8%
-        window = int(os.getenv("ADTOF_WINDOW", window or 206))
+        # 档位：默认 A4 S2（模型前瞻 40ms）；ADTOF_STEP=5 为低功耗档。
+        # 窗口长度以 ONNX 输入形状为准（导出时固定），避免与权重不匹配。
         step = int(os.getenv("ADTOF_STEP", step or 2))
         lookahead = int(os.getenv("ADTOF_LOOKAHEAD", lookahead or 4))
         import onnxruntime as ort
 
-        self.window, self.step, self.lookahead = window, step, lookahead
+        self.step, self.lookahead = step, lookahead
         self.features = FeatureExtractor()
         self.agc = Agc() if agc else None
         self.path = onnx_path(path)
@@ -114,8 +114,10 @@ class AdtofStream:
         opts.intra_op_num_threads = 1          # 与实时链一致：单线程
         self.session = ort.InferenceSession(str(self.path), opts,
                                             providers=["CPUExecutionProvider"])
-        self.input_name = self.session.get_inputs()[0].name
-        self._feats: deque[np.ndarray] = deque(maxlen=window)
+        spec = self.session.get_inputs()[0]
+        self.input_name = spec.name
+        self.window = int(window or (spec.shape[1] if len(spec.shape) > 1 else 206))
+        self._feats: deque[np.ndarray] = deque(maxlen=self.window)
         self._frame = 0                       # 已产出的特征帧数
         self._emitted = -1                    # 已吐出的最新激活帧号
         self._warm = False
