@@ -11,8 +11,8 @@ from brain.music_intent import handle as handle_music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
-from motion.dsp_factory import BLACKHOLE_BAND, LOW_BAND, make_dsp
 from motion.dance import DanceAnimation, is_dance_command
+from motion.dsp_factory import BLACKHOLE_BAND, LOW_BAND, make_dsp
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
@@ -57,6 +57,8 @@ class ReachyFSM:
                                    config.vision_invert_yaw, config.vision_invert_pitch)
         self.affect = Affect(config.affect_doze_after, config.affect_valence_tau, config.affect_arousal_tau, now=time.monotonic())
         self.moves = MovePlayer()
+        self.pet_engine = None       # walle 模式：拟声引擎（姿态 + 音频）
+        self.pet_audio = None        # voice 模式：只出声的拟声引擎
         self.think = ThinkLayer()
         self.mixer = MotionMixer(self._idle, self._talking, self.gaze, self.overlay, self.body,
                                  self.head_limit, self.affect, hz=config.mixer_hz)

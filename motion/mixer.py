@@ -35,6 +35,9 @@ _MUSIC_ROLL_CAP = math.radians(18.0)
 _MUSIC_YAW_CAP = math.radians(15.0)
 # 官方库 simple_nod 峰值 239°/s / yeah_nod 748°/s；45°/s 会把击打全部磨平
 _MUSIC_RATE = math.radians(180.0)      # 非音乐态仍 12°/s
+# 宠物模式（WALL-E）：表情需要抬头/歪头/转颈，比对话态宽、比音乐态慢
+_PET_PITCH_CAP, _PET_ROLL_CAP, _PET_YAW_CAP = (math.radians(v) for v in (16.0, 16.0, 14.0))
+_PET_RATE = math.radians(120.0)
 
 
 def library_limits() -> dict[str, float]:
@@ -76,7 +79,8 @@ class MotionMixer:
                 face, gaze_gain: float,
                 groove: tuple[float, ...] | None = None, music_pulse: bool = False,
                 think: tuple[float, float, float, float] | None = None,
-                hit: tuple[float, ...] | None = None, preset: str | None = None):
+                hit: tuple[float, ...] | None = None, preset: str | None = None,
+                pet: tuple[float, float, float, float, float] | None = None):
         """返回最终 (head, antennas, body_yaw)；head 已过硬限幅。"""
         head, antennas = self._life(t, dt)                      # L0
         sway = tuple(groove or (0.0,) * 5)
@@ -112,6 +116,10 @@ class MotionMixer:
         if think is not None:                                    # 思考态：歪头/缓低头 + 天线快抖
             head = head @ create_head_pose(pitch=think[0], roll=think[1], degrees=False)
             antennas = [clamp_sym(a + b, ANTENNA_LIMIT) for a, b in zip(antennas, think[2:4])]
+        if pet is not None:                                      # PET：拟声同步表情
+            head = head @ create_head_pose(pitch=pet[1], yaw=pet[2], roll=pet[0], degrees=False)
+            antennas = [clamp_sym(a + v, ANTENNA_LIMIT)
+                        for a, v in zip(antennas, pet[3:5], strict=True)]
         yaw, pitch, perk = self.overlay.update(now, dt)         # L2 语义微动作
         head = head @ create_head_pose(yaw=yaw, pitch=pitch, degrees=False)
         antennas = [clamp_sym(a + sign * perk, ANTENNA_LIMIT)
@@ -119,16 +127,19 @@ class MotionMixer:
         if self.affect.dozing:
             return (self.limiter.apply(head, dt, pitch_cap=_DOZE_PITCH_CAP), antennas,
                     self.body.update(now, dt))
-        if music:  # 最终出口前再套一次联合包络：L0 呼吸/overlay 也会加俯仰与侧倾
+        if music or pet is not None:  # 出口前再套联合包络：L0 呼吸/overlay 也会加俯仰与侧倾
             yaw = math.atan2(head[1, 0], head[0, 0])
             pitch = math.atan2(-head[2, 0], math.hypot(head[0, 0], head[1, 0]))
             roll = math.atan2(head[2, 1], head[2, 2])
             pitch, roll = stewart_clamp(pitch, roll)
             head = create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
-            pitch_cap = _MUSIC_PULSE_PITCH_CAP if music_pulse else _MUSIC_PITCH_CAP
+            if music:
+                pitch_cap = _MUSIC_PULSE_PITCH_CAP if music_pulse else _MUSIC_PITCH_CAP
+                caps = (_MUSIC_YAW_CAP, _MUSIC_ROLL_CAP, _MUSIC_RATE)
+            else:
+                pitch_cap, caps = _PET_PITCH_CAP, (_PET_YAW_CAP, _PET_ROLL_CAP, _PET_RATE)
             return (self.limiter.apply(head, dt, pitch_cap=pitch_cap,
-                                      yaw_cap=_MUSIC_YAW_CAP, roll_cap=_MUSIC_ROLL_CAP,
-                                      rate=_MUSIC_RATE),
+                                      yaw_cap=caps[0], roll_cap=caps[1], rate=caps[2]),
                     antennas,
                     self.body.update(now, dt) * (1.0 if "body" in parts else 0.0))
         return self.limiter.apply(head, dt), antennas, self.body.update(now, dt)

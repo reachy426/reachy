@@ -54,6 +54,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     hits, jitter = HitMotion(pll), Jitter()
     pll_marks = [0.0, ""]          # (已消费的事件时刻, 曲目标识)
     engine = MusicRuntime(getattr(fsm, "dsp", None))
+    pet = getattr(fsm, "pet_engine", None)     # walle：姿态 + 音频
+    pet_audio = pet or getattr(fsm, "pet_audio", None)  # voice：只出声，不动姿态
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
     t0 = last = time.monotonic()
@@ -66,6 +68,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             dt = fsm.mixer.period
         last = now
         t = now - t0
+        pet_pose = pet.tick_50hz(now, dt) if pet is not None else None
         dsp = getattr(fsm, "dsp", None)
         features = dsp.snapshot() if dsp is not None else None
         snapshot = engine.worker.snapshot() if engine.worker is not None else None
@@ -113,6 +116,11 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             hit_pose = hits.pose(now)
             body_extra += hits.body(now)          # 底鼓带动的机身纽动
             beat = jitter.add(beat, features, now)  # 小动作折进 sway 预算
+        if pet_audio is not None:   # 拟声 PCM 只在这里出队，与 50Hz 姿态同拍
+            duplex = getattr(fsm, "_duplex", None)
+            for chunk in pet_audio.drain():
+                if duplex is not None:
+                    await duplex.write(chunk)
         if status:
             print(status, flush=True)
         face = vision.latest() if vision is not None else None
@@ -144,7 +152,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
                 face=face, gaze_gain=gain, think=think,
                 groove=beat if (idle and (music.enabled or engine.mic_music)) else None,
                 hit=hit_pose, preset=getattr(engine, "preset_name", None),
-                music_pulse=getattr(engine, "pulse", 0.0) > 0.5)
+                music_pulse=getattr(engine, "pulse", 0.0) > 0.5, pet=pet_pose)
             if music.enabled or engine.mic_music:
                 body += body_extra
             _yaw, body = clamp_neck(_head_yaw(head), body)

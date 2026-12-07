@@ -166,13 +166,20 @@ class FaceTracker:
 
     # ---- 对外接口 ----
 
-    def latest(self) -> tuple[float, float] | None:
-        """人脸优先；没有人时，才看正在动的猫。"""
+    def _target(self) -> tuple[tuple[float, float] | None, str]:
         with self._lock:
             now = time.monotonic()
             face = self._dxdy if self.available and self._dxdy is not None and now - self._last_seen <= self._lost_seconds else None
             cat = self._cat if self._cat is not None and now - self._cat_seen <= self._lost_seconds and now < self._cat_until else None
-            target, kind = (face, "face") if face is not None else ((cat, "cat") if cat is not None else (None, ""))
+            return (face, "face") if face is not None else ((cat, "cat") if cat is not None else (None, ""))
+
+    def latest_kind(self) -> str:
+        """当前目标类型："face" / "cat" / ""（宠物模式据此分流表情）。"""
+        return self._target()[1]
+
+    def latest(self) -> tuple[float, float] | None:
+        """人脸优先；没有人时，才看正在动的猫。"""
+        target, kind = self._target()
         if kind != self._logged:
             self._logged = kind
             if kind:

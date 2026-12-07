@@ -61,6 +61,7 @@ class DuplexAudio:
         self._silent_frames = 0
         self.underruns = 0          # 播放期间缓冲耗尽（输出静音）的次数
         self._read_spk_underrun = False
+        self.fx = None              # RobotVoiceFX：装了就在写盘前逐块调制（跨块有状态）
 
     @property
     def is_playing(self) -> bool:
@@ -170,6 +171,8 @@ class DuplexAudio:
     async def write_marked(self, chunk: np.ndarray, on_first_pcm: Callable[[], None] | None) -> None:
         if not chunk.size:
             return
+        if self.fx is not None:     # 说话微动包络取自调制前的原始 PCM，不受 fx 影响
+            chunk = self.fx.process(chunk)
         item = (chunk.astype(np.float32, copy=False), on_first_pcm)
         while True:
             try:

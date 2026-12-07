@@ -31,7 +31,11 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
 
     def thinking() -> None:
         if fsm.state is State.THINKING:
-            fsm.overlay.trigger("thinking", time.monotonic())
+            now = time.monotonic()
+            fsm.overlay.trigger("thinking", now)
+            pet = getattr(fsm, "pet_audio", None)   # 等首字时的轻声好奇音，缓解僵硬
+            if pet is not None:
+                pet.trigger("curious", now)
 
     def on_action(action: str) -> None:
         fsm.overlay.trigger(action, time.monotonic())
