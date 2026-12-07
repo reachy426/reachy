@@ -27,6 +27,16 @@ AGC_TARGET, AGC_TAU_S, AGC_MAX_GAIN, SILENCE_RMS = 0.17, 2.5, 40.0, 1e-4
 # 波形域把增益补到位，特征就与满幅输入等价；在 log 域做平移只会救低频、压坏高频。
 
 
+def find_onnx(path: Path | None = None) -> Path | None:
+    """权重探测（不抛异常）：显式参数 > ADTOF_ONNX > ~/.reachy-mini/models > Desktop 副本。"""
+    candidates = [Path(path)] if path else []
+    env = os.getenv(ONNX_ENV, "").strip()
+    if env:
+        candidates.append(Path(env).expanduser())
+    candidates += [DEFAULT_ONNX, FALLBACK_ONNX]
+    return next((c for c in candidates if c.is_file()), None)
+
+
 def onnx_path(path: Path | None = None) -> Path:
     """权重统一路径：显式参数 > ADTOF_ONNX > ~/.reachy-mini/models > Desktop 副本。"""
     candidates = [Path(path)] if path else []

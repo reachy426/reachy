@@ -13,10 +13,10 @@ from collections import deque
 from dataclasses import dataclass
 
 FPS = 100
-# kick/snare 由官方 0.22/0.24 上调到 0.30/0.32：stems 上 F1 不变（k0.96/s0.93），
-# 误报率减半（edm 0.054→0.020，funk 0.177→0.11）；hat 保持 0.22 以留住镲片。
-THRESHOLDS = {"kick": 0.30, "snare": 0.32, "tom": 0.36, "hat": 0.22}
-NEAR_MISS_RATIO = 0.5      # proc ≥ 该比例门限但未触发 → 记一条近失
+# 官方 0.22/0.24 → 0.25/0.27：实机安静段/低音量原声鼓（Nicole Kidman、Peg）的软主拍
+# 落在近失区，回调两档把它捞回；stems 上 F1 持平、误报率仅微升。hat 保持 0.22 留住镲片。
+THRESHOLDS = {"kick": 0.25, "snare": 0.27, "tom": 0.36, "hat": 0.22}
+NEAR_MISS_RATIO = 0.5      # proc/thr ∈ [0.5, 1.0) 的未触发局部峰 → 记一条近失
 PRE_AVG, POST_AVG = 10, 1     # 0.10 s / 0.01 s
 PRE_MAX, POST_MAX = 2, 1      # 0.02 s / 0.01 s
 COMBINE = 2                   # 0.02 s
@@ -69,6 +69,7 @@ class ChannelPicker:
         self._pending: tuple[int, float, float] | None = None   # (帧号, proc, act)
         self._near: deque[tuple[int, float, float, float]] = deque(maxlen=32)
         self._near_at = -1e9
+        self._last_hit_frame = -10**9
 
     def reset(self) -> None:
         self._hist.clear()
@@ -107,9 +108,10 @@ class ChannelPicker:
         avg = sum(window) / len(window)
         proc = max(0.0, self._at(centre) - avg)
         local_max = max(self._at(f) for f in range(centre - PRE_MAX, self._frame + 1))
-        is_peak = proc >= self.threshold and self._at(centre) >= local_max
-        if not is_peak:
-            self._note_near(centre, local_max, proc)   # 记录窗内峰激活，便于判断软击打
+        is_local_max = self._at(centre) >= local_max
+        is_peak = proc >= self.threshold and is_local_max
+        if not is_peak and is_local_max:
+            self._note_near(centre, self._at(centre), proc)
         hit = None
         if is_peak:
             if self._pending is None or centre - self._pending[0] <= COMBINE:
@@ -127,6 +129,7 @@ class ChannelPicker:
         if pending is None:
             return None
         frame, _proc, act = pending
+        self._last_hit_frame = frame
         return Hit(self.kind, frame * 1000.0 / FPS, min(1.0, act), act)
 
     def flush(self) -> Hit | None:

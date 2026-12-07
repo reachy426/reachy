@@ -187,10 +187,13 @@ class TapCapture:
             self._thread = None
 
 def _rt_feed(dsp):
-    """实时判定后端：按 DRUM_ENGINE 起检测线程并绑定（rt / adtof）。"""
-    from config import config
+    """实时判定后端：按生效引擎起检测线程并绑定（rt / adtof）。
 
-    mode = (config.drum_engine or "").strip().lower()
+    走 dsp_factory.engine_name()：adtof 权重缺失时这里已回退 v2，不会误起 ONNX 线程。
+    """
+    from motion.dsp_factory import engine_name
+
+    mode = engine_name()
     if mode == "adtof":
         from motion.adtof.capture import AdtofFeed
 

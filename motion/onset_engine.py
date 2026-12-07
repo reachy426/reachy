@@ -53,6 +53,10 @@ class OnsetEngine:
     def set_genre(self, genre: str) -> None:
         self.genre = genre           # 实时检测器与流派无关，只记录
 
+    def configure(self, low_band: tuple[float, float]) -> None:
+        """与 AudioDsp 同签名。ADTOF 用固定 84 带滤波组，低频桶改不了，只记录。"""
+        self.low_band = tuple(low_band)
+
     def reset(self) -> None:
         for kind in self._pulse:
             self._pulse[kind] = 0.0

@@ -113,9 +113,10 @@ class Settings:
                                    _env("LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
     local_llm_model: str = _env("LOCAL_LLM_MODEL", _env("LLM_MODEL", "mlx-community/Qwen3-4B-4bit"))
     music_groove_enabled: bool = _bool("MUSIC_GROOVE_ENABLED", True)
-    # 鼓件感知引擎：legacy = 8 母类×6 窄频段；v2 = spectral/onsets/classify（默认）；
+    # 鼓件感知引擎：adtof = ONNX 四类滑窗（默认，权重缺失自动回退 v2）；
+    # v2 = spectral/onsets/classify；legacy = 8 母类×6 窄频段；
     # rt = 48k 因果 HPSS Kick/Snare 实时检测（仅 Process Tap 音源）
-    drum_engine: str = _env("DRUM_ENGINE", "v2").strip().lower()
+    drum_engine: str = _env("DRUM_ENGINE", "adtof").strip().lower()
     # 本地调试台：1 才启动 Web 频谱/标注服务；关闭时主链路零开销
     drum_debug_ui: bool = _bool("DRUM_DEBUG_UI", False)
     drum_debug_port: int = _int("DRUM_DEBUG_PORT", 8765)

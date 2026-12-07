@@ -134,9 +134,29 @@ class EngineTest(unittest.TestCase):
             picker.feed(frame, [acts[frame]] * 4)
         near = picker.drain_near()
         self.assertTrue(any(kind == "kick" for kind, *_ in near))
-        kick_near = next(item for item in near if item[0] == "kick")
-        self.assertAlmostEqual(kick_near[2], 0.26, delta=0.05)
+        kick_near = next(item for item in near if item[0] == "kick")   # (kind, frame, act, proc, thr)
+        self.assertAlmostEqual(kick_near[2], 0.26, delta=0.02)          # act = 峰激活
+        self.assertLess(kick_near[3], kick_near[4])                     # proc < thr
         self.assertEqual(picker.drain_near(), [])   # 取走即清空
+
+    def test_near_ratio_strictly_below_one(self) -> None:
+        """口径锁死：倍率 proc/thr ∈ [0.5, 1.0)，且已触发事件邻帧不得进近失。"""
+        picker = Picker([0.25, 0.27, 0.36, 0.22])
+        acts = np.zeros(300, dtype=np.float32)
+        acts[40:44] = (0.16, 0.20, 0.17, 0.10)      # 谷底峰 0.20 → 近失（0.8×）
+        acts[150:154] = (0.30, 0.42, 0.36, 0.20)    # 过门限 → 触发，邻帧不许再记 near
+        hits, near = [], []
+        for frame in range(acts.size):
+            hits += picker.feed(frame, [acts[frame]] * 4)
+            near += picker.drain_near()
+        kicks = [hit for hit in hits if hit.kind == "kick"]
+        self.assertEqual(len(kicks), 1)
+        kick_near = [item for item in near if item[0] == "kick"]
+        self.assertTrue(kick_near)
+        for _kind, frame, _act, proc, thr in kick_near:
+            self.assertGreaterEqual(proc / thr, 0.5)
+            self.assertLess(proc, thr)                              # 倍率严格 < 1.0
+            self.assertGreater(abs(frame * 10.0 - kicks[0].timestamp_ms), 35.0)
 
     def test_four_classes_reach_features(self) -> None:
         engine = OnsetEngine()

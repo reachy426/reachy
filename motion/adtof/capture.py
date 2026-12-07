@@ -63,8 +63,9 @@ class AdtofFeed:
 
     def drain_rejects(self) -> list[tuple]:
         """近失遥测（与 rt feed 同格式）：(kind, at_ms, reason, raw, thr, diag)。"""
-        return [(kind, frame * 10.0, "near", round(act, 4), round(thr, 4),
-                 (round(proc, 4),))
+        # raw=proc（严格 < thr，倍率 <1.0）；原始激活 act 放 diag 供诊断
+        return [(kind, frame * 10.0, "near", round(proc, 4), round(thr, 4),
+                 (round(act, 4),))
                 for kind, frame, act, proc, thr in self.picker.drain_near()]
 
     # --- 消费侧 ---------------------------------------------------------

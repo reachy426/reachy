@@ -41,6 +41,9 @@ class _Dsp:
     def configure(self, band):
         self.band = band
 
+    def bind(self, feed):        # ADTOF 默认引擎会绑定实时 feed
+        self.feed = feed
+
 
 class ConverterTest(unittest.TestCase):
     def test_48k_stereo_to_16k_mono_frames(self):

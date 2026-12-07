@@ -9,7 +9,6 @@ import json
 
 from aiohttp import web
 
-from config import config
 from motion import drum_debug_bus as debug
 from motion.drum_session_log import DecisionLog
 
@@ -30,12 +29,19 @@ DRUMS = ("kick", "snare", "tom", "hat")
 KINDS = ("FN", "FP")
 
 
+def _mode() -> str:
+    """生效引擎（adtof 权重缺失时已回退 v2，轴名要跟着走）。"""
+    from motion.dsp_factory import engine_name
+
+    return engine_name()
+
+
 def _rt() -> bool:
-    return config.drum_engine == "rt"
+    return _mode() == "rt"
 
 
 def _adtof() -> bool:
-    return config.drum_engine == "adtof"
+    return _mode() == "adtof"
 
 
 def bands() -> tuple[str, ...]:
