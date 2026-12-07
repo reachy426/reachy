@@ -57,7 +57,7 @@ class HitMotion:
 
     @property
     def predicted(self) -> bool:
-        """锁相且预测器可用 → 头部由预测时钟驱动。"""
+        """锁相后头部改由预测时钟驱动（部位掩码在 mixer 出口统一裁）。"""
         return self.pll is not None and self.pll.locked
 
     def _schedule_predicted(self, now: float) -> None:

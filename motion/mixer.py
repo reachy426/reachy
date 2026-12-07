@@ -15,6 +15,7 @@ import random
 
 from reachy_mini.utils import create_head_pose
 
+from config import move_parts
 from motion.safety import ANTENNA_LIMIT, clamp_sym, soft_knee, stewart_clamp
 
 CONTROL_HZ = 50.0
@@ -83,21 +84,24 @@ class MotionMixer:
         beat = tuple(hit or (0.0,) * 5)
         beat = beat if len(beat) == 5 else (beat + (beat[-1],) * (5 - len(beat)))[:5]
         music = any(abs(v) > 1e-6 for v in sway) or any(abs(v) > 1e-6 for v in beat)
+        parts = move_parts() if music else frozenset()
         if music:  # 唯一出口：角度预算 + 软膝，sway 与 hit 不再各自叠加后硬截断
             from music.budget import budget_for
             hit_gain, hh_gain, sway_share, hit_share = budget_for(preset)
-            pitch = soft_knee(sway[0] * sway_share + beat[0] * hit_share * hit_gain,
-                              _MUSIC_PITCH_CAP)
-            yaw = soft_knee(sway[1] * sway_share + beat[1] * hit_share * hit_gain,
-                            _MUSIC_YAW_CAP)
-            roll = soft_knee(sway[2] * sway_share + beat[2] * hit_share * hit_gain,
-                             _MUSIC_ROLL_CAP)
-            pitch, roll = stewart_clamp(pitch, roll)   # 联合包络：|pitch|+|roll| ≤ 24°
-            head = head @ create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
-            right = sway[3] * sway_share + beat[3] * hit_share * hh_gain
-            left = sway[4] * sway_share + beat[4] * hit_share * hh_gain
-            antennas = [clamp_sym(antennas[0] + right, ANTENNA_LIMIT),
-                        clamp_sym(antennas[1] + left, ANTENNA_LIMIT)]
+            if "head" in parts:      # 头部不参与时整块跳过：呼吸/注视照旧，不产生抖动
+                pitch = soft_knee(sway[0] * sway_share + beat[0] * hit_share * hit_gain,
+                                  _MUSIC_PITCH_CAP)
+                yaw = soft_knee(sway[1] * sway_share + beat[1] * hit_share * hit_gain,
+                                _MUSIC_YAW_CAP)
+                roll = soft_knee(sway[2] * sway_share + beat[2] * hit_share * hit_gain,
+                                 _MUSIC_ROLL_CAP)
+                pitch, roll = stewart_clamp(pitch, roll)   # 联合包络：|pitch|+|roll| ≤ 24°
+                head = head @ create_head_pose(pitch=pitch, yaw=yaw, roll=roll, degrees=False)
+            if "antennas" in parts:
+                right = sway[3] * sway_share + beat[3] * hit_share * hh_gain
+                left = sway[4] * sway_share + beat[4] * hit_share * hh_gain
+                antennas = [clamp_sym(antennas[0] + right, ANTENNA_LIMIT),
+                            clamp_sym(antennas[1] + left, ANTENNA_LIMIT)]
         if speaking:
             talk_head, talk_antennas = self.talking.pose_at(t, rms)   # L2 说话层
             head = head @ talk_head
@@ -125,5 +129,6 @@ class MotionMixer:
             return (self.limiter.apply(head, dt, pitch_cap=pitch_cap,
                                       yaw_cap=_MUSIC_YAW_CAP, roll_cap=_MUSIC_ROLL_CAP,
                                       rate=_MUSIC_RATE),
-                    antennas, self.body.update(now, dt))
+                    antennas,
+                    self.body.update(now, dt) * (1.0 if "body" in parts else 0.0))
         return self.limiter.apply(head, dt), antennas, self.body.update(now, dt)

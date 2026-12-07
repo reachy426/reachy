@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 _ENV_FILE = Path(__file__).parent / ".env"
@@ -120,6 +121,10 @@ class Settings:
     # 本地调试台：1 才启动 Web 频谱/标注服务；关闭时主链路零开销
     drum_debug_ui: bool = _bool("DRUM_DEBUG_UI", False)
     drum_debug_port: int = _int("DRUM_DEBUG_PORT", 8765)
+    # 音乐态参与律动的部位（逗号列表，可 any 子集）：head / antennas / body；
+    # all = 三者全开（旧行为），none = 全静。默认只动天线：头部留给说话与注视，
+    # 小舵机行程短、无 Stewart 微调噪声 → 不再抽动也不再吵。
+    music_move_parts: str = _env("MUSIC_MOVE_PARTS", "antennas").strip().lower()
     # BPM 慢摆默认关：只保留 kick/snare 击打 + 瞬时随机小动作，动作不再碎
     music_bpm_sway: bool = _bool("MUSIC_BPM_SWAY", False)
     # BPM 数据是否参与动作（0=只听鼓组瞬态；估算与日志照常输出）
@@ -192,3 +197,23 @@ class Settings:
 
 
 config = Settings()
+
+MOVE_PARTS = ("head", "antennas", "body")
+_ALL_PARTS = frozenset(MOVE_PARTS)
+
+
+@lru_cache(maxsize=8)
+def _parse_parts(spec: str) -> frozenset[str]:
+    text = (spec or "").strip().lower()
+    if text in ("", "all", "yes", "1", "on", "true"):
+        return _ALL_PARTS
+    if text in ("none", "off", "0", "no", "false", "silent"):
+        return frozenset()
+    picked = {item.strip() for item in text.replace(";", ",").split(",") if item.strip()}
+    valid = frozenset(picked & _ALL_PARTS)
+    return valid or frozenset({"antennas"})      # 全写错时退回默认，不静默禁动作
+
+
+def move_parts(spec: str | None = None) -> frozenset[str]:
+    """当前音乐态参与律动的部位集合（未知名忽略，默认只动天线）。"""
+    return _parse_parts(config.music_move_parts if spec is None else spec)

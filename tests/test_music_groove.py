@@ -86,6 +86,19 @@ class PresetDetailTest(unittest.TestCase):
 
 
 class MixerCapTest(unittest.TestCase):
+    """头部幅度/包络上限：这些用例要头部参与律动，显式全开部位掩码。"""
+
+    def setUp(self):
+        import config as cfg
+
+        self._saved = cfg.config.music_move_parts
+        object.__setattr__(cfg.config, "music_move_parts", "all")
+
+    def tearDown(self):
+        import config as cfg
+
+        object.__setattr__(cfg.config, "music_move_parts", self._saved)
+
     def _mixer(self):
         return MotionMixer(IdleAnimation(Mock()), TalkingAnimation(), GazeController(6, 4),
                            GestureOverlay(), BodyCue(), HeadLimiter(), Affect(), seed=5)
