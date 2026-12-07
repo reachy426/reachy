@@ -11,6 +11,7 @@ from collections import deque
 
 import numpy as np
 
+from motion import drum_debug_bus as debug
 from motion.drum_events import DrumEvent, Features
 
 SILENT_FLOOR, PAUSE_SEC = 0.004, 1.5
@@ -34,6 +35,7 @@ class OnsetEngine:
         self._last_loud = 0.0
         self._last_now = 0.0
         self._prev_mag: np.ndarray | None = None
+        self._best = ""
         self._win = np.hanning(LOW_N).astype(np.float32)
         lo, hi = LOW_BAND
         step = self.rate / LOW_N
@@ -72,6 +74,7 @@ class OnsetEngine:
         if feed is not None and events:
             self._last_now = now
             for event in events:
+                self._best = event.kind
                 if event.kind == "kick":
                     self._kick = max(self._kick, event.velocity)
                 else:
@@ -82,6 +85,16 @@ class OnsetEngine:
         decay = math.exp(-dt / DECAY_S)
         self._kick, self._snare = self._kick * decay, self._snare * decay
         self._last_now = now
+
+    def _publish(self, now: float, level: float) -> None:
+        """DRUM_DEBUG_UI=1 时把 O_kick/O_snare 与其阈值发到调试总线（双带轴）。"""
+        if not debug.ACTIVE or self._feed is None:
+            return
+        ok, osn, tk, ts = self._feed.take_hold()   # 块内峰值，避免 33Hz 采样漏尖峰
+        shape = (ok / (ok + tk + 1e-9), osn / (osn + ts + 1e-9))
+        debug.bus.publish(now, level, (ok, osn), shape, (tk, ts),
+                          (shape[0], shape[1], 0.0, 0.0),
+                          {"kick": self._kick, "snare": self._snare}, self._best)
 
     def feed(self, frame: np.ndarray, now: float) -> Features:
         self._seq += 1
@@ -101,4 +114,5 @@ class OnsetEngine:
             self._seq, level, self._flux, tension,
             (now - self._last_loud) >= PAUSE_SEC,
             self._snare, self._kick, 0.0, 0.0, tuple(self._events))
+        self._publish(now, level)
         return self._last

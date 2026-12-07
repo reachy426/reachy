@@ -32,6 +32,8 @@ class RtOnsetFeed:
         self._on_event = on_event
         self._t0: float | None = None
         self.dropped = 0        # 环满丢弃的样本数（诊断）
+        # 峰值保持：调试台按 33Hz 取数，瞬时值会漏掉 5ms 级尖峰
+        self._hold = [0.0, 0.0, 0.0, 0.0]   # O_kick, O_snare, thr_kick, thr_snare
 
     # --- 采集侧 ---------------------------------------------------------
     def push(self, mono: np.ndarray) -> None:
@@ -64,12 +66,24 @@ class RtOnsetFeed:
                 n = self._ring.read_into(self._chunk)
                 if n <= 0:
                     break
-                for event in self.detector.feed(self._chunk[:n]):
+                detector = self.detector
+                for event in detector.feed(self._chunk[:n]):
                     self._events.append(event)
                     if self._on_event is not None:
                         self._on_event(event)
+                hold = self._hold      # 诊断：块内峰值保持，无分配
+                hold[0] = max(hold[0], detector.kick.value)
+                hold[1] = max(hold[1], detector.snare.value)
+                hold[2], hold[3] = detector.kick.threshold, detector.snare.threshold
                 if n < self._chunk.size:
                     break
+
+    def take_hold(self) -> tuple[float, float, float, float]:
+        """取走并清零峰值保持（O_kick, O_snare, 阈值 kick, 阈值 snare）。"""
+        hold = self._hold
+        out = (hold[0], hold[1], hold[2], hold[3])
+        hold[0] = hold[1] = 0.0
+        return out
 
     def drain(self) -> list[OnsetEvent]:
         """取走自上次调用以来的全部事件（跨线程安全：deque.popleft 原子）。"""

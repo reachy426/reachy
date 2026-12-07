@@ -137,6 +137,36 @@ class FeedTest(unittest.TestCase):
             feed.stop()
 
 
+class DebugBusTest(unittest.TestCase):
+    def test_rt_publishes_two_band_frames(self) -> None:
+        from motion import drum_debug_bus as debug
+        from motion.onset_engine import OnsetEngine
+
+        debug.ACTIVE = True
+        try:
+            feed, engine = RtOnsetFeed(), OnsetEngine()
+            engine.bind(feed)
+            feed.start()
+            for start in range(0, int(RATE * 1.2), 512):
+                feed.push(_kick(1.2)[start:start + 512])
+                time.sleep(0.0015)
+            time.sleep(0.15)
+            now = 1.0
+            for _ in range(3):
+                engine.feed(np.zeros(480, dtype=np.float32), now)
+                now += 0.03
+            frame = debug.bus.latest()
+            self.assertIsNotNone(frame)
+            self.assertEqual(len(frame.flux), 2)          # O_kick / O_snare 双带轴
+            self.assertEqual(len(frame.floor), 2)
+            self.assertTrue(all(0.0 <= v <= 1.0 for v in frame.score))
+            self.assertTrue(debug.bus.events)             # 命中写进标注事件流
+            feed.stop()
+        finally:
+            debug.ACTIVE = False
+            debug.bus.reset()
+
+
 class RingTest(unittest.TestCase):
     def test_wraps_and_keeps_order(self) -> None:
         ring = RingBuffer(8)
