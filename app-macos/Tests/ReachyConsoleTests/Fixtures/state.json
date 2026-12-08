@@ -6,7 +6,7 @@
   "offline": false,
   "serial": "auto",
   "daemon": {
-    "host": "reachy-mini.local",
+    "host": "127.0.0.1",
     "port": 8000,
     "reachable": true
   },
@@ -25,7 +25,9 @@
     "rms": 0.0,
     "music": false,
     "moveParts": [
-      "antennas"
+      "antennas",
+      "body",
+      "head"
     ],
     "fx": "eve_cute",
     "fxParams": {

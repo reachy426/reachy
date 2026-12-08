@@ -21,4 +21,4 @@ for name in ("GST_PLUGIN_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH_1_0"):
     )
 
 main()
-' --no-wake-up-on-start --no-goto-sleep-on-stop --serialport "$serial"
+' --no-wake-up-on-start --no-goto-sleep-on-stop --no-media --serialport "$serial"

@@ -17,7 +17,7 @@
       "label": "Daemon 主机",
       "type": "text",
       "restart": "session",
-      "value": "reachy-mini.local",
+      "value": "127.0.0.1",
       "secret": false,
       "file_value": null
     },
@@ -105,9 +105,9 @@
         "tiny_spk",
         "none"
       ],
-      "value": "",
+      "value": "walle_metal",
       "secret": false,
-      "file_value": null
+      "file_value": "walle_metal"
     },
     {
       "env": "REACHY_FX_PARAMS",
@@ -116,6 +116,19 @@
       "type": "path",
       "restart": "process",
       "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_OUTPUT_VOLUME",
+      "group": "voice",
+      "label": "Reachy 扬声器音量",
+      "type": "int",
+      "restart": "hot",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "value": 100,
       "secret": false,
       "file_value": null
     },
@@ -131,7 +144,7 @@
       ],
       "value": "0.6b",
       "secret": false,
-      "file_value": null
+      "file_value": "0.6b"
     },
     {
       "env": "TTS_MODEL_DIR",
@@ -291,10 +304,30 @@
     {
       "env": "STT_INITIAL_PROMPT",
       "group": "stt",
-      "label": "初始提示词（建议留空）",
+      "label": "Whisper 热词提示",
       "type": "text",
       "restart": "stt",
       "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "STT_RECHECK",
+      "group": "stt",
+      "label": "空转写用已缓存 Whisper 复核",
+      "type": "bool",
+      "restart": "hot",
+      "value": false,
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "STT_KEEP_YUE",
+      "group": "stt",
+      "label": "保留判为粤语的转写",
+      "type": "bool",
+      "restart": "hot",
+      "value": false,
       "secret": false,
       "file_value": null
     },
@@ -355,9 +388,54 @@
       "choices": [
         "auto",
         "cloud",
-        "local"
+        "local",
+        "smart"
       ],
-      "value": "auto",
+      "value": "cloud",
+      "secret": false,
+      "file_value": "cloud"
+    },
+    {
+      "env": "OPENAI_CHAT_ENABLED",
+      "group": "brain",
+      "label": "启用 OpenAI 聊天线路",
+      "type": "bool",
+      "restart": "llm",
+      "value": false,
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "OPENAI_CHAT_MODEL",
+      "group": "brain",
+      "label": "OpenAI 聊天模型",
+      "type": "choice",
+      "restart": "llm",
+      "choices": [
+        "gpt-6.1-terra",
+        "gpt-6-luna"
+      ],
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "OPENAI_API_KEY",
+      "group": "brain",
+      "label": "OpenAI API Key（钥匙串）",
+      "type": "secret",
+      "restart": "llm",
+      "value": "",
+      "secret": true,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_AGENT_ENABLED",
+      "group": "brain",
+      "label": "允许提交本地 Agent 任务",
+      "type": "bool",
+      "restart": "hot",
+      "value": false,
       "secret": false,
       "file_value": null
     },
@@ -541,9 +619,9 @@
       "label": "联网搜索",
       "type": "bool",
       "restart": "hot",
-      "value": false,
+      "value": true,
       "secret": false,
-      "file_value": null
+      "file_value": "1"
     },
     {
       "env": "WEB_SEARCH_TIMEOUT",
@@ -830,7 +908,7 @@
       "restart": "hot",
       "value": true,
       "secret": false,
-      "file_value": null
+      "file_value": "1"
     },
     {
       "env": "MUSIC_MOVE_PARTS",
@@ -846,9 +924,9 @@
         "head,antennas,body",
         "none"
       ],
-      "value": "antennas",
+      "value": "head,antennas,body",
       "secret": false,
-      "file_value": null
+      "file_value": "head,antennas,body"
     },
     {
       "env": "MUSIC_BPM_SWAY",
@@ -856,9 +934,9 @@
       "label": "BPM 慢摆",
       "type": "bool",
       "restart": "hot",
-      "value": false,
+      "value": true,
       "secret": false,
-      "file_value": null
+      "file_value": "1"
     },
     {
       "env": "MUSIC_BPM_MOTION",
@@ -868,7 +946,7 @@
       "restart": "hot",
       "value": true,
       "secret": false,
-      "file_value": null
+      "file_value": "1"
     },
     {
       "env": "MUSIC_IDLE_EXIT_SEC",
@@ -904,7 +982,7 @@
       "restart": "hot",
       "value": true,
       "secret": false,
-      "file_value": null
+      "file_value": "1"
     },
     {
       "env": "MUSIC_META_SOURCE",
@@ -918,9 +996,9 @@
         "applescript",
         "off"
       ],
-      "value": "auto",
+      "value": "applescript",
       "secret": false,
-      "file_value": null
+      "file_value": "applescript"
     },
     {
       "env": "MUSIC_AUDIO_SOURCE",
@@ -934,9 +1012,9 @@
         "blackhole",
         "mic"
       ],
-      "value": "auto",
+      "value": "tap",
       "secret": false,
-      "file_value": null
+      "file_value": "tap"
     },
     {
       "env": "MUSIC_AUDIO_DEVICE",
