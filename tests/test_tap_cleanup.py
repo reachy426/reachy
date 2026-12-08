@@ -1,4 +1,4 @@
-"""audio_tap 进程清理：启动前清理残留、退出时 terminate→kill→wait 不遗留。"""
+"""Only the owned Tap and its DSP feed are stopped."""
 import subprocess
 import unittest
 from unittest import mock
@@ -33,22 +33,13 @@ class _Proc:
         return 0
 
 
-class KillStaleTest(unittest.TestCase):
-    def test_reports_cleanup_when_pkill_found_something(self):
-        with mock.patch.object(tap.subprocess, "run",
-                               return_value=mock.Mock(returncode=0)), \
-                mock.patch.object(tap.time, "sleep"):
-            self.assertEqual(tap.kill_stale(), 1)
-
-    def test_silent_when_nothing_to_kill(self):
-        with mock.patch.object(tap.subprocess, "run",
-                               return_value=mock.Mock(returncode=1)), \
-                mock.patch.object(tap.time, "sleep"):
-            self.assertEqual(tap.kill_stale(), 0)
-
-    def test_pkill_missing_is_not_fatal(self):
-        with mock.patch.object(tap.subprocess, "run", side_effect=OSError("no pkill")):
-            self.assertEqual(tap.kill_stale(), 0)
+class StartTest(unittest.TestCase):
+    def test_start_never_kills_other_taps(self):
+        with mock.patch.object(tap, "ensure_binary", return_value=tap.BINARY), \
+                mock.patch.object(tap.threading, "Thread"), \
+                mock.patch.object(tap.subprocess, "run") as command:
+            self.assertTrue(tap.TapCapture(dsp=mock.Mock()).start())
+        command.assert_not_called()
 
 
 class StopTest(unittest.TestCase):
@@ -69,6 +60,13 @@ class StopTest(unittest.TestCase):
         self._capture(proc).stop()
         self.assertTrue(proc.terminated and proc.killed)
         self.assertEqual(proc.waits, [2, 2])   # terminate 超时后 kill 也要 wait
+
+    def test_stop_releases_dsp_once(self):
+        feed = mock.Mock()
+        capture = tap.TapCapture(dsp=mock.Mock(), feed=feed)
+        capture.stop()
+        capture.stop()
+        feed.stop.assert_called_once()
 
     def test_stop_is_idempotent_when_already_dead(self):
         proc = _Proc()

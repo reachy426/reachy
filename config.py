@@ -171,7 +171,7 @@ class Settings:
     cloud_recover_after: float = max(0.0, _float("CLOUD_RECOVER_AFTER", 900.0))
 
     # --- Reachy 连接 ---
-    reachy_host: str = _env("REACHY_HOST", "reachy-mini.local")
+    reachy_host: str = _env("REACHY_HOST", "127.0.0.1")
     reachy_port: int = _int("REACHY_PORT", 8000)
     reachy_media_backend: str = _env("REACHY_MEDIA_BACKEND", "no_media")
 

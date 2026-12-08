@@ -14,6 +14,7 @@ import os
 import secrets
 import socket
 import sys
+import threading
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from app.api import register
 from app.events import EventBus, StdoutTee
+from app.interaction_owner import InteractionBusy, interaction_owner
 from app.labs import LabRunner
 from app.state import VERSION, BridgeRuntime
 
@@ -42,7 +44,7 @@ def create_app(*, fake: bool = False, serial: str = "auto",
             yield
         finally:
             await labs.stop_all()
-            await runtime.stop_session()
+            await runtime.shutdown()
 
     app = FastAPI(title="Reachy Console Bridge", version=VERSION, lifespan=lifespan)
     app.state.bus, app.state.runtime, app.state.labs = bus, runtime, labs
@@ -89,8 +91,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--serial", default=os.environ.get("REACHY_SERIAL", "auto"))
     parser.add_argument("--fake-mini", action="store_true", help="无硬件替身（冒烟/联调）")
     parser.add_argument("--no-connect", action="store_true", help="启动时不自动连接")
+    parser.add_argument("--watch-stdin", action="store_true", help="stdin EOF 时退出（App 所有）")
     args = parser.parse_args(argv)
+    owner = contextlib.nullcontext() if args.fake_mini else interaction_owner()
+    try:
+        with owner:
+            return _serve(args)
+    except InteractionBusy as exc:
+        print(exc, file=sys.stderr, flush=True)
+        return 2
 
+
+def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     port = args.port or _free_port()
@@ -105,7 +117,14 @@ def main(argv: list[str] | None = None) -> int:
                         encoding="utf-8")
         os.chmod(path, 0o600)
     print(f"[BRIDGE] 127.0.0.1:{port} ready（fake={args.fake_mini}）", flush=True)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    if args.watch_stdin:
+        def quit_on_eof() -> None:
+            sys.stdin.buffer.read()
+            server.should_exit = True
+
+        threading.Thread(target=quit_on_eof, daemon=True).start()
+    server.run()
     return 0
 
 

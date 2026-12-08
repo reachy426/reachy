@@ -132,7 +132,7 @@
 "voice = 完整对话；walle = 拟声桌面宠物" = "Voice is full conversation. WALL·E is the sound-only desktop pet.";
 "模式" = "Mode";
 "WALL·E 拟声" = "WALL·E sounds";
-"重启互动" = "Restart interaction";
+"切换模式" = "Switch mode";
 "开始互动" = "Start interaction";
 "停止并归位" = "Stop and return to neutral";
 "会话状态" = "Session state";

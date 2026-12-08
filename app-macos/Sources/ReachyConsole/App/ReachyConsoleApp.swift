@@ -13,9 +13,9 @@ struct ReachyConsoleApp: App {
             RootView(startupAt: startupAt)
                 .environment(model)
                 .frame(minWidth: 880, minHeight: 640)
-                .task {
+                .onAppear {
                     delegate.model = model
-                    await model.bootstrap()
+                    Task { await model.bootstrap() }
                 }
         }
         .defaultSize(width: 1120, height: 760)

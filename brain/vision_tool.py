@@ -8,6 +8,7 @@ Vision 接口；未配 Key / 超时 / 无相机 / VISION_ENABLED=0 时返回固�
 from __future__ import annotations
 
 import asyncio
+import os
 
 import httpx
 
@@ -51,6 +52,8 @@ def attach(tracker) -> None:
 
 
 def unavailable_reason() -> str:
+    if os.getenv("REACHY_OFFLINE") == "1":
+        return "离线对话不发送相机画面"
     if not config.vlm_enabled:
         return "VLM_ENABLED=0"
     if not config.vlm_api_key.strip():

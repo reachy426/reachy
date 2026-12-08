@@ -24,7 +24,7 @@ open "$HOME/Library/Application Support/Reachy Console/Build/ReachyConsole.app" 
 python scripts/gui_smoke.py
 ```
 
-App 首次启动会拉起后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json`，
+App 启动后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json --watch-stdin`，
 cwd 为仓库根目录。默认解释器 `~/reachy-mini-cli/.venv/bin/python`，可在「设置」里改成任何
 装了 `reachy_mini` 与 `sounddevice` 的解释器；勾选「演示替身」则用 `--fake-mini`。
 
@@ -35,14 +35,15 @@ ReachyConsole.app (SwiftUI)
    │ HTTP 命令 + WS 事件流（127.0.0.1，随机端口，Bearer 令牌，0600 握手文件）
    ▼
 app.bridge (FastAPI/uvicorn，跑在运行时 venv)
-   ├─ daemon_supervisor → start-reachy-lite.fish（USB 直连，--no-media）
+   ├─ daemon_supervisor → 复用 127.0.0.1:8000；未运行时以同一 Python 启动 Lite（--no-media）
    ├─ session.RobotSession → 现有 brain/ motion/ music/ robot/ 全部能力
    ├─ catalog → 全部 Settings 字段 + 表情/舞蹈/声线/曲风/鼓件目录
    ├─ labs → selfcheck / bench_voice / bench_stt / eval_drums / vlm_probe 子进程
    └─ events → 1Hz 遥测 + 日志 + 转写 + 动作/音乐/实验事件（seq 单调，可补洞）
 ```
 
-- **退出即停止**：⌘Q 会停会话 → 平滑归位 → 关闭本次 App 拉起的 daemon；关窗口只是收起来。
+- **退出即停止**：⌘Q 会停会话 → 平滑归位 → 关闭本次 App 拉起的 daemon；关窗口只是收起来。App 意外退出时 bridge 同样收尾。使用真机时，不同时运行 `main.py` 和 GUI。
+- **切换**：Voice / WALL·E 共用音频、相机和音乐抓音，切回 Voice 复用已加载模型。空闲时可直接开听歌，不加载语音模型。
 - **⌘. 急停**：取消动作、清队列、静音、回中立位，不杀 daemon。
 - **设置**：`hot` 立即生效；`tts/stt/llm/vlm` 重建子系统；`session` 需重开会话；
   `process` 下次启动生效。写 `.env` 时保留注释与未知行（0600、临时文件 + rename）。
@@ -87,5 +88,5 @@ python -m pytest tests/test_catalog.py tests/test_settings_store.py \
 ## 已知边界
 
 - DashScope Live 只做既有 WAV 回放对照（`bench_voice --mode live`），实时麦克风双工未接。
-- 动作库条目首次播放需联网下载一次（HF dataset 缓存）；离线开关会禁用未缓存条目。
+- 离线对话只使用回环地址上的本地 LLM，不调用云对话、网页搜索或远程视觉。不是系统级断网；动作库首次下载、音乐服务等另有网络需求。
 - 单帧抓拍会短暂抢占同一台相机，与常驻人脸跟随互斥。

@@ -1,5 +1,3 @@
-"""app/api.py — bridge 的 HTTP 路由（鉴权后仅监听 127.0.0.1）。"""
-
 from __future__ import annotations
 
 import asyncio
@@ -48,9 +46,9 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.get("/api/health", dependencies=guard)
     async def health() -> dict[str, Any]:
+        daemon = fake or await asyncio.to_thread(runtime.daemon.status) is not None
         return {"version": VERSION, "pid": os.getpid(), "fake": fake,
-                "root": str(Path.cwd()), "python": sys.executable,
-                "daemon": runtime.daemon.status() is not None or fake}
+                "root": str(Path.cwd()), "python": sys.executable, "daemon": daemon}
 
     @app.get("/api/state", dependencies=guard)
     async def state() -> dict[str, Any]:
@@ -83,7 +81,6 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.post("/api/panic", dependencies=guard)
     async def panic() -> dict[str, Any]:
         return await runtime.panic()
-
     @app.get("/api/catalog/settings", dependencies=guard)
     async def settings() -> dict[str, Any]:
         return catalog.settings_catalog()
@@ -102,14 +99,14 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
                                       if k not in catalog.SECRET_ENVS})
         session = runtime.session
         if payload.get("restart") and result["needsRestart"] and session is not None and session.active:
-            await runtime.start_session(session.mode or "voice", session.fx.preset if session.fx else "eve_cute")
+            await runtime.start_session(session.mode or "voice", session.snapshot()["fx"] or "none",
+                                        tuple(result["needsRestart"]))
             result["restarted"] = True
         return result
 
     @app.get("/api/catalog/library", dependencies=guard)
     async def library() -> dict[str, Any]:
         return catalog.library_catalog()
-
     @app.post("/api/actions/play", dependencies=guard)
     async def play(payload: Payload) -> dict[str, Any]:
         kind, name = str(payload.get("kind", "")), str(payload.get("name", ""))
@@ -138,9 +135,15 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.post("/api/actions/music", dependencies=guard)
     async def music(payload: Payload) -> dict[str, Any]:
-        if runtime.session is None:
+        if (session := runtime.session) is None:
             raise ApiError("尚未连接会话", "not_connected", 409)
-        return runtime.session.music(bool(payload.get("enabled", False)), payload.get("preset"))
+        enabled = bool(payload.get("enabled", False))
+        if enabled and not session.active and session.mode != "music":
+            await runtime.start_session("music", "none")
+        result = session.music(enabled, payload.get("preset"))
+        if not enabled and session.mode == "music":
+            await runtime.stop_session()
+        return result
 
     @app.post("/api/actions/pose", dependencies=guard)
     async def pose(payload: Payload) -> dict[str, Any]:
@@ -154,7 +157,6 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.get("/api/devices", dependencies=guard)
     async def devices() -> dict[str, Any]:
         return runtime.devices()
-
     @app.post("/api/vision/snapshot", dependencies=guard)
     async def snapshot() -> dict[str, Any]:
         from config import config
@@ -170,7 +172,6 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.get("/api/logs", dependencies=guard)
     async def logs(since: int = 0, limit: int = 400) -> dict[str, Any]:
         return {"events": bus.since(since, limit), "last": bus.last_seq}
-
     @app.get("/api/labs", dependencies=guard)
     async def lab_list() -> dict[str, Any]:
         return {"labs": labs.catalog(runtime.offline)}
@@ -186,10 +187,9 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.post("/api/labs/{lab_id}/cancel", dependencies=guard)
     async def lab_cancel(lab_id: str) -> dict[str, Any]:
         return {"cancelled": await labs.cancel(lab_id)}
-
     @app.post("/api/offline", dependencies=guard)
     async def offline(payload: Payload) -> dict[str, Any]:
-        return runtime.set_offline(bool(payload.get("enabled", False)))
+        return await runtime.set_offline(bool(payload.get("enabled", False)))
 
     @app.post("/api/shutdown", dependencies=guard)
     async def shutdown() -> dict[str, Any]:

@@ -66,8 +66,8 @@ def _settings(llm_mode: str):
     from config import config
 
     settings = replace(config, llm_mode=llm_mode)
-    with patch("brain.chat_api.config", settings), patch("brain.chat.config", settings), \
-            patch("brain.tts_voice.config", settings):
+    with patch.dict(os.environ, {"LLM_MODE": llm_mode}), patch("brain.chat_api.config", settings), \
+            patch("brain.chat.config", settings), patch("brain.tts_voice.config", settings):
         yield settings
 
 

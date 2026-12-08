@@ -8,6 +8,7 @@ import asyncio
 import os
 import signal
 
+from app.interaction_owner import InteractionBusy, interaction_owner
 from app.session import RobotSession
 from brain.chat_api import make_chat
 from brain.runtime import SPEAK_HANGOVER, SPEAK_START_FRAMES, ReachyFSM
@@ -57,6 +58,15 @@ def main(argv: list[str] | None = None) -> None:
         except TTSConfigurationError as exc:
             print(f"[main] 未启动互动：{exc}", flush=True)
             raise SystemExit(2) from None
+    try:
+        with interaction_owner():
+            _interact(args)
+    except InteractionBusy as exc:
+        print(f"[main] {exc}", flush=True)
+        raise SystemExit(2) from None
+
+
+def _interact(args: argparse.Namespace) -> None:
     print(f"[MODE] {args.mode}（fx={args.fx}）", flush=True)
     conn = ReachyConnection()
     loop, stop_event = asyncio.new_event_loop(), asyncio.Event()

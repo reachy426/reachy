@@ -77,8 +77,8 @@ struct VoiceView: View {
             HStack(spacing: 8) {
                 TextField(locale.ui("要说的话"), text: $sayText).textFieldStyle(.roundedBorder)
                 Button(locale.ui("说一句")) { Task { await model.say(sayText.nonEmpty ?? locale.ui("你好，我是小瑞。")) } }
-                    .disabled(!model.session.active || sayText.isEmpty)
-                if !model.session.active {
+                    .disabled(!model.session.ttsReady || sayText.isEmpty)
+                if !model.session.ttsReady {
                     Text(locale.ui("需要先开始互动")).consoleFont(12).foregroundStyle(.secondary)
                 }
             }

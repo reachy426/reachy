@@ -94,7 +94,7 @@ final class AppModel {
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? "\(error)"
             stage = "error"
-            bridge.terminate()
+            await bridge.terminate()
             process = nil
         }
     }
@@ -103,8 +103,7 @@ final class AppModel {
         pollTask?.cancel()
         streamTask?.cancel()
         await socket.stop()
-        if let client { _ = try? await client.post("/api/shutdown", as: EmptyReply.self) }
-        process?.terminate()
+        await process?.terminate()
         process = nil
         client = nil
         conversationLatency = .init()

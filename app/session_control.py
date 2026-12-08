@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from config import move_parts
@@ -27,6 +28,8 @@ class SessionControl:
     pet: Any
     mode: str | None
     last_error: str
+    _preview: asyncio.Task | None
+    _stop: asyncio.Event
 
     @property
     def active(self) -> bool:  # pragma: no cover - 由子类实现
@@ -61,8 +64,10 @@ class SessionControl:
         return False
 
     async def say(self, text: str) -> bool:
-        if self.tts is None or self.duplex is None or not text.strip():
+        if (not self.active or self.mode != "voice" or self.tts is None or self.duplex is None
+                or self._preview is not None or not text.strip()):
             return False
+        self._preview = asyncio.current_task()
         try:
             async for pcm in self.tts.stream(text):
                 await self.duplex.write(pcm)
@@ -70,12 +75,47 @@ class SessionControl:
         except Exception as exc:  # noqa: BLE001 — 试听失败只回报错误
             self._emit("error", where="say", message=f"{type(exc).__name__}: {exc}")
             return False
+        finally:
+            self._preview = None
         return True
 
-    def set_fx(self, preset: str) -> bool:
+    async def _read_music(self, fsm, duplex) -> None:
+        while not self._stop.is_set():
+            frame = await duplex.read(timeout=0.5)
+            if frame is not None and fsm.capture is None:
+                fsm.dsp.feed(frame, time.monotonic())
+
+    @staticmethod
+    async def _load_tts(factory):
+        task = asyncio.create_task(asyncio.to_thread(factory))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            def close_late(done):
+                if not done.cancelled() and done.exception() is None:
+                    asyncio.create_task(done.result().close())
+
+            task.add_done_callback(close_late)
+            raise
+
+    def _set_voice_fx(self, preset: str, params_path: str) -> None:
+        from voice_fx import RobotVoiceFX
+
+        if preset == "none":
+            self.duplex.fx = None
+            return
         if self.fx is None:
+            self.fx = RobotVoiceFX(preset, params_path=params_path)
+        elif self.fx.preset != preset:
+            self.fx.set_preset(preset)
+        self.duplex.fx = self.fx
+
+    def set_fx(self, preset: str) -> bool:
+        if not self.active or self.mode != "voice" or self.fx is None:
             return False
         ok = self.fx.set_preset(preset)
+        if ok:
+            self.duplex.fx = self.fx
         self._emit("voice", event="fx", preset=preset, ok=ok)
         return ok
 
@@ -83,7 +123,7 @@ class SessionControl:
         return self.fx.params() if self.fx is not None else {}
 
     def set_fx_params(self, params: dict[str, float]) -> bool:
-        if self.fx is None:
+        if not self.active or self.mode != "voice" or self.fx is None:
             return False
         current = self.fx.params()
         merged = {**current, **{k: float(v) for k, v in params.items() if k in current}}
@@ -127,10 +167,10 @@ class SessionControl:
             "rms": round(float(getattr(fsm, "current_rms", 0.0) or 0.0), 4) if fsm else 0.0,
             "music": music_mode.enabled,
             "moveParts": parts,
-            "fx": getattr(self.fx, "preset", None),
-            "fxParams": self.fx_params(),
-            "ttsReady": self.tts is not None,
-            "llmEngine": getattr(self.llm, "engine", None),
+            "fx": getattr(getattr(self.duplex, "fx", None), "preset", None),
+            "fxParams": self.fx_params() if self.mode == "voice" else {},
+            "ttsReady": self.mode == "voice" and self.active and self.tts is not None,
+            "llmEngine": getattr(self.llm, "engine", None) if self.mode == "voice" else None,
             "vision": bool(self.vision is not None and self.vision.available),
             "error": self.last_error,
         }

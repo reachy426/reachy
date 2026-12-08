@@ -107,11 +107,8 @@ class WalleGuardTest(unittest.TestCase):
             return await original_read(timeout)
 
         duplex.read = read
-        with mock.patch.object(walle_mode, "start_source", return_value=(None, "mic")), \
-                mock.patch.object(walle_mode, "VAD",
-                                  return_value=SimpleNamespace(is_speech=lambda f: True,
-                                                               reset=lambda: None)):
-            asyncio.run(walle_mode.run_walle(fsm, duplex, stop, _FakeVision(kind), engine))
+        vad = SimpleNamespace(is_speech=lambda f: True, reset=lambda: None)
+        asyncio.run(walle_mode.run_walle(fsm, duplex, stop, _FakeVision(kind), engine, vad=vad))
         return engine
 
     def test_loud_sound_triggers_surprised_when_idle(self):

@@ -13,9 +13,6 @@ import random
 import time
 
 from brain.runtime import State
-from brain.vad import VAD
-from config import config
-from music.tap import start_source
 from robot.audio import rms
 
 LOUD_RMS = 0.055         # 触发「突发声响」的帧 RMS
@@ -26,12 +23,8 @@ CAT_COOLDOWN = 25.0
 CURIOUS_GAP = (22.0, 55.0)
 
 
-async def run_walle(fsm, duplex, stop_event: asyncio.Event, vision, engine) -> None:
+async def run_walle(fsm, duplex, stop_event: asyncio.Event, vision, engine, *, vad) -> None:
     """50Hz 主循环之外的事件循环：只改 engine 的触发时间线，不碰姿态。"""
-    fsm._duplex = duplex
-    fsm.capture, _mode = start_source(fsm.dsp, config.music_audio_source,
-                                     config.music_audio_device)
-    vad = VAD(mode=3, energy_threshold=max(0.02, LOUD_RMS * 0.6))
     fsm.vads = (vad,)
     now = time.monotonic()
     last_audio = 0.0

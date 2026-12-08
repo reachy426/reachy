@@ -83,21 +83,12 @@ class StreamConverter:
             chunk, self._out = self._out[:self.frame], self._out[self.frame:]
             self.dsp.feed(chunk, time.monotonic())
 
-def kill_stale() -> int:
-    """杀掉残留的 audio_tap：多实例抢同一个 Process Tap 会导致 rms=0.000。"""
-    try:
-        result = subprocess.run(["pkill", "-f", str(BINARY)], capture_output=True,
-                                timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return 0
-    time.sleep(0.2)   # 等内核回收 tap 句柄
-    return 0 if result.returncode != 0 else 1
-
 class TapCapture:
-    def __init__(self, dsp, bundles: list[str] | None = None, sink=None) -> None:
+    def __init__(self, dsp, bundles: list[str] | None = None, feed=None) -> None:
         self.dsp = dsp
         self.bundles = bundles or []
-        self.sink = sink
+        self.feed = feed
+        self._spawn_lock = threading.Lock()
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
@@ -108,8 +99,6 @@ class TapCapture:
         binary = ensure_binary()
         if binary is None:
             return False
-        if kill_stale():
-            print("[TAP] 已清理残留 audio_tap 进程", flush=True)
         self._thread = threading.Thread(target=self._run, args=(binary,),
                                        name="audio-tap", daemon=True)
         self._thread.start()
@@ -119,9 +108,12 @@ class TapCapture:
         failures = 0
         while not self._stop.is_set():
             try:
-                self._proc = subprocess.Popen([str(binary), *self.bundles], stdout=subprocess.PIPE,
-                                              stderr=subprocess.PIPE)
-                self._ready.clear()
+                with self._spawn_lock:
+                    if self._stop.is_set():
+                        return
+                    self._ready.clear()
+                    self._proc = subprocess.Popen([str(binary), *self.bundles], stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE)
                 threading.Thread(target=self._read_stderr, args=(self._proc.stderr,),
                                  name="audio-tap-log", daemon=True).start()
             except OSError as exc:
@@ -161,7 +153,7 @@ class TapCapture:
     def _pump(self, stdout) -> None:
         self._ready.wait(timeout=2.0)  # 等 Swift 报出原生采样率/声道
         rate, channels = self._format
-        converter = StreamConverter(self.dsp, rate, channels, sink=self.sink)
+        converter = StreamConverter(self.dsp, rate, channels, sink=self.feed.push if self.feed else None)
         block = FRAME_BYTES * channels // 2
         while not self._stop.is_set():
             chunk = stdout.read(block)
@@ -170,8 +162,9 @@ class TapCapture:
             converter.push(chunk)
 
     def stop(self) -> None:
-        self._stop.set()
-        proc = self._proc
+        with self._spawn_lock:
+            self._stop.set()
+            proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.terminate()          # Swift 侧响应 SIGTERM 后正常退出
             try:
@@ -185,6 +178,9 @@ class TapCapture:
         if self._thread is not None:
             self._thread.join(timeout=2)
             self._thread = None
+        if self.feed is not None:
+            self.feed.stop()
+            self.feed = None
 
 def _rt_feed(dsp):
     """实时判定后端：按生效引擎起检测线程并绑定（rt / adtof）。
@@ -223,7 +219,7 @@ def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str
     mode = (source or "auto").strip().lower()
     if mode in ("auto", "tap"):
         feed = _rt_feed(dsp)
-        capture = TapCapture(dsp, sink=feed.push if feed is not None else None)
+        capture = TapCapture(dsp, feed=feed)
         if capture.start():
             print("[GROOVE] 音源=Process Tap（16kHz 无损）", flush=True)
             return capture, "tap"

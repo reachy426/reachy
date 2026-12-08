@@ -9,9 +9,10 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from importlib.util import find_spec
 from typing import cast
+from urllib.parse import urlsplit
 
 import httpx
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.chat import ChatCompletionMessageParam
 
 from brain.music import MUSIC_PROMPT, SET_MUSIC
@@ -136,7 +137,8 @@ class LocalClient:
     def __init__(self, base_url: str, model: str) -> None:
         self.base_url = base_url
         self.model = model
-        self.client = AsyncOpenAI(api_key="mlx", base_url=base_url, timeout=60.0)
+        self.client = AsyncOpenAI(api_key="mlx", base_url=base_url, timeout=60.0,
+                                  http_client=DefaultAsyncHttpxClient(trust_env=False, follow_redirects=False))
 
     async def _model(self) -> str:
         """LOCAL_LLM_MODEL 留空时从 /v1/models 取第一个（兼容 mlx_vlm.server 纯文本）。"""
@@ -186,15 +188,20 @@ def make_chat():
     from brain.chat import HybridChat
     from brain.memory import Memory
 
+    offline = os.getenv("REACHY_OFFLINE") == "1"
+    mode = "local" if offline else os.getenv("LLM_MODE", config.llm_mode).strip().lower()
+    url = os.getenv("LOCAL_LLM_BASE_URL", os.getenv("LLM_BASE_URL", config.local_llm_base_url))
+    model = os.getenv("LOCAL_LLM_MODEL", os.getenv("LLM_MODEL", config.local_llm_model))
+    if offline and urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("离线对话只允许回环地址的本地 LLM")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    cloud = CloudClient(key, search=Search.from_env() if config.web_search_enabled else None) if (
-        key and config.llm_mode != "local"
-    ) else None
+    search = os.getenv("WEB_SEARCH_ENABLED", str(config.web_search_enabled)).lower() in ("1", "true", "yes", "on")
+    cloud = CloudClient(key, model=os.getenv("DEEPSEEK_MODEL", config.cloud_model),
+                        search=Search.from_env() if search else None) if key and mode != "local" else None
     if cloud is not None:
         print(f"[CLOUD] model={cloud.model} "
               f"tools={[tool['function']['name'] for tool in cloud.tools()]}", flush=True)
     return HybridChat(
-        mode=config.llm_mode, cloud=cloud,
-        local=LocalClient(config.local_llm_base_url, config.local_llm_model),
+        mode=mode, cloud=cloud, local=LocalClient(url, model),
         memory=Memory(Path.home() / ".reachy-mini" / "profile.json"),
     )

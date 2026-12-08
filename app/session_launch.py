@@ -23,18 +23,18 @@ class SessionLaunch:
         self._task: asyncio.Task | None = None
         self._report_error = report_error
 
-    def start(self, session: RobotSession, mode: str, fx: str) -> None:
+    def start(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...] = ()) -> None:
         if self._task is not None and not self._task.done():
             raise SessionStartError("互动正在启动，请等就绪或先停止", "session_starting", 409)
         try:
             session.preflight(mode)
         except TTSConfigurationError as exc:
             raise SessionStartError(str(exc), "tts_configuration", 400) from exc
-        self._task = asyncio.create_task(self._run(session, mode, fx))
+        self._task = asyncio.create_task(self._run(session, mode, fx, reload))
 
-    async def _run(self, session: RobotSession, mode: str, fx: str) -> None:
+    async def _run(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...]) -> None:
         try:
-            await session.start(mode=mode, fx=fx)
+            await session.start(mode=mode, fx=fx, reload=reload)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — forward async initialization errors to the UI

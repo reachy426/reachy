@@ -1,8 +1,4 @@
-"""app/state.py — bridge 运行态：连接链路、会话、离线开关、1Hz 遥测。
-
-阶段机（可重入）：`init → daemon_probe → daemon_start → daemon_ready →
-sdk_connect → motors_enabled → neutral_pose → connected`；失败停在 `error` 并保留原因。
-"""
+"""Bridge lifecycle, session ownership, and 1 Hz telemetry."""
 
 from __future__ import annotations
 
@@ -44,8 +40,6 @@ class BridgeRuntime:
         self.error = message
         self.bus.emit("error", where="session", message=message)
 
-    # ---- 阶段 ----
-
     def set_stage(self, stage: str, **data: Any) -> None:
         self.stage = stage
         self.bus.emit("stage", stage=stage, **data)
@@ -58,7 +52,7 @@ class BridgeRuntime:
     async def connect(self) -> dict[str, Any]:
         """确保 daemon 在线并连上真机；幂等，可重复调用。"""
         async with self._connecting:
-            if self.session is not None:
+            if self.session is not None or self.stage == "closed":
                 return self.snapshot()
             self.error = ""
             try:
@@ -68,7 +62,7 @@ class BridgeRuntime:
                     self.mini = fakes.FakeMini()
                 else:
                     self.set_stage("daemon_probe", host=self.host, port=self.port)
-                    if self.daemon.status() is None:
+                    if await asyncio.to_thread(self.daemon.status) is None:
                         self.set_stage("daemon_start", serial=self.serial)
                     info = await self.daemon.ensure()
                     self.set_stage("daemon_ready", serial=info.get("serial") or self.serial)
@@ -91,14 +85,15 @@ class BridgeRuntime:
 
         return ReachyConnection(host=self.host, port=self.port).connect()
 
-    # ---- 会话 ----
-
-    async def start_session(self, mode: str = "voice", fx: str = "eve_cute") -> dict[str, Any]:
+    async def start_session(self, mode: str = "voice", fx: str = "eve_cute",
+                            reload: tuple[str, ...] = ()) -> dict[str, Any]:
+        if self.stage in ("closing", "closed"):
+            raise SessionStartError("后端正在退出", "session_closed", 409)
         if self.session is None:
             await self.connect()
         if self.session is None:
             raise SessionStartError(self.error or "未连接", "not_connected", 409)
-        self._session_launch.start(self.session, mode, fx)
+        self._session_launch.start(self.session, mode, fx, reload)
         self.error = ""
         return {"mode": mode, "starting": True}
 
@@ -117,11 +112,17 @@ class BridgeRuntime:
         return {"ok": True}
 
     async def shutdown(self) -> None:
-        await self.stop_session()
-        await asyncio.to_thread(self.daemon.shutdown)
-        self.set_stage("closed")
-
-    # ---- 遥测 ----
+        async with self._connecting:
+            if self.stage == "closed":
+                return
+            self.set_stage("closing")
+            if self._telemetry is not None:
+                self._telemetry.cancel()
+            try:
+                await self.stop_session()
+            finally:
+                await asyncio.to_thread(self.daemon.shutdown)
+                self.set_stage("closed")
 
     def _start_telemetry(self) -> None:
         if self._telemetry is None or self._telemetry.done():
@@ -141,8 +142,6 @@ class BridgeRuntime:
             except Exception as exc:  # noqa: BLE001 — 遥测失败不影响主链路
                 self.bus.emit("error", where="telemetry", message=str(exc))
                 await asyncio.sleep(2.0)
-
-    # ---- 快照 / 设备 ----
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -173,13 +172,18 @@ class BridgeRuntime:
                 "audioKeyword": config.audio_device_keyword,
                 "serial": self.serial}
 
-    def set_offline(self, enabled: bool) -> dict[str, Any]:
-        self.offline = bool(enabled)
-        os.environ["REACHY_OFFLINE"] = "1" if enabled else "0"
-        if enabled:
-            os.environ["WEB_SEARCH_ENABLED"] = "0"
-            os.environ["HF_HUB_OFFLINE"] = "1"
-        self.bus.emit("state", offline=self.offline)
+    async def set_offline(self, enabled: bool) -> dict[str, Any]:
+        if self.offline != enabled:
+            self.offline = enabled
+            os.environ["REACHY_OFFLINE"] = "1" if enabled else "0"
+            self.bus.emit("state", offline=enabled)
+            session = self.session
+            if session is not None and session.mode == "voice":
+                await self._session_launch.cancel_pending()
+                await self.start_session("voice", session.snapshot()["fx"] or "none", ("llm",))
+            elif session is not None and session.llm is not None:
+                await session.llm.close()  # WALL·E can hold a warm but unused Voice client.
+                session.llm = None
         return {"offline": self.offline}
 
 

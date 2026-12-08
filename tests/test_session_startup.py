@@ -52,7 +52,7 @@ def test_launch_blocks_duplicate_then_reports_async_failure():
         reported = asyncio.Event()
         messages = []
 
-        async def start(*, mode, fx):
+        async def start(*, mode, fx, reload):
             await fail.wait()
             raise RuntimeError("audio initialization failed")
 

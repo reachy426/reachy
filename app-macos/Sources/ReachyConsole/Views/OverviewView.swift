@@ -95,14 +95,15 @@ struct OverviewView: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 300)
 
-                Button(model.session.active ? locale.ui("重启互动") : locale.ui("开始互动")) {
+                Button(model.session.active ? locale.ui("切换模式") : locale.ui("开始互动")) {
                     Task {
                         await model.startSession()
                         if model.session.active { openStage() }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!model.connected && !model.session.active)
+                .disabled((!model.connected && !model.session.active) ||
+                          (model.session.active && model.session.mode == model.lastMode))
 
                 Button(locale.ui("停止并归位")) { Task { await model.stopSession() } }
                     .disabled(!model.session.active)

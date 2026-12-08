@@ -1,15 +1,14 @@
 """app/daemon_supervisor.py — 确保 reachy daemon 在线（本地 USB 直连）。
 
-流程：探测 `GET /api/daemon/status` → 不在线就拉起 `start-reachy-lite.fish <serial>`
-（Lite 串口直连，`--no-media`）→ 轮询到就绪。只有本次拉起的 daemon 才会被关闭。
+先复用在线 daemon；本地默认端口不可用时用当前解释器启动 Lite (--no-media)。
 """
 
 from __future__ import annotations
 
 import asyncio
-import shutil
-import signal
+import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,6 @@ from typing import Any
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "start-reachy-lite.fish"
 READY_TIMEOUT = 30.0
 
 
@@ -48,7 +46,6 @@ class DaemonSupervisor:
         self.port = port
         self.serial = serial
         self.proc: subprocess.Popen | None = None
-        self.owned = False
         self.last_error = ""
 
     @property
@@ -67,15 +64,24 @@ class DaemonSupervisor:
         return await self._wait_ready()
 
     def _spawn(self) -> None:
-        if shutil.which("fish") is None or not SCRIPT.exists():
-            raise DaemonError(f"缺少 fish 或 {SCRIPT.name}，无法自动拉起 daemon")
-        cmd = ["fish", str(SCRIPT)]
-        if self.serial and self.serial != "auto":
-            cmd.append(self.serial)
-        self.proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.STDOUT, start_new_session=True)
-        self.owned = True
-        print(f"[DAEMON] 已拉起 {SCRIPT.name}（pid={self.proc.pid}，serial={self.serial}）", flush=True)
+        if self.host not in ("127.0.0.1", "localhost") or self.port != 8000:
+            raise DaemonError(f"daemon 无法连接（{self.base}）；仅自动启动本地 8000 上的 Lite")
+        env = os.environ.copy()
+        env.setdefault("GST_REGISTRY", f"/tmp/reachy-lite-gst-registry-{os.getuid()}.bin")
+        env.setdefault("GST_REGISTRY_FORK", "no")
+        # SDK import sets GStreamer paths; remove the incompatible Python plugin before daemon main().
+        entry = '''
+import os
+from reachy_mini.daemon.app.main import main
+for key in ("GST_PLUGIN_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH_1_0"):
+    os.environ[key] = os.pathsep.join(p for p in os.environ.get(key, "").split(os.pathsep)
+                                     if p and "/gstreamer_python/" not in p)
+main()
+'''
+        self.proc = subprocess.Popen([sys.executable, "-c", entry, "--no-media",
+                                      "--no-wake-up-on-start", "--no-goto-sleep-on-stop",
+                                      "--serialport", self.serial or "auto"], cwd=ROOT, env=env)
+        print(f"[DAEMON] 已拉起本地 Lite（pid={self.proc.pid}）", flush=True)
 
     async def _wait_ready(self) -> dict[str, Any]:
         deadline = time.monotonic() + READY_TIMEOUT
@@ -92,19 +98,13 @@ class DaemonSupervisor:
 
     def shutdown(self) -> None:
         """只关闭自己拉起的 daemon，避免打断用户已运行的实例。"""
-        if self.proc is None or not self.owned:
-            return
-        try:
-            with httpx.Client(timeout=3.0) as client:
-                client.post(self.base + "/api/daemon/stop", params={"goto_sleep": "false"})
-        except httpx.HTTPError:
-            pass
         proc, self.proc = self.proc, None
-        if proc.poll() is not None:
+        if proc is None or proc.poll() is not None:
             return
         try:
-            proc.send_signal(signal.SIGTERM)
+            proc.terminate()
             proc.wait(timeout=5)
-        except (subprocess.TimeoutExpired, OSError):
+        except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
         print("[DAEMON] 已停止本次拉起的 daemon", flush=True)

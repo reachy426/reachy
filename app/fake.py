@@ -117,6 +117,9 @@ class FakeVision:
     def latest(self):
         return None
 
+    def latest_kind(self):
+        return ""
+
     def release(self) -> None:
         return None
 

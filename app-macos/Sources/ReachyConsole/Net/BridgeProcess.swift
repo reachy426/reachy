@@ -14,6 +14,7 @@ final class BridgeProcess: @unchecked Sendable {
     private var process: Process?
     private var handshakeURL: URL?
     private var logHandle: FileHandle?
+    private var ownerPipe: Pipe?
     private(set) var logPath: URL?
 
     static var defaultPython: String {
@@ -39,7 +40,7 @@ final class BridgeProcess: @unchecked Sendable {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: config.python)
-        process.arguments = ["-u", "-m", "app.bridge", "--handshake", handshakeFile.path]
+        process.arguments = ["-u", "-m", "app.bridge", "--handshake", handshakeFile.path, "--watch-stdin"]
             + (config.demo ? ["--fake-mini"] : [])
         process.currentDirectoryURL = URL(fileURLWithPath: config.repo)
         var environment = ProcessInfo.processInfo.environment
@@ -49,9 +50,12 @@ final class BridgeProcess: @unchecked Sendable {
             environment[key] = value
         }
         process.environment = environment
+        let owner = Pipe()
+        process.standardInput = owner
         process.standardOutput = log
         process.standardError = log
         try process.run()
+        self.ownerPipe = owner
         self.process = process
 
         let deadline = Date().addingTimeInterval(30)
@@ -69,8 +73,6 @@ final class BridgeProcess: @unchecked Sendable {
         throw BridgeFailure(message: "后端 30s 内没有写出握手文件\n\(tail())")
     }
 
-    var lastExit: Int32 { 0 }
-
     func tail(_ lines: Int = 25) -> String {
         guard let logPath, let text = try? String(contentsOf: logPath, encoding: .utf8) else {
             return ""
@@ -78,14 +80,28 @@ final class BridgeProcess: @unchecked Sendable {
         return text.split(separator: "\n").suffix(lines).joined(separator: "\n")
     }
 
-    func terminate() {
-        guard let process, process.isRunning else { return }
-        process.terminate()
-        let deadline = Date().addingTimeInterval(5)
-        while process.isRunning && Date() < deadline {
-            usleep(100_000)
+    func terminate() async {
+        try? ownerPipe?.fileHandleForWriting.close()
+        ownerPipe = nil
+        if let process {
+            await waitForExit(process, seconds: 12)
+            if process.isRunning {
+                process.terminate()
+                await waitForExit(process, seconds: 2)
+            }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process = nil
         handshake = nil
+        if let handshakeURL { try? FileManager.default.removeItem(at: handshakeURL) }
+        try? logHandle?.close()
+    }
+
+    private func waitForExit(_ process: Process, seconds: Double) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(seconds)
+        while process.isRunning && clock.now < deadline && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
