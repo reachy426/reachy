@@ -3,6 +3,18 @@ import Testing
 @testable import ReachyConsole
 
 struct MusicStageBeatTests {
+    @Test @MainActor func lyricDisplaySkipsReplayAndClearsOnStop() {
+        let model = AppModel(preferences: .init())
+        let line = ["line": JSONValue.string("Current line")]
+        model.apply(ServerEvent(seq: 1, t: 1, type: "music_lyrics", data: line, replay: true))
+        #expect(model.musicLyric == nil)
+        model.apply(ServerEvent(seq: 2, t: 2, type: "music_lyrics", data: line))
+        #expect(model.musicLyric == "Current line")
+        #expect(model.logs.isEmpty)
+        model.apply(ServerEvent(seq: 3, t: 3, type: "stage", data: ["stage": .string("session_stopped")]))
+        #expect(model.musicLyric == nil)
+    }
+
     @Test @MainActor func musicEventsDriveIndependentPulsesAndSkipReplay() throws {
         let model = AppModel(preferences: .init())
         let time = Date.now

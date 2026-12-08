@@ -19,6 +19,7 @@ extension AppModel {
                 dialogue = .init()
                 conversationLatency = .init()
                 musicBeat = .init()
+                musicLyric = nil
                 stage = "reconnecting"
             }
             return
@@ -28,13 +29,14 @@ extension AppModel {
             dialogue = .init()
             conversationLatency = .init()
             musicBeat = .init()
+            musicLyric = nil
         }
         lastSeq = event.seq
         record(event)
     }
 
     private func record(_ event: ServerEvent) {
-        if !["telemetry", "dialogue", "music_beat"].contains(event.type) {
+        if !["telemetry", "dialogue", "music_beat", "music_lyrics"].contains(event.type) {
             logs.append(event)
             if logs.count > 800 { logs.removeFirst(logs.count - 800) }
         }
@@ -44,6 +46,7 @@ extension AppModel {
                 stage = value
                 if ["session_start", "session_stopped", "homed", "closed", "error"].contains(value) {
                     musicBeat = .init()
+                    musicLyric = nil
                 }
                 if ["session_stopped", "homed", "closed", "error"].contains(value) {
                     dialogue = .init()
@@ -72,6 +75,8 @@ extension AppModel {
             if let line = event.data["line"]?.string { musicLine = line }
         case "music_beat":
             musicBeat.apply(event)
+        case "music_lyrics":
+            if event.replay != true { musicLyric = event.data["line"]?.string?.nonEmpty }
         case "lab":
             applyLab(event)
         case "error":

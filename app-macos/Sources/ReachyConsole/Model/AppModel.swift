@@ -29,6 +29,7 @@ final class AppModel {
     var offline = false
     var musicLine = ""
     var musicBeat = MusicStageBeat()
+    var musicLyric: String?
     var lastPatch: SettingsPatchResult?
     var connected = false
     var dialogue = DialogueStageState()
@@ -110,6 +111,7 @@ final class AppModel {
         conversationLatency = .init()
         dialogue = .init()
         musicBeat = .init()
+        musicLyric = nil
         connected = false
     }
 

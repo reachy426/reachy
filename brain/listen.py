@@ -33,7 +33,8 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
     def begin(level: float) -> int:
         fsm.turn_id += 1
         fsm.interrupt_turn(duplex, keep_unspoken=fsm.state is not State.SPEAKING)
-        fsm.dialogue_event("listening", level=level)
+        if not music.enabled:
+            fsm.dialogue_event("listening", level=level)
         now = time.monotonic()
         fsm.overlay.trigger("heard", now)
         fsm.body.nudge(now, 2)
@@ -75,7 +76,8 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
                     frames = preroll if guarded else preroll[-PRE_ROLL_FRAMES:]
                 continue
             frames.append(frame)
-            if not guarded and fsm.dialogue is not None and (now := time.monotonic()) >= next_meter:
+            if (not guarded and not music.enabled and fsm.dialogue is not None
+                    and (now := time.monotonic()) >= next_meter):
                 level = fsm.mic_rms
                 fsm.dialogue_event("input", level=level, **meter.features(np.concatenate(frames[-2:]), level))
                 next_meter = now + 0.075
@@ -84,14 +86,14 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
                 break
         if stop_event.is_set() or not frames:
             continue
-        if not guarded:
+        if not guarded and not music.enabled:
             fsm.dialogue_event("recognizing")
         audio = np.concatenate(frames)
         text = (await stt.transcribe(audio) or "").strip()
         if (stop_event.is_set() or stop_serial != fsm._speech_stop or fsm.state is State.DANCING
                 or (turn is not None and turn != fsm.turn_id)):
             continue
-        if not guarded:
+        if not guarded and not music.enabled:
             fsm.dialogue_event("ready")
         if len(text) < 2:
             continue
@@ -102,9 +104,6 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
             fsm.stop_speaking(duplex)
             print("[VAD] 用户叫停播报", flush=True)
             continue
-        print(f"[STT] 转写：{text}", flush=True)
-        energy = max((rms(frame) for frame in frames), default=0.0)
-        fsm.dialogue_event("transcript", text=text, level=energy, emotion=getattr(stt, "last_emotion", None))
         if not music.enabled:
             if heard := catalog_tag(text):
                 fsm.moves.request(*heard)
@@ -116,5 +115,8 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
                 continue
         if handle_music(fsm, text):
             continue
+        print(f"[STT] 转写：{text}", flush=True)
+        energy = max((rms(frame) for frame in frames), default=0.0)
+        fsm.dialogue_event("transcript", text=text, level=energy, emotion=getattr(stt, "last_emotion", None))
         fsm.affect.on_speech(time.monotonic())
         fsm.transcripts.put_nowait((turn, text if guarded else fsm._unspoken.append(text, time.monotonic())))

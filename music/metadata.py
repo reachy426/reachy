@@ -24,7 +24,6 @@ def request_refresh() -> None:
     _REFRESH.set()
 
 
-
 @dataclass(frozen=True)
 class Playback:
     name: str
@@ -42,6 +41,7 @@ class Playback:
     duration_ms: int = 0
     device_type: str = ""
     prior_bpm: float | None = None  # Deezer 静态 BPM 先验（仅曲目）
+    sampled_at: float = 0.0      # monotonic time at which progress_ms was sampled
 
 
 class SpotifySource:
@@ -53,6 +53,7 @@ class SpotifySource:
     def poll(self) -> Playback | None:
         try:
             raw = self.api.currently_playing()
+            sampled_at = time.monotonic()
         except Exception as exc:  # 未授权/刷新失败都降级 AppleScript
             if not self._warned:
                 self._warned = True
@@ -78,7 +79,7 @@ class SpotifySource:
                         kind=raw.get("kind", "track"), volume=raw.get("volume"),
                         progress_ms=int(raw.get("progress_ms") or 0),
                         duration_ms=int(raw.get("duration_ms") or 0),
-                        device_type=raw.get("device_type", ""))
+                        device_type=raw.get("device_type", ""), sampled_at=sampled_at)
 
 
 class FailoverSource:
@@ -89,15 +90,15 @@ class FailoverSource:
         self._retry_at = 0.0
 
     def poll(self) -> Playback | None:
-        now = time.monotonic()
+        now, web = time.monotonic(), None
         if self.web is not None and now >= self._retry_at:
             try:
-                return self.web.poll()
+                web = self.web.poll()
             except Exception:  # noqa: BLE001 — 任何失败都退避并降级
                 self._retry_at = now + RETRY_BACKOFF
-        if self.apple is not None:
-            return self.apple.poll()
-        return None
+        if (web is None or not web.is_playing) and self.apple is not None:
+            return self.apple.poll() or web
+        return web
 
 
 def build_source(mode: str | None = None, api=None) -> FailoverSource | None:

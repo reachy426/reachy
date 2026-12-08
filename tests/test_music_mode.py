@@ -3,7 +3,7 @@ import asyncio
 import contextlib
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from test_presence import _FrameDuplex, _HeadVAD, _TextSTT
@@ -71,10 +71,11 @@ class DirectorDefaultModeTest(unittest.TestCase):
 class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
     async def _listen(self, text, mode):
         fsm = main.ReachyFSM(FakeMini())
+        fsm.dialogue = event = Mock()
         frames = [np.full(480, 0.05, dtype=np.float32)] * 30
         stop = asyncio.Event()
         buffer = io.StringIO()
-        with patch("brain.runtime.music", mode), \
+        with patch("brain.runtime.music", mode), patch("brain.listen.music", mode), \
                 patch("brain.music_intent.music", mode), \
                 contextlib.redirect_stdout(buffer):
             task = asyncio.create_task(fsm.listen_loop(
@@ -82,14 +83,15 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
             stop.set()
             await asyncio.wait_for(task, 2)
-        return fsm, buffer.getvalue()
+        return fsm, buffer.getvalue(), [call.kwargs.get("phase") for call in event.call_args_list]
 
     async def test_next_track_executes_locally(self):
         mode = MusicMode()
         mode.enter()
         with patch("brain.music_intent.player_control.next_track",
                    return_value="切下一首成功。"):
-            fsm, log = await self._listen("下一首", mode)
+            fsm, log, phases = await self._listen("下一首", mode)
+        self.assertNotIn("transcript", phases)
         self.assertEqual(fsm.transcripts.qsize(), 0)  # 本地执行，不交 LLM
         self.assertFalse(mode.enabled)
         self.assertIn("[MUSIC] 执行 next", log)
@@ -99,7 +101,7 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
         mode.enter()
         with patch("brain.music_intent.player_control.pause_playback",
                    return_value="暂停成功。"):
-            fsm, log = await self._listen("停止音乐", mode)
+            fsm, log, _phases = await self._listen("停止音乐", mode)
         self.assertEqual(fsm.transcripts.qsize(), 0)
         self.assertFalse(mode.enabled)
         self.assertIn("[MUSIC] 退出听歌模式", log)
@@ -107,21 +109,24 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
     async def test_question_exits_and_reaches_llm(self):
         mode = MusicMode()
         mode.enter()
-        fsm, _log = await self._listen("现在几点了？", mode)
+        fsm, _log, phases = await self._listen("现在几点了？", mode)
+        self.assertIn("transcript", phases)
         self.assertEqual(fsm.transcripts.qsize(), 1)
         self.assertFalse(mode.enabled)
 
     async def test_lyrics_still_ignored(self):
         mode = MusicMode()
         mode.enter()
-        fsm, log = await self._listen("我要飞得更高", mode)
+        fsm, log, phases = await self._listen("我要飞得更高", mode)
+        self.assertNotIn("transcript", phases)
+        self.assertNotIn("我要飞得更高", log)
         self.assertEqual(fsm.transcripts.qsize(), 0)
         self.assertIn("[MUSIC] 忽略歌词片段", log)
         self.assertTrue(mode.enabled)
 
     async def test_normal_mode_passes_text(self):
         mode = MusicMode()
-        fsm, _log = await self._listen("你好", mode)
+        fsm, _log, _phases = await self._listen("你好", mode)
         self.assertEqual(fsm.transcripts.qsize(), 1)
 
 

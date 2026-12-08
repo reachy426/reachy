@@ -124,6 +124,10 @@ struct DialogueStageView: View {
                         .lineLimit(3).minimumScaleFactor(0.74)
                         .id(caption)
                         .transition(subtitleTransition)
+                } else if !model.demo.running, state.phase == .ready, heard == nil, let lyric = model.musicLyric {
+                    Text(lyric).consoleFont(20.3, medium: true, relativeTo: .title)
+                        .foregroundStyle(ConsolePalette.muted)
+                        .lineLimit(3).minimumScaleFactor(0.74)
                 }
             }
             .animation(transitionTiming, value: state.caption)

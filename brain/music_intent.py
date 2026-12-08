@@ -35,7 +35,7 @@ def handle(fsm, text: str) -> bool:
         return False
     verdict = music.classify(text)
     if verdict == "lyrics":
-        print(f"[MUSIC] 忽略歌词片段：{text}", flush=True)
+        print("[MUSIC] 忽略歌词片段", flush=True)
         return True
     if verdict == "switch":
         music.switch_style()

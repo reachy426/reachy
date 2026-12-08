@@ -24,6 +24,7 @@ from motion.mixer import library_limits
 from music.loop import MusicRuntime
 from music.presets import clamp_neck
 from music.stage_beats import StageBeats
+from music.stage_lyrics import StageLyrics
 
 STATUS_SEC = STATUS_INTERVAL
 _EMPTY = Features(0, 0.0, 0.0, 1.0, True)
@@ -56,6 +57,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     pll_marks = [0.0, ""]          # (已消费的事件时刻, 曲目标识)
     emit = getattr(fsm, "dialogue", None)
     engine = MusicRuntime(getattr(fsm, "dsp", None), stage_beat=StageBeats(emit) if emit else None)
+    lyrics = StageLyrics(emit) if emit else None
     pet = getattr(fsm, "pet_engine", None)     # walle：姿态 + 音频
     pet_audio = pet or getattr(fsm, "pet_audio", None)  # voice：只出声，不动姿态
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
@@ -100,6 +102,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             sway_features = replace(features, kick=0.0, snare=0.0, hat=0.0, tom=0.0)
             beat = groove.pose_at(t, sway_features)
         beat, body_extra, status = engine.tick(now, t, features, groove)
+        if lyrics is not None:
+            lyrics.tick(snapshot, now, active=music.enabled)
         # 锁相预测：吃掉本次新入队的 kick/snare 真实时刻（已扣流水线延迟）
         if music_on and features is not None:
             track = getattr(snapshot, "name", "")
@@ -162,6 +166,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)
     finally:
+        if lyrics is not None:
+            lyrics.close()
         if canned is not None and not canned.done():
             canned.cancel()
             await asyncio.gather(canned, return_exceptions=True)

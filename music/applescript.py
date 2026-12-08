@@ -1,12 +1,12 @@
 """music/applescript.py — 本机 Spotify / Apple Music 元数据（零配置，osascript）。
 
-字段逐个 try：`name` 失败则放弃该播放器，`artist`/`album`/`sound volume` 失败
-用空串兜底，保证永远输出 5 段，不因单字段异常丢失整首曲目。
+元数据字段逐个读取；曲名必需，其他字段失败不丢整首曲目。
 """
 
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import replace
 
 PLAYERS = ("Spotify", "Music")
@@ -36,14 +36,30 @@ tell application "{player}"
   try
     set volume_text to (sound volume as text)
   end try
-  return state_text & "|" & track_name & "|" & track_artist & "|" & track_album & "|" & volume_text
+  set position_text to ""
+  set duration_text to ""
+  try
+    set position_text to (player position as text)
+    set duration_text to (duration of current track as text)
+  end try
+  return state_text & "|" & track_name & "|" & track_artist & "|" & track_album & "|" & volume_text ¬
+    & linefeed & "REACHY-TIME|" & position_text & "|" & duration_text
 end tell
 """
 
 
-def parse_applescript(output: str):
-    """解析 `state|name|artist|album|volume` → (state, name, artist, album, volume)。"""
-    text = (output or "").strip()
+def parse_applescript(output: str, player: str = "Music"):
+    """Parse the metadata row and optional player timing suffix."""
+    text, _, timing = (output or "").partition("\nREACHY-TIME|")
+    text = text.strip()
+    progress_ms = duration_ms = 0
+    if timing:
+        try:
+            position, duration = timing.strip().replace(",", ".").split("|")
+            progress_ms = max(0, round(float(position) * 1000))
+            duration_ms = max(0, round(float(duration) * (1 if player == "Spotify" else 1000)))
+        except (ValueError, OverflowError):
+            pass
     if not text or text.count("|") < 3:
         return None
     state, rest = text.split("|", 1)
@@ -67,7 +83,8 @@ def parse_applescript(output: str):
     from music.metadata import Playback
 
     return Playback(name=name, artist=artist, album=album,
-                    is_playing=state == "playing", volume=volume)
+                    is_playing=state == "playing", volume=volume,
+                    progress_ms=progress_ms, duration_ms=duration_ms, sampled_at=time.monotonic())
 
 
 POSITION_SCRIPT = """
@@ -108,6 +125,7 @@ class AppleScriptSource:
         self._seen: set[str] = set()
 
     def poll(self):
+        paused = None
         for player in PLAYERS:
             try:
                 proc = subprocess.run(
@@ -121,10 +139,13 @@ class AppleScriptSource:
                 reason = (proc.stderr or "").strip().splitlines()
                 self._report(f"{player}: exit {proc.returncode} {reason[-1] if reason else ''}")
                 continue
-            playback = parse_applescript(proc.stdout)
+            playback = parse_applescript(proc.stdout, player)
             if playback is not None:
-                return replace(playback, device_type=player)
-        return None
+                playback = replace(playback, device_type=player)
+                if playback.is_playing:
+                    return playback
+                paused = paused or playback
+        return paused
 
     def _report(self, reason: str) -> None:
         if reason not in self._seen:
