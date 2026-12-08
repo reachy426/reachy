@@ -8,6 +8,7 @@ let package = Package(
         .executableTarget(
             name: "ReachyConsole",
             path: "Sources/ReachyConsole",
+            resources: [.copy("Resources/Fonts"), .copy("Resources/Demo")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
                 .defaultIsolation(MainActor.self),

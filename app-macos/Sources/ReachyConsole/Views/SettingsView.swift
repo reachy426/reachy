@@ -17,11 +17,11 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 ForEach(patch.diff, id: \.key) { row in
                                     Text("\(row.key): \(row.before ?? "(空)") → \(row.after ?? "(注释掉)")")
-                                        .font(.caption.monospaced())
+                                        .consoleFont(12).monospacedDigit()
                                         .textSelection(.enabled)
                                 }
                                 if let restarted = patch.restarted, restarted {
-                                    Text("相关子系统已重启").font(.caption).foregroundStyle(.teal)
+                                    Text("相关子系统已重启").consoleFont(12)
                                 }
                             }
                         }
@@ -51,7 +51,7 @@ struct SettingsView: View {
                     set: { model.repoPath = $0 }
                 ))
                 HStack(spacing: 8) {
-                    Text("Lite 串口").font(.caption).frame(width: 210, alignment: .leading)
+                    Text("Lite 串口").consoleFont(12).frame(width: 210, alignment: .leading)
                     TextField("auto", text: Binding(
                         get: { model.serial },
                         set: { model.serial = $0 }
@@ -64,7 +64,7 @@ struct SettingsView: View {
                     Button("重启后端") { Task { await model.restartBridge() } }
                 }
                 HStack {
-                    Text("二进制检查").font(.caption).frame(width: 210, alignment: .leading)
+                    Text("二进制检查").consoleFont(12).frame(width: 210, alignment: .leading)
                     Text(FileManager.default.isExecutableFile(atPath: model.pythonPath)
                          ? "解释器可执行" : "解释器不存在")
                         .font(.caption)
@@ -85,7 +85,7 @@ struct SettingsView: View {
             VStack(spacing: 6) {
                 ForEach(Keychain.keys, id: \.self) { key in
                     HStack(spacing: 8) {
-                        Text(key).font(.caption.monospaced()).frame(width: 180, alignment: .leading)
+                        Text(key).consoleFont(12).frame(width: 180, alignment: .leading)
                         SecureField("留空表示不设置", text: Binding(
                             get: { secrets[key] ?? "" },
                             set: { secrets[key] = $0 }
@@ -94,7 +94,7 @@ struct SettingsView: View {
                 }
                 HStack {
                     Spacer()
-                    if saved { Text("已保存到钥匙串").font(.caption).foregroundStyle(.teal) }
+                    if saved { Text("已保存到钥匙串").consoleFont(12) }
                     Button("保存密钥") {
                         model.saveSecrets(secrets.filter { !$0.value.isEmpty })
                         saved = true
@@ -106,7 +106,7 @@ struct SettingsView: View {
 
     private func field(_ label: String, text: Binding<String>) -> some View {
         HStack(spacing: 8) {
-            Text(label).font(.caption).frame(width: 210, alignment: .leading)
+            Text(label).consoleFont(12).frame(width: 210, alignment: .leading)
             TextField("", text: text).textFieldStyle(.roundedBorder)
         }
     }

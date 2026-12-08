@@ -18,6 +18,7 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
     fsm._interrupt = asyncio.Event()
     fsm._reply_parts = []
     fsm.transition(State.THINKING)
+    fsm.dialogue_event("thinking")
     mode = fsm.think.begin(time.monotonic(), text)  # 0 微晃 / 1 歪头 / 2 缓低头
     if mode == 2:
         print("[THINK] 缓低头（本轮不问画面）", flush=True)
@@ -48,6 +49,7 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
                            lambda: turn == fsm.turn_id, fsm._on_speech_start, fsm._set_rms,
                            on_segment=note_segment, on_tag=on_action,
                            on_visible=fsm._reset_cues, on_thinking=thinking,
+                           on_playback=fsm.dialogue_event if fsm.dialogue is not None else None,
                            interrupt=fsm._interrupt)
     except asyncio.CancelledError:
         if not fsm._interrupt.is_set():
@@ -58,6 +60,8 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
             fsm.interrupt_turn(duplex)
         fsm._guard_until = (time.monotonic() + SPEAK_HANGOVER
                             if fsm._speech_guard else fsm._guard_until)
+        if fsm.state is State.THINKING and turn == fsm.turn_id and not fsm._interrupt.is_set():
+            fsm.dialogue_event("ready")  # 本轮没有可播放的 PCM。
         fsm._speech_guard, reply = False, "".join(fsm._reply_parts)
         if not reply and turn == fsm.turn_id and not fsm._interrupt.is_set():
             fsm._unspoken.clear()

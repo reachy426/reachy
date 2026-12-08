@@ -28,7 +28,7 @@ struct ModelsView: View {
                 Text(model.offline
                      ? "已开启：本地 STT / TTS / LLM 与已缓存动作库照常可用"
                      : "关闭：按下面的路由决定云端还是本地")
-                    .font(.caption)
+                    .consoleFont(12)
                     .foregroundStyle(model.offline ? .orange : .secondary)
                 Spacer()
             }
@@ -80,7 +80,7 @@ struct VisionView: View {
                                         .fill(.quaternary.opacity(0.32))
                                         .frame(width: 320, height: 220)
                                         .overlay(Text(snapshotError ?? "还没有抓拍")
-                                            .font(.caption)
+                                            .consoleFont(12)
                                             .foregroundStyle(.secondary)
                                             .padding(8))
                                 }

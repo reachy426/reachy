@@ -51,12 +51,10 @@ class EventBus:
             self._seq += 1
             event = {"seq": self._seq, "t": time.time(), "type": event_type, "data": data}
             self._history.append(event)
-            subs = list(self._subs)
-        loop = self._loop
-        if loop is None or loop.is_closed():
-            return event
-        for queue in subs:
-            loop.call_soon_threadsafe(self._offer, queue, event)
+            loop = self._loop
+            if loop is not None and not loop.is_closed():
+                for queue in self._subs:
+                    loop.call_soon_threadsafe(self._offer, queue, event)
         return event
 
     @staticmethod

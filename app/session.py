@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from app.events import EventBus, TeeQueue
+from app.events import TeeQueue
 from app.session_control import SessionControl
 from brain import vision_tool
 from brain.chat_api import make_chat
@@ -68,6 +68,7 @@ class RobotSession(SessionControl):
         fsm = ReachyFSM(self.mini)
         if self.bus is not None:
             fsm.transcripts = TeeQueue(self.bus)
+            fsm.dialogue = self._emit
         self.fsm = fsm
         if mode == "voice" and fx != "none":
             from voice_fx import RobotVoiceFX
@@ -195,6 +196,5 @@ class RobotSession(SessionControl):
         self.fsm = self.duplex = None
         self.mode = None
         self._emit("stage", stage="session_stopped")
-
 
 __all__ = ["RobotSession", "State"]

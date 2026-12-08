@@ -57,11 +57,15 @@ def create_app(*, fake: bool = False, serial: str = "auto",
         await ws.accept()
         queue = bus.subscribe()
         try:
-            for event in bus.since(0):
-                await ws.send_text(json.dumps(event, ensure_ascii=False))
+            replay = bus.since(0)
+            for event in replay:
+                await ws.send_json({**event, "replay": True})
+            last = replay[-1]["seq"] if replay else 0
             while True:
                 event = await queue.get()
-                await ws.send_text(json.dumps(event, ensure_ascii=False))
+                if event["seq"] > last:
+                    await ws.send_json(event)
+                    last = event["seq"]
         except WebSocketDisconnect:
             pass
         except RuntimeError:

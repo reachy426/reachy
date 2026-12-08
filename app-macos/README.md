@@ -7,12 +7,16 @@
 ## 快速开始
 
 ```bash
-# 1. 无硬件联调（演示替身，不碰真机与音频）
-cd app-macos && swift run ReachyConsole      # 首次需在「设置」里勾选「演示替身」
+# 1. 无硬件体验对话：启动后点「播放示例」，可选「显示我的转录」
+cd app-macos && swift run ReachyConsole --demo
+# 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
+# 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
 
 # 2. 打包成本机 App（ad-hoc 签名）
 cd app-macos && sh Scripts/bundle.sh
 open build/ReachyConsole.app
+# 从打包版进入无硬件体验（新实例）：
+open -n build/ReachyConsole.app --args --demo
 
 # 3. 后端契约冒烟（CI 用，无需硬件）
 python scripts/gui_smoke.py
@@ -46,7 +50,11 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 ## 面板
 
-概览（阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
+**对话舞台**默认打开。你的转录默认关闭，启用后保留最近一句约四秒。小瑞字幕从 PCM 开始输出时出现，
+播完、插话、停止或断线即清除；历史仍在声音和设备概览。舞台支持「减少动态效果」。
+界面使用随包的开源思源黑体（简中和拉丁；SIL OFL 1.1），无需联网加载字体。
+
+设备概览（阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
 动作（表情库/舞蹈库搜索播放、WALL·E 拟声）· 音乐（律动部位、12 套曲风锁定、鼓件引擎）·
 模型（路由/离线开关/VLM）· 视觉（单帧抓拍、注视与手势）· 实验室（可运行、可取消）·
 日志（筛选/搜索/复制）· 设置（路径、串口、密钥、`.env` diff）。

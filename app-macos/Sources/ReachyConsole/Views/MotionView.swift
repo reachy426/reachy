@@ -37,7 +37,7 @@ struct MotionView: View {
         }
         return Card(title: title, subtitle: "\(moves.count) 条 · 点击播放，播完自动交还 mixer") {
             if filtered.isEmpty {
-                Text("没有匹配条目").font(.callout).foregroundStyle(.secondary)
+                Text("没有匹配条目").consoleFont(14).foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 8)],
                           alignment: .leading, spacing: 8) {
@@ -48,7 +48,7 @@ struct MotionView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
-                                    Text(move.name).font(.callout.weight(.medium))
+                                    Text(move.name).consoleFont(14, medium: true)
                                     Spacer()
                                     if move.cached == false {
                                         Image(systemName: "arrow.down.circle")
@@ -57,12 +57,12 @@ struct MotionView: View {
                                     }
                                 }
                                 Text(move.description)
-                                    .font(.caption2)
+                                    .consoleFont(12)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                                 if let duration = move.durationS {
                                     Text(String(format: "%.1fs", duration))
-                                        .font(.caption2.monospacedDigit())
+                                        .consoleFont(12).monospacedDigit()
                                         .foregroundStyle(.tertiary)
                                 }
                             }

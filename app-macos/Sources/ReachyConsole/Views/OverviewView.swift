@@ -28,11 +28,11 @@ struct OverviewView: View {
                                   ? "circle.inset.filled" : "checkmark.circle")
                                 .foregroundStyle(index == model.stageTrail.count - 1 ? .teal : .secondary)
                                 .font(.caption2)
-                            Text(stage).font(.caption.monospaced())
+                            Text(stage).consoleFont(12).monospacedDigit()
                         }
                     }
                     if model.stageTrail.isEmpty {
-                        Text("尚未开始连接").font(.caption).foregroundStyle(.secondary)
+                        Text("尚未开始连接").consoleFont(12).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
@@ -41,7 +41,7 @@ struct OverviewView: View {
                     Button("重启后端") { Task { await model.restartBridge() } }
                         .buttonStyle(.link)
                     if let version = model.state?.version {
-                        Text("bridge \(version)").font(.caption2).foregroundStyle(.secondary)
+                        Text("bridge \(version)").consoleFont(12).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -90,7 +90,7 @@ struct OverviewView: View {
                 ("离线", model.offline ? "是" : "否"),
             ])
             if let line = model.musicLine.nonEmpty {
-                Text(line).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(line).consoleFont(12).monospacedDigit().foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
         }
@@ -100,7 +100,7 @@ struct OverviewView: View {
         Card(title: "最新对话", subtitle: "完整记录写入 dialogue.jsonl") {
             if model.transcript.isEmpty {
                 Text("还没有对话。开始互动后，这里会显示识别文本与回复。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .consoleFont(14).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(model.transcript.suffix(8).enumerated()), id: \.offset) { _, row in
@@ -119,10 +119,10 @@ struct TranscriptLine: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Text(role == "user" ? "你" : "瑞")
-                .font(.caption2.bold())
+                .consoleFont(12, medium: true)
                 .frame(width: 22, alignment: .leading)
-                .foregroundStyle(role == "user" ? Color.secondary : Color.teal)
-            Text(text).font(.callout).textSelection(.enabled)
+                .foregroundStyle(role == "user" ? .secondary : .primary)
+            Text(text).consoleFont(14).textSelection(.enabled)
         }
     }
 }

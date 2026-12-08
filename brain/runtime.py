@@ -37,6 +37,7 @@ class ReachyFSM:
         self.state = State.IDLE
         self.current_rms = 0.0
         self.turn_id = 0
+        self.dialogue = None
         self._speech_guard = False
         self._guard_until = 0.0
         self._spoken_norm = ""
@@ -94,12 +95,13 @@ class ReachyFSM:
                 await asyncio.sleep(0.1)
                 continue
             frames, preroll, started, run, silent, turn = [], [], False, 0, 0, self.turn_id
+            next_meter = 0.0
             while not stop_event.is_set() and self.state is not State.DANCING:
                 frame = await duplex.read(timeout=0.5)
                 if frame is None:
                     continue
                 self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
-                if self.capture is None:  # BlackHole 独立采音时不再喂语音麦克风
+                if self.capture is None:
                     self.dsp.feed(frame, time.monotonic())
                 preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
                 guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
@@ -107,10 +109,9 @@ class ReachyFSM:
                     self._voice_until = time.monotonic() + 0.5  # 播报本身也算人声
                 vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
                 if vad is not prev_vad:
-                    vad.reset()
-                    prev_vad, run = vad, 0
+                    vad.reset(); prev_vad, run = vad, 0
                 if not started:
-                    loud = float(np.sqrt(np.mean(np.square(frame)))) >= config.vad_min_rms
+                    loud = self.mic_rms >= config.vad_min_rms
                     run = run + 1 if vad.is_speech(frame) and loud else 0
                     if run >= need:
                         started = True
@@ -119,23 +120,30 @@ class ReachyFSM:
                         prev_vad = vad_listen
                         frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
                         now = time.monotonic()
+                        self.dialogue_event("listening", level=self.mic_rms)
                         self.overlay.trigger("heard", now); self.body.nudge(now, 2)
                         if guard:  # 仅真实打断播报才算交互；空闲杂音不重置打盹计时
                             self.affect.on_interrupt(now)
                         print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
                     continue
                 frames.append(frame)
+                if self.dialogue is not None and (now := time.monotonic()) >= next_meter:
+                    next_meter = now + 0.09
+                    self.dialogue_event("input", level=self.mic_rms)
                 silent = 0 if vad_listen.is_speech(frame) else silent + 1
                 if silent >= config.vad_silence_frames or len(frames) >= MAX_UTTERANCE_FRAMES:
                     break
             if stop_event.is_set() or not started or not frames:
                 continue
+            self.dialogue_event("recognizing")
             text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
+            self.dialogue_event("ready")
             if len(text) >= 2 and turn == self.turn_id:  # 过滤单字碎片
                 if is_echo(text, self._spoken_norm):
                     print(f"[STT] 丢弃回声文本：{text}", flush=True)
                 else:
                     print(f"[STT] 转写：{text}", flush=True)
+                    self.dialogue_event("transcript", text=text)
                     if not music.enabled:
                         heard = catalog_tag(text)
                         if heard:
@@ -171,19 +179,22 @@ class ReachyFSM:
         self.overlay.reset()
         for detector in self.vads:
             detector.reset()
-
+    def dialogue_event(self, phase: str, **data) -> None:
+        if self.dialogue is not None:
+            self.dialogue("dialogue", phase=phase, **data)
 
     def interrupt_turn(self, duplex, *, keep_unspoken: bool = False) -> None:
         if not keep_unspoken:
             self._unspoken.clear()
         self._interrupt.set(); duplex.clear_spk(); self.body.reset(); self._reset_cues()
+        self.dialogue_event("interrupted")
 
     def _on_speech_start(self) -> None:
         now = time.monotonic()
         self.overlay.trigger("speak", now); self.body.nudge(now, 4); self.affect.on_speech(now)
         self._unspoken.clear(); self.transition(State.SPEAKING); self._speech_guard = True
 
-    def _note_spoken(self, seg: str) -> None:  # 刚播内容(归一化)，供回声去重
+    def _note_spoken(self, seg: str) -> None:
         self._spoken_norm = (self._spoken_norm + norm_text(seg))[-256:]
     def _set_rms(self, value: float) -> None:
         self.current_rms = value

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct VoiceView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @State private var draft: [String: String?] = [:]
     @State private var fxParams: [String: Double] = [:]
     @State private var sayText = "你好，我是小瑞。"
@@ -34,14 +35,14 @@ struct VoiceView: View {
                         Task { await model.setFX(name) }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(name).font(.callout.weight(.medium))
-                            Text(model.session.fx == name ? "当前" : "点击试听")
-                                .font(.caption2).foregroundStyle(.secondary)
+                            Text(name).consoleFont(14, medium: true)
+                            Text(model.session.fx == name ? "当前" : "选择声线")
+                                .consoleFont(12).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                         .background(model.session.fx == name
-                                    ? AnyShapeStyle(.teal.opacity(0.18))
+                                    ? AnyShapeStyle(ConsolePalette(dark: scheme == .dark).accent.opacity(0.16))
                                     : AnyShapeStyle(.quaternary.opacity(0.35)),
                                     in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -53,7 +54,7 @@ struct VoiceView: View {
                 VStack(spacing: 2) {
                     ForEach(fxParams.keys.sorted(), id: \.self) { key in
                         HStack {
-                            Text(key).font(.caption.monospaced())
+                            Text(key).consoleFont(12)
                             Spacer()
                             Slider(value: Binding(
                                 get: { fxParams[key] ?? 0 },
@@ -63,7 +64,7 @@ struct VoiceView: View {
                             })
                             .frame(width: 170)
                             Text(String(format: "%.2f", fxParams[key] ?? 0))
-                                .font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                                .consoleFont(12).monospacedDigit().frame(width: 44, alignment: .trailing)
                         }
                     }
                 }
@@ -78,7 +79,7 @@ struct VoiceView: View {
                 Button("说一句") { Task { await model.say(sayText) } }
                     .disabled(!model.session.active || sayText.isEmpty)
                 if !model.session.active {
-                    Text("需要先开始互动").font(.caption).foregroundStyle(.secondary)
+                    Text("需要先开始互动").consoleFont(12).foregroundStyle(.secondary)
                 }
             }
         }
@@ -87,7 +88,7 @@ struct VoiceView: View {
     private var transcriptCard: some View {
         Card(title: "实时转写与回复") {
             if model.transcript.isEmpty {
-                Text("还没有转写内容。").font(.callout).foregroundStyle(.secondary)
+                Text("还没有转写内容。").consoleFont(14).foregroundStyle(.secondary)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {

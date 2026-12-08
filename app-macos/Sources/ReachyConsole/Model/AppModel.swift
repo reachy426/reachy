@@ -28,6 +28,19 @@ final class AppModel {
     var musicLine = ""
     var lastPatch: SettingsPatchResult?
     var connected = false
+    var dialogue = DialogueStageState()
+    var stageSpeechSuppressed = false
+    let demo = DialogueDemo()
+    let launchWithoutRobot = ProcessInfo.processInfo.arguments.contains("--demo")
+    var showMyTranscript = UserDefaults.standard.bool(forKey: "showMyTranscript") {
+        didSet {
+            store("showMyTranscript", showMyTranscript)
+            if !showMyTranscript {
+                dialogue.clearTranscript()
+                demo.hideTranscript()
+            }
+        }
+    }
     var selectedFX = "eve_cute"
 
     var client: BridgeClient?
@@ -49,7 +62,10 @@ final class AppModel {
     // MARK: - 启动与收尾
 
     func bootstrap() async {
-        guard process == nil else { return }
+        guard !launchWithoutRobot, process == nil else { return }
+        lastSeq = 0
+        stageSpeechSuppressed = false
+        dialogue = .init()
         busy = true
         defer { busy = false }
         errorText = ""
@@ -82,6 +98,8 @@ final class AppModel {
         if let client { _ = try? await client.post("/api/shutdown", as: EmptyReply.self) }
         process?.terminate()
         process = nil
+        client = nil
+        dialogue = .init()
         connected = false
     }
 
@@ -106,6 +124,7 @@ final class AppModel {
         guard let client else { return }
         if let snapshot = try? await client.get("/api/state", as: BridgeState.self) {
             state = snapshot
+            if session.active && snapshot.session?.active != true { dialogue = .init() }
             session = snapshot.session ?? .idle
             stage = snapshot.stage
             offline = snapshot.offline

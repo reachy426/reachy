@@ -173,7 +173,14 @@ class DuplexAudio:
             return
         if self.fx is not None:     # 说话微动包络取自调制前的原始 PCM，不受 fx 影响
             chunk = self.fx.process(chunk)
-        item = (chunk.astype(np.float32, copy=False), on_first_pcm)
+        await self._enqueue(chunk.astype(np.float32, copy=False), on_first_pcm)
+
+    async def write_boundary(self, callback: Callable[[], None]) -> None:
+        """零帧标记：回调消费前面的采样后才触发，不插入静音。"""
+        await self._enqueue(np.empty(0, dtype=np.float32), callback)
+
+    async def _enqueue(self, chunk: np.ndarray, callback: Callable[[], None] | None) -> None:
+        item = (chunk, callback)
         while True:
             try:
                 self._spk.put_nowait(item)

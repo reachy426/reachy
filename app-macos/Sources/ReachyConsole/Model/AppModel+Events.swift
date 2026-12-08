@@ -15,17 +15,20 @@ extension AppModel {
 
     func apply(_ event: ServerEvent) {
         guard event.seq > 0 else {
-            if event.data["state"]?.string == "disconnected" { stage = "reconnecting" }
+            if event.data["state"]?.string == "disconnected" {
+                dialogue = .init()
+                stage = "reconnecting"
+            }
             return
         }
-        guard event.seq != lastSeq else { return }
-        if event.seq != lastSeq + 1 { Task { await backfill() } }
-        lastSeq = max(lastSeq, event.seq)
+        guard event.seq > lastSeq else { return }
+        if lastSeq > 0 && event.seq != lastSeq + 1 { dialogue = .init() }
+        lastSeq = event.seq
         record(event)
     }
 
     private func record(_ event: ServerEvent) {
-        if event.type != "telemetry" {
+        if !["telemetry", "dialogue"].contains(event.type) {
             logs.append(event)
             if logs.count > 800 { logs.removeFirst(logs.count - 800) }
         }
@@ -33,12 +36,21 @@ extension AppModel {
         case "stage":
             if let value = event.data["stage"]?.string {
                 stage = value
+                if ["session_stopped", "homed", "closed", "error"].contains(value) {
+                    dialogue = .init()
+                }
                 stageTrail.append(value)
                 if stageTrail.count > 12 { stageTrail.removeFirst() }
             }
             if let message = event.data["message"]?.string { errorText = message }
         case "telemetry":
             applyTelemetry(event)
+        case "dialogue":
+            if event.replay != true, !stageSpeechSuppressed, let phase = event.data["phase"]?.string,
+               phase != "transcript" || showMyTranscript {
+                dialogue.apply(phase, text: event.data["text"]?.string,
+                               level: event.data["level"]?.double ?? 0)
+            }
         case "transcript":
             if let text = event.data["text"]?.string, !text.isEmpty {
                 transcript.append((event.data["role"]?.string ?? "user", text))
@@ -49,6 +61,7 @@ extension AppModel {
         case "lab":
             applyLab(event)
         case "error":
+            if event.data["where"]?.string == "session" { dialogue = .init() }
             if let message = event.data["message"]?.string { errorText = message }
         case "state":
             if let value = event.data["offline"]?.bool { offline = value }
@@ -91,15 +104,6 @@ extension AppModel {
         if lines.count > 400 { lines.removeFirst(lines.count - 400) }
         labLines[id] = lines
         Task { await refreshLabs() }
-    }
-
-    func backfill() async {
-        guard let client else { return }
-        guard let page = try? await client.get("/api/logs?since=\(max(0, lastSeq - 400))&limit=400",
-                                               as: LogsPage.self) else { return }
-        for event in page.events where event.seq > lastSeq {
-            apply(event)
-        }
     }
 
     /// 供界面筛选的日志子集。

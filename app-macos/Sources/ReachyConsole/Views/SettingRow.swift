@@ -11,11 +11,11 @@ struct SettingRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.label).font(.callout)
+                Text(item.label).consoleFont(14)
                 HStack(spacing: 6) {
-                    Text(item.env).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    Text(item.env).consoleFont(12).foregroundStyle(.secondary)
                     if item.restart != "hot" {
-                        Text(restartLabel).font(.caption2)
+                        Text(restartLabel).consoleFont(12)
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(.secondary.opacity(0.16), in: Capsule())
                     }
@@ -44,15 +44,15 @@ struct SettingRow: View {
                 Image(systemName: model.secrets[item.env] == nil ? "lock.open" : "lock.fill")
                     .foregroundStyle(model.secrets[item.env] == nil ? Color.secondary : Color.teal)
                 Text(model.secrets[item.env] == nil ? "未设置（钥匙串）" : "已存入钥匙串")
-                    .font(.caption)
+                    .consoleFont(12)
             }
         } else if item.type == "bool" {
-            Toggle("", isOn: Binding(
+            Toggle(item.label, isOn: Binding(
                 get: { value == "1" || value.lowercased() == "true" },
                 set: { draft[item.env] = $0 ? "1" : "0" }
             )).labelsHidden()
         } else if let choices = item.choices {
-            Picker("", selection: Binding(
+            Picker(item.label, selection: Binding(
                 get: { value },
                 set: { draft[item.env] = $0 }
             )) {
@@ -66,21 +66,21 @@ struct SettingRow: View {
                         set: { draft[item.env] = format($0) }
                     ), in: min...max, step: item.step ?? (item.type == "int" ? 1 : 0.01))
                 }
-                TextField("", text: Binding(
+                TextField(item.label, text: Binding(
                     get: { value },
                     set: { draft[item.env] = $0 }
-                ))
+                )).labelsHidden()
                 .frame(width: 64)
                 .textFieldStyle(.roundedBorder)
-                .font(.caption.monospacedDigit())
+                .consoleFont(12).monospacedDigit()
             }
         } else {
-            TextField("", text: Binding(
+            TextField(item.label, text: Binding(
                 get: { value },
                 set: { draft[item.env] = $0 }
-            ))
+            )).labelsHidden()
             .textFieldStyle(.roundedBorder)
-            .font(.caption)
+            .consoleFont(13)
         }
     }
 

@@ -99,6 +99,7 @@ nonisolated struct ServerEvent: Codable, Sendable, Identifiable {
     var t: Double
     var type: String
     var data: [String: JSONValue]
+    var replay: Bool? = nil
 
     var id: Int { seq }
 }

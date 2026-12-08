@@ -18,7 +18,7 @@ struct LogsView: View {
                 .pickerStyle(.segmented).frame(width: 260)
                 TextField("搜索日志", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
                 Toggle("跟随最新", isOn: $follow).toggleStyle(.checkbox)
-                Text("\(rows.count) 条").font(.caption).foregroundStyle(.secondary)
+                Text("\(rows.count) 条").consoleFont(12).foregroundStyle(.secondary)
                 Spacer()
                 Button("复制全部") {
                     NSPasteboard.general.clearContents()
@@ -33,7 +33,7 @@ struct LogsView: View {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(rows) { event in
                             Text(render(event))
-                                .font(.caption2.monospaced())
+                                .consoleFont(12).monospacedDigit()
                                 .foregroundStyle(color(event))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)

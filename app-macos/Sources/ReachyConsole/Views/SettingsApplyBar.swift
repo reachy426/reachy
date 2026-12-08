@@ -23,15 +23,15 @@ struct SettingsApplyBar: View {
         HStack(spacing: 10) {
             Text(changes.isEmpty ? "没有待应用的改动"
                                 : "待应用 \(changes.count) 项：\(changes.prefix(4).map(\.env).joined(separator: "、"))\(changes.count > 4 ? "…" : "")")
-                .font(.caption)
+                .consoleFont(12)
                 .foregroundStyle(changes.isEmpty ? .secondary : .primary)
             Spacer()
             if !restarts.isEmpty {
                 Text("需要重启：\(restarts.joined(separator: "、"))")
-                    .font(.caption2).foregroundStyle(.orange)
+                    .consoleFont(12).foregroundStyle(.orange)
             }
-            Toggle("写入 .env", isOn: $persist).toggleStyle(.checkbox).font(.caption)
-            Toggle("立即重启子系统", isOn: $restart).toggleStyle(.checkbox).font(.caption)
+            Toggle("写入 .env", isOn: $persist).toggleStyle(.checkbox).consoleFont(12)
+            Toggle("立即重启子系统", isOn: $restart).toggleStyle(.checkbox).consoleFont(12)
             Button("应用") {
                 Task {
                     let values = Dictionary(uniqueKeysWithValues: changes.map {

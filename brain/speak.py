@@ -19,6 +19,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                        on_tag: Callable[[str], None] | None = None,
                        on_visible: Callable[[], None] | None = None,
                        on_thinking: Callable[[], None] | None = None,
+                       on_playback: Callable[..., None] | None = None,
                        interrupt: asyncio.Event | None = None) -> None:
     q: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -74,6 +75,16 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
         pending = ""
         short_chars = 5  # 小于该长度的分句先拼给下一句，避免 2–4 字短句单独合成导致口音漂移
 
+        marked_write = getattr(duplex, "write_marked", None)
+        boundary = getattr(duplex, "write_boundary", None)
+        captions = on_playback is not None and marked_write is not None and boundary is not None
+
+        def played(phase: str, cue: str, level: float, action: str | None = None) -> None:
+            if active() and on_playback is not None:
+                on_playback(phase, text=cue, level=level)
+            if action is not None:
+                emit(action)
+
         async def play(plain: str, action: str | None) -> None:
             nonlocal first
             if not any(ch.isalnum() for ch in plain):
@@ -82,6 +93,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                 return
             if on_segment is not None:
                 on_segment(plain)
+            began = False
             async with aclosing(tts.stream(plain)) as chunks:
                 async for chunk in chunks:
                     if not active():
@@ -92,15 +104,21 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                         first = False
                         visible()
                         on_start()
-                    set_rms(rms(chunk))
-                    marked_write = getattr(duplex, "write_marked", None) if action and on_tag else None
-                    if marked_write is not None and action is not None:
+                    level = rms(chunk)
+                    set_rms(level)
+                    if captions and marked_write is not None:
+                        phase = "output" if began else "caption"
+                        await marked_write(chunk, partial(played, phase, plain if not began else "", level, action))
+                        began = True
+                    elif marked_write is not None and action and on_tag:
                         await marked_write(chunk, partial(emit, action))
                     else:
                         await duplex.write(chunk)
                         if action:
                             emit(action)
                     action = None
+            if began and active() and boundary is not None:
+                await boundary(partial(played, "ready", "", 0.0))
 
         while (seg := await q.get()) is not None and active():
             plain, action = tags.split(seg)
@@ -135,3 +153,5 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             task.cancel()
         await asyncio.gather(speaking, *workers, *guards, return_exceptions=True)
         set_rms(0.0)
+        if cancelled and on_playback is not None:
+            on_playback("interrupted")

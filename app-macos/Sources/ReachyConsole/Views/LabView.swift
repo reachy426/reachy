@@ -23,16 +23,16 @@ struct LabView: View {
     private var parametersCard: some View {
         Card(title: "常用参数", subtitle: "只对需要它的实验生效；路径请写绝对路径") {
             HStack(spacing: 10) {
-                Text("浸泡/视觉秒数").font(.caption)
+                Text("浸泡/视觉秒数").consoleFont(12)
                 TextField("60", value: $seconds, format: .number)
                     .frame(width: 70).textFieldStyle(.roundedBorder)
-                Text("录音 WAV").font(.caption)
+                Text("录音 WAV").consoleFont(12)
                 TextField("/path/clip_16k.wav", text: $audioPath)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 260)
-                Text("语料清单").font(.caption)
+                Text("语料清单").consoleFont(12)
                 TextField("/path/corpus.jsonl", text: $manifest)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                Text("鼓件引擎").font(.caption)
+                Text("鼓件引擎").consoleFont(12)
                 Picker("", selection: $engine) {
                     ForEach(["adtof", "v2", "legacy", "rt"], id: \.self) { Text($0).tag($0) }
                 }.labelsHidden().frame(width: 100)
@@ -54,10 +54,10 @@ struct LabView: View {
                     .disabled(!lab.running)
 
                 if let blocked = lab.blocked?.nonEmpty {
-                    Text(blocked).font(.caption).foregroundStyle(.orange)
+                    Text(blocked).consoleFont(12).foregroundStyle(.orange)
                 }
                 if lab.long {
-                    Label("长任务", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+                    Label("长任务", systemImage: "clock").consoleFont(12).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -65,7 +65,7 @@ struct LabView: View {
             if !lines.isEmpty {
                 ScrollView {
                     Text(lines.suffix(120).joined(separator: "\n"))
-                        .font(.caption2.monospaced())
+                        .consoleFont(12).monospacedDigit()
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)

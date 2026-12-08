@@ -3,16 +3,28 @@
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-APP="$ROOT/build/ReachyConsole.app"
+OUT="$HOME/Library/Application Support/Reachy Console/Build"
+APP="$OUT/ReachyConsole.app"
+LINK="$ROOT/build/ReachyConsole.app"
+mkdir -p "$OUT" "$ROOT/build"
+STAGING=$(mktemp -d "$OUT/.stage.XXXXXX")
+trap 'rm -rf "$STAGING"' EXIT
+BUNDLE="$STAGING/ReachyConsole.app"
 
 swift build -c release
+BIN_DIR=$(swift build -c release --show-bin-path)
+mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+cp -X "$BIN_DIR/ReachyConsole" "$BUNDLE/Contents/MacOS/ReachyConsole"
+cp -RX "$BIN_DIR/ReachyConsole_ReachyConsole.bundle" "$BUNDLE/Contents/Resources/"
+cp -X "$ROOT/Resources/Info.plist" "$BUNDLE/Contents/Info.plist"
+printf 'APPL????' > "$BUNDLE/Contents/PkgInfo"
 
+# Sign outside Documents, where File Provider can put Finder metadata back during signing.
+codesign --force --sign - "$BUNDLE"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$ROOT/.build/release/ReachyConsole" "$APP/Contents/MacOS/ReachyConsole"
-cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
-printf 'APPL????' > "$APP/Contents/PkgInfo"
-
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+mv "$BUNDLE" "$APP"
+codesign --verify --deep --strict "$APP"
+rm -rf "$LINK"
+ln -s "$APP" "$LINK"
 echo "已生成：$APP"
-echo "首次运行：open \"$APP\"（会向系统申请相机/麦克风权限）"
+echo "无真机体验：open -n \"$LINK\" --args --demo"

@@ -3,10 +3,14 @@ import Foundation
 /// 命令面：全部经 `call` 统一错误处理，成功后刷新一次状态。
 extension AppModel {
     func connect() async {
-        await call { try await $0.connect() }
+        if client == nil { await bootstrap() }
+        else { await call { try await $0.connect() } }
     }
 
     func startSession(mode: String? = nil) async {
+        guard !launchWithoutRobot else { return }
+        if demo.running { demo.stop() }
+        stageSpeechSuppressed = false
         let chosen = mode ?? lastMode
         lastMode = chosen
         await call { client in
@@ -17,10 +21,16 @@ extension AppModel {
     }
 
     func stopSession() async {
+        stageSpeechSuppressed = true
+        dialogue = .init()
         await call { try await $0.stop() }
     }
 
     func panic() async {
+        if demo.running { demo.stop() }
+        stageSpeechSuppressed = true
+        dialogue = .init()
+        guard !launchWithoutRobot, client != nil else { return }
         await call { try await $0.panic() }
     }
 

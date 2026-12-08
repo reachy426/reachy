@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MusicView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    private var accent: Color { ConsolePalette(dark: scheme == .dark).accent }
     @State private var draft: [String: String?] = [:]
     @State private var lockedPreset: String?
 
@@ -31,7 +33,7 @@ struct MusicView: View {
                 Text("律动部位：\(model.session.moveParts.joined(separator: "、") )")
                     .font(.caption).foregroundStyle(.secondary)
                 if let preset = lockedPreset {
-                    Text("手动锁定曲风：\(preset)").font(.caption).foregroundStyle(.teal)
+                    Text("手动锁定曲风：\(preset)").consoleFont(12, medium: true).foregroundStyle(accent)
                     Button("恢复自动") {
                         lockedPreset = nil
                         Task { await model.setMusic(enabled: model.session.music) }
@@ -61,14 +63,14 @@ struct MusicView: View {
                         }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(name).font(.callout.weight(.medium))
-                            Text(presetSummary(name)).font(.caption2)
+                            Text(name).consoleFont(14, medium: true)
+                            Text(presetSummary(name)).consoleFont(12)
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(9)
                         .background(lockedPreset == name
-                                    ? AnyShapeStyle(.teal.opacity(0.18))
+                                    ? AnyShapeStyle(accent.opacity(0.16))
                                     : AnyShapeStyle(.quaternary.opacity(0.32)),
                                     in: RoundedRectangle(cornerRadius: 10))
                     }

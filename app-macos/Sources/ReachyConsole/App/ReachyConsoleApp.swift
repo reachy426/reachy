@@ -10,12 +10,13 @@ struct ReachyConsoleApp: App {
         WindowGroup("Reachy 控制台") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 1040, minHeight: 700)
+                .frame(minWidth: 880, minHeight: 640)
                 .task {
                     delegate.model = model
                     await model.bootstrap()
                 }
         }
+        .defaultSize(width: 1120, height: 760)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .appTermination) {
