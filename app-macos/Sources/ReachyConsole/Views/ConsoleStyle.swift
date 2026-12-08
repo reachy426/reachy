@@ -8,7 +8,7 @@ enum ConsoleAssets {
 
 enum ConsoleType {
     private static let latin = ["LibreCaslonText-Regular", "LibreCaslonText-Bold"]
-    private static let chinese = ["LXGWWenKai-Regular", "LXGWWenKai-Medium"]
+    private static let chinese = ["Sarasa-UI-SC-Regular", "Sarasa-UI-SC-SemiBold"]
 
     static let bundled: Bool = {
         for (faces, ext) in [(latin, "otf"), (chinese, "ttf")] {
@@ -25,10 +25,10 @@ enum ConsoleType {
 
     private static let descriptors: [CTFontDescriptor] = zip(latin, chinese).map { latin, chinese in
         // Core Text shapes mixed-language runs and falls back to the system for emoji.
-        let kai = CTFontDescriptorCreateWithNameAndSize(chinese as CFString, 0)
+        let sarasa = CTFontDescriptorCreateWithNameAndSize(chinese as CFString, 0)
         return CTFontDescriptorCreateWithAttributes([
             kCTFontNameAttribute: latin,
-            kCTFontCascadeListAttribute: [kai],
+            kCTFontCascadeListAttribute: [sarasa],
         ] as CFDictionary)
     }
 
@@ -43,8 +43,6 @@ enum ConsolePalette {
     static let ink = Color(hex: 0xF7F4EE)
     static let muted = Color(hex: 0xD6CFC1)
     static let accent = Color(hex: 0xEAC988)
-    static let panel = Color.white.opacity(0.07)
-    static let rule = Color.white.opacity(0.13)
 }
 
 extension Color {
@@ -58,6 +56,23 @@ extension View {
     func consoleFont(_ size: CGFloat, medium: Bool = false,
                      relativeTo style: Font.TextStyle = .body) -> some View {
         modifier(ConsoleTypography(size: size, medium: medium, style: style))
+    }
+
+    func selectionBubble(_ selected: Bool) -> some View {
+        modifier(SelectionBubble(selected: selected))
+    }
+}
+
+private struct SelectionBubble: ViewModifier {
+    let selected: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), !reduceTransparency {
+            content.glassEffect(selected ? .regular.interactive() : .identity, in: Capsule())
+        } else {
+            content.background(selected ? Color(hex: 0x45454D) : .clear, in: Capsule())
+        }
     }
 }
 

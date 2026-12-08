@@ -58,7 +58,7 @@ struct DialogueStageTests {
             return CTFontCopyPostScriptName(used) as String
         }
         #expect(faces.contains(medium ? "LibreCaslonText-Bold" : "LibreCaslonText-Regular"))
-        #expect(faces.contains(medium ? "LXGWWenKai-Medium" : "LXGWWenKai-Regular"))
+        #expect(faces.contains(medium ? "Sarasa-UI-SC-SemiBold" : "Sarasa-UI-SC-Regular"))
         #expect(faces.contains("AppleColorEmoji"))
     }
 }

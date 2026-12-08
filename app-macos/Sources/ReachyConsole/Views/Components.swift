@@ -69,6 +69,22 @@ struct Card<Content: View>: View {
     }
 }
 
+struct ErrorBanner: View {
+    let message: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(message).consoleFont(14).textSelection(.enabled)
+            Spacer()
+            Button("关闭", action: dismiss).buttonStyle(.link)
+        }
+        .padding(12)
+        .background(.orange.opacity(0.12))
+    }
+}
+
 struct MetricGrid: View {
     let rows: [(String, String)]
 

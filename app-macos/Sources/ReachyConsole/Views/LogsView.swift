@@ -27,7 +27,6 @@ struct LogsView: View {
                 }
             }
             .padding(12)
-            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {

@@ -87,12 +87,18 @@ struct ConsoleSurface: View {
 private struct ConsoleSettings: View {
     @Environment(AppModel.self) private var model
     @Binding var selection: Panel
+    @FocusState private var focusedPanel: Panel?
     let close: () -> Void
 
+    private let groups: [(title: String, panels: [Panel])] = [
+        ("设备", [.overview, .vision]),
+        ("互动", [.voice, .motion, .music, .models]),
+        ("工具", [.lab, .logs, .settings]),
+    ]
+
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: 12) {
             rail
-            Rectangle().fill(ConsolePalette.rule).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(selection.rawValue)
@@ -101,9 +107,7 @@ private struct ConsoleSettings: View {
                     StatusBar()
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 18)
-                Rectangle().fill(ConsolePalette.rule).frame(height: 1)
-                    .padding(.horizontal, 16)
+                .padding(.bottom, 20)
                 if let error = model.errorText.nonEmpty {
                     ErrorBanner(message: error) { model.errorText = "" }
                 }
@@ -122,30 +126,48 @@ private struct ConsoleSettings: View {
                 .consoleFont(26, medium: true, relativeTo: .title2)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.leading, 12)
-            List(selection: $selection) {
-                section("设备", panels: [.overview, .vision])
-                section("互动", panels: [.voice, .motion, .music, .models])
-                section("工具", panels: [.lab, .logs, .settings])
+            ScrollView {
+                VStack(alignment: .leading, spacing: 15) {
+                    ForEach(groups.indices, id: \.self) { index in
+                        section(groups[index].title, panels: groups[index].panels)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .accessibilityLabel("设置分类")
+            .onMoveCommand { direction in
+                guard direction == .up || direction == .down, let focusedPanel else { return }
+                let ordered = groups.flatMap { $0.panels }
+                guard let index = ordered.firstIndex(of: focusedPanel) else { return }
+                let next = index + (direction == .up ? -1 : 1)
+                guard ordered.indices.contains(next) else { return }
+                selection = ordered[next]
+                self.focusedPanel = selection
+            }
         }
         .frame(width: 160)
         .padding(.trailing, 8)
     }
 
     private func section(_ title: String, panels: [Panel]) -> some View {
-        Section {
-            ForEach(panels) { panel in
-                Label(panel.rawValue, systemImage: panel.icon)
-                    .consoleFont(14, medium: selection == panel)
-                    .padding(.vertical, 4)
-                    .listRowSeparator(.hidden)
-                    .tag(panel)
-            }
-        } header: {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title).consoleFont(12).foregroundStyle(ConsolePalette.muted)
+                .padding(.leading, 8)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(panels) { panel in
+                Button { selection = panel } label: {
+                    Label(panel.rawValue, systemImage: panel.icon)
+                        .consoleFont(14, medium: selection == panel)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
+                        .contentShape(Capsule())
+                        .selectionBubble(selection == panel)
+                }
+                .buttonStyle(.plain)
+                .focused($focusedPanel, equals: panel)
+                .accessibilityAddTraits(selection == panel ? .isSelected : [])
+            }
         }
     }
 
@@ -161,22 +183,6 @@ private struct ConsoleSettings: View {
         case .logs: LogsView()
         case .settings: SettingsView()
         }
-    }
-}
-
-struct ErrorBanner: View {
-    let message: String
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(message).consoleFont(14).textSelection(.enabled)
-            Spacer()
-            Button("关闭", action: dismiss).buttonStyle(.link)
-        }
-        .padding(12)
-        .background(.orange.opacity(0.12))
     }
 }
 

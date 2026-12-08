@@ -40,16 +40,14 @@ struct VoiceView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .background(model.session.fx == name
-                                    ? AnyShapeStyle(ConsolePalette.accent.opacity(0.16))
-                                    : AnyShapeStyle(.quaternary.opacity(0.35)),
-                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Capsule())
+                        .selectionBubble(model.session.fx == name)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.session.fx == name ? .isSelected : [])
                 }
             }
             if !fxParams.isEmpty {
-                Divider().padding(.vertical, 4)
                 VStack(spacing: 2) {
                     ForEach(fxParams.keys.sorted(), id: \.self) { key in
                         HStack {
@@ -67,6 +65,7 @@ struct VoiceView: View {
                         }
                     }
                 }
+                .padding(.top, 8)
             }
         }
     }

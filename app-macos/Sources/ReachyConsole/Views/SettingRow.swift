@@ -23,7 +23,6 @@ struct SettingRow: View {
             control.frame(maxWidth: 260, alignment: .trailing)
         }
         .padding(.vertical, 7)
-        .overlay(alignment: .bottom) { Rectangle().fill(ConsolePalette.rule).frame(height: 1) }
     }
 
     private var restartLabel: String {

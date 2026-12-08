@@ -40,20 +40,46 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test func haloOrbitsAndBreathesIndependently() {
-        let bottom = VoiceHaloPose(seconds: 0, radius: 60)
-        let right = VoiceHaloPose(seconds: 2, radius: 60)
-        let top = VoiceHaloPose(seconds: 4, radius: 60)
-        let left = VoiceHaloPose(seconds: 6, radius: 60)
-        let fullOrbit = VoiceHaloPose(seconds: 8, radius: 60)
-        #expect(bottom.offset.height > 40 && top.offset.height < -40)
-        #expect(right.offset.width > 50 && left.offset.width < -50)
-        #expect(abs(fullOrbit.offset.height - bottom.offset.height) < 0.001)
-        #expect(abs(fullOrbit.offset.width - bottom.offset.width) < 0.001)
+    @Test func haloMorphsAndBreathesWithoutLoopingAtTheOrbitPeriod() throws {
+        let frames = (0...2400).map { HaloFlowFrame(seconds: Double($0) / 100, seed: 0.8) }
+        #expect(abs(frames[800].orbit - frames[0].orbit - 2 * .pi) < 0.001)
+        #expect(abs(frames[800].span - frames[0].span) > 0.12)
+        let widths = frames.map { $0.section(0.65, radius: 60).halfWidth }
+        #expect(try #require(widths.max()) - #require(widths.min()) > 8)
+        let first = frames[0]
+        #expect(first.section(0.65, radius: 60).halfWidth > 2 * first.section(0.10, radius: 60).halfWidth)
+        #expect(first.section(0, radius: 60).halfWidth == 0)
 
-        let dim = VoiceHaloPose(seconds: 2.3, radius: 60)
-        #expect(dim.opacity > 0.25 && dim.opacity < 0.35)
-        #expect(dim.scale < bottom.scale && top.opacity > dim.opacity)
+        let brightness = frames.map(\.brightness)
+        #expect(try #require(brightness.min()) > 0.17)
+        #expect(try #require(brightness.max()) > 0.79)
+        #expect(zip(brightness, brightness.dropFirst()).allSatisfy { abs($0 - $1) < 0.025 })
+        let peaks = brightness.indices.dropFirst().dropLast().filter {
+            brightness[$0] > brightness[$0 - 1] && brightness[$0] > brightness[$0 + 1] && brightness[$0] > 0.55
+        }
+        let periods = zip(peaks, peaks.dropFirst()).map { $1 - $0 }
+        #expect(try #require(periods.max()) - #require(periods.min()) > 35)
+    }
+
+    @Test @MainActor func haloFramesRenderThroughTheBreathingTrough() throws {
+        for (index, seconds) in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0].enumerated() {
+            let frame = HaloFlowFrame(seconds: seconds, seed: 0.8)
+            let view = ZStack {
+                ConsolePalette.smoke
+                HaloLight(frame: frame, radius: 62, tint: ConsolePalette.accent).opacity(frame.brightness * 0.8)
+                Circle().stroke(ConsolePalette.ink, lineWidth: 2).frame(width: 124, height: 124)
+            }
+            .frame(width: 290, height: 290)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let shoulder = frame.section(0.65, radius: 80).point(center: CGPoint(x: 145, y: 145))
+            let sample = try #require(bitmap.colorAt(x: Int(shoulder.x), y: Int(shoulder.y))?.usingColorSpace(.sRGB))
+            #expect(sample.redComponent > sample.blueComponent)
+            if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
+                let url = URL(fileURLWithPath: directory).appendingPathComponent("halo-flow-\(index).png")
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+            }
+        }
     }
 
     enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }

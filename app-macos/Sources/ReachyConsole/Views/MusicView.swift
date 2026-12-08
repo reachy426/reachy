@@ -28,7 +28,6 @@ struct MusicView: View {
                     get: { model.session.music },
                     set: { enabled in Task { await model.setMusic(enabled: enabled) } }
                 )).toggleStyle(.switch)
-                Divider().frame(height: 20)
                 Text("律动部位：\(model.session.moveParts.joined(separator: "、") )")
                     .font(.caption).foregroundStyle(.secondary)
                 if let preset = lockedPreset {
@@ -68,12 +67,11 @@ struct MusicView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(9)
-                        .background(lockedPreset == name
-                                    ? AnyShapeStyle(accent.opacity(0.16))
-                                    : AnyShapeStyle(.quaternary.opacity(0.32)),
-                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Capsule())
+                        .selectionBubble(lockedPreset == name)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(lockedPreset == name ? .isSelected : [])
                 }
             }
         }

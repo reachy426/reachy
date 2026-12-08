@@ -53,6 +53,5 @@ struct SettingsApplyBar: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(ConsolePalette.smoke.opacity(0.38))
-        .overlay(alignment: .top) { Rectangle().fill(ConsolePalette.rule).frame(height: 1) }
     }
 }

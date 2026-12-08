@@ -12,11 +12,13 @@ cd app-macos && swift run ReachyConsole --demo
 # 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
 # 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
 
-# 2. 打包成本机 App（ad-hoc 签名）
+# 2. 打包成本机 App（ad-hoc 签名；仅首次或更新代码后需要）
 cd app-macos && sh Scripts/bundle.sh
-open build/ReachyConsole.app
-# 从打包版进入无硬件体验（新实例）：
-open -n build/ReachyConsole.app --args --demo
+
+# 固定启动方式（任意目录可运行）：
+open "$HOME/Library/Application Support/Reachy Console/Build/ReachyConsole.app"
+# 想改用无硬件演示，先 ⌘Q 退出当前实例，再运行：
+open "$HOME/Library/Application Support/Reachy Console/Build/ReachyConsole.app" --args --demo
 
 # 3. 后端契约冒烟（CI 用，无需硬件）
 python scripts/gui_smoke.py
@@ -51,13 +53,14 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 ## 面板
 
 **对话舞台**默认打开。窗口模式仅显示原生交通灯和右上角设置按钮；全屏隐藏按钮，按 ⌘, 打开设置。
-启动时光带播放一次并收成圆环；待机时圆环静止。用户说话时环下透出雾蓝光晕，小瑞说话时为暖琥珀。
-「减少动态效果」跳过开场，并固定光晕亮度。
+启动时光带播放一次并收成圆环；待机时圆环静止。说话时光沿圆环流动，轮廓伸缩、明暗不等周期起伏；用户为雾蓝，小瑞为暖琥珀。
+「减少动态效果」跳过开场，并固定光晕位置、轮廓和亮度。
 舞台与设置共用烟灰玻璃背景：AppKit 模糊整个窗口后的内容，macOS 26+ 叠加原生 Liquid Glass。
 「减少透明度」改用不透明背景。
 你的转录默认关闭，启用后保留最近一句约四秒。小瑞字幕从 PCM 开始输出时出现，
 播完、插话、停止或断线即清除；历史仍在声音和设备概览。舞台支持「减少动态效果」。
-界面随包内置 Libre Caslon Text（英文）和霞鹜文楷（中文），均为 SIL OFL 1.1，无需联网。
+界面随包内置 Libre Caslon Text（英文）和 Sarasa UI SC（中文），均为 SIL OFL 1.1，无需联网。
+设置区用留白分组；分类和预设的选中态为玻璃胶囊（旧系统或「减少透明度」时为实色胶囊）。
 
 以下面板均在「展开设置」里：设备概览（对话开关/演示/阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
 动作（表情库/舞蹈库搜索播放、WALL·E 拟声）· 音乐（律动部位、12 套曲风锁定、鼓件引擎）·
