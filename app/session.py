@@ -93,10 +93,12 @@ class RobotSession:
                                       lost_seconds=config.vision_lost_seconds)
                        if config.vision_enabled else None)
         vision_tool.attach(self.vision)
-        from music.tap import start_source
+        source = self._factory.get("source")
+        if source is None:
+            from music.tap import start_source as source
 
-        fsm.capture, audio_mode = start_source(fsm.dsp, config.music_audio_source,
-                                               config.music_audio_device)
+        fsm.capture, audio_mode = source(fsm.dsp, config.music_audio_source,
+                                         config.music_audio_device)
         if audio_mode != "mic":
             from motion.audio_dsp import BLACKHOLE_BAND
 

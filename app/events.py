@@ -46,10 +46,10 @@ class EventBus:
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
-    def emit(self, kind: str, **data: Any) -> dict[str, Any]:
+    def emit(self, event_type: str, **data: Any) -> dict[str, Any]:
         with self._lock:
             self._seq += 1
-            event = {"seq": self._seq, "t": time.time(), "type": kind, "data": data}
+            event = {"seq": self._seq, "t": time.time(), "type": event_type, "data": data}
             self._history.append(event)
             subs = list(self._subs)
         loop = self._loop
@@ -119,6 +119,15 @@ class StdoutTee:
                     self._stream.flush()
                 except (OSError, ValueError):
                     self._stream = None
+
+    def isatty(self) -> bool:
+        """uvicorn/logging 会问；终端判定委托给原流。"""
+        stream = self._stream
+        return bool(stream is not None and getattr(stream, "isatty", lambda: False)())
+
+    @property
+    def encoding(self) -> str:
+        return getattr(self._stream, "encoding", "utf-8") or "utf-8"
 
     def _publish(self, line: str) -> None:
         text = redact(line.rstrip())
