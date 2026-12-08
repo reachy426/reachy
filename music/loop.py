@@ -65,9 +65,7 @@ class MusicRuntime:
                                      interval_fn=self._poll_interval,
                                      genre_lookup=genre_lookup)
         self.worker.start()
-        self.preset_name = "indie"
-        self._next_status = 0.0
-        self._next_beat = 0.0
+        self.preset_name, self._next_status, self._next_beat = "indie", 0.0, 0.0
         self.mic_music = False       # 无元数据时，麦克风稳定锁拍 ≥3s 后启用音乐态
         self._mic_since: float | None = None
         self._last_meta = ""
@@ -81,7 +79,7 @@ class MusicRuntime:
             debug.bus.set_calibrator(position)
 
     def _apply_template(self, preset: str) -> None:
-        """曲风变化时热切换 8 大混音母类模板（干扰切除 + 鼓件门限/死区）。"""
+        # 曲风变化时热切换 8 大混音母类模板（干扰切除 + 鼓件门限/死区）
         if self.dsp is None or preset == self._dsp_key:
             return
         self._dsp_key = preset
@@ -89,11 +87,11 @@ class MusicRuntime:
         print(f"[MIX] 混音模板={profile_for(preset).name} (预设={preset})", flush=True)
 
     def _beat_log(self, features, now: float) -> None:
-        """[BEAT] 四路鼓点触发与强度，150ms 节流，便于实机核对分离效果。"""
+        # [BEAT] 四路鼓点触发与强度，150ms 节流，便于实机核对分离效果
         if features is None or features.paused or now < self._next_beat:
             return
-        labels = (("kick", "kick"), ("tom", "tom"), ("snare", "snare"), ("hat", "hihat"))
-        hits = [(label, getattr(features, attr)) for attr, label in labels
+        hits = [(label, getattr(features, attr)) for attr, label in
+                (("kick", "kick"), ("tom", "tom"), ("snare", "snare"), ("hat", "hihat"))
                 if getattr(features, attr) >= BEAT_MIN]
         if not hits:
             return
@@ -128,7 +126,7 @@ class MusicRuntime:
 
     @staticmethod
     def _poll_interval(playback) -> float:
-        """暂停/停止时退避到 8s，播放中回到 3s。"""
+        # 暂停/停止时退避到 8s，播放中回到 3s
         if playback is None or not playback.is_playing:
             return config.metadata_paused_poll_sec
         return config.metadata_poll_sec
@@ -139,7 +137,7 @@ class MusicRuntime:
             print(f"[MUSIC] 播放器在播放（音量={volume if volume is not None else '未知'}%），"
                   "自动进入音乐模式", flush=True)
             music.enter(now)
-        elif decision.music_mode is False and music.enabled:
+        elif decision.music_mode is False and music.enabled and not music.manual:
             music.exit("播放器暂停" if decision.paused else "播放器停止")
 
     def tick(self, now: float, t: float, features, groove) -> tuple[tuple, float, str]:

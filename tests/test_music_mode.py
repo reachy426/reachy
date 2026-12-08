@@ -127,3 +127,58 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManualMusicModeTest(unittest.TestCase):
+    """GUI 手动开启：播放器暂停时不能被元数据自动撤回。"""
+
+    @staticmethod
+    def _runtime():
+        from music.loop import MusicRuntime
+
+        runtime = object.__new__(MusicRuntime)  # 跳过 worker/线程
+        runtime._dsp_key = ""
+        runtime.dsp = None
+        return runtime
+
+    @staticmethod
+    def _paused():
+        from types import SimpleNamespace
+
+        return SimpleNamespace(music_mode=False, paused=True, groove=False, preset="indie",
+                               track="Song", kind="track", pulse=0.0, arc=1.0)
+
+    def test_manual_enter_survives_paused_playback(self):
+        from brain.music import music as music_mode
+
+        runtime = self._runtime()
+        with contextlib.redirect_stdout(io.StringIO()):
+            music_mode.enter(manual=True)
+        self.assertTrue(music_mode.manual)
+        runtime._apply_mode(self._paused(), 1.0, _play(playing=False))
+        self.assertTrue(music_mode.enabled, "手动模式被暂停元数据误撤回")
+        music_mode.exit_by_user("测试清理")
+        self.assertFalse(music_mode.enabled or music_mode.manual)
+
+    def test_auto_enter_still_yields_to_pause(self):
+        from brain.music import music as music_mode
+
+        runtime = self._runtime()
+        with contextlib.redirect_stdout(io.StringIO()):
+            music_mode.enter()
+            runtime._apply_mode(self._paused(), 1.0, _play(playing=False))
+        self.assertFalse(music_mode.enabled)
+        self.assertFalse(music_mode.manual)
+
+    def test_gui_switch_marks_manual(self):
+        from app.session_control import SessionControl
+        from brain.music import music as music_mode
+
+        session = object.__new__(SessionControl)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = session.music(True)
+        self.assertTrue(result["enabled"])
+        self.assertTrue(music_mode.manual)
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.music(False)
+        self.assertFalse(music_mode.enabled)

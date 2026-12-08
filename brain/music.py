@@ -44,25 +44,27 @@ SET_MUSIC = {"type": "function", "function": {
 class MusicMode:
     def __init__(self, idle_exit_sec: float = 20.0) -> None:
         self.enabled = False
+        self.manual = False   # GUI/语音手动开启：不被“播放器暂停”自动撤回
         self.idle_exit_sec = max(1.0, idle_exit_sec)
         self.sound_floor = config.music_sound_floor
         self._last_sound = 0.0
 
-    def enter(self, now: float | None = None) -> None:
+    def enter(self, now: float | None = None, *, manual: bool = False) -> None:
         stamp = time.monotonic() if now is None else now
         if self.enabled:
+            self.manual = self.manual or manual
             return
         from music.director import director
 
         director.unblock()
-        self.enabled = True
+        self.enabled, self.manual = True, manual
         self._last_sound = stamp  # 开启即视为刚刚有声，避免切回 LISTENING 首帧秒退
         print("[MUSIC] 进入听歌模式：只跟节拍，不回应歌词", flush=True)
 
     def exit(self, reason: str) -> None:
         if not self.enabled:
             return
-        self.enabled = False
+        self.enabled, self.manual = False, False
         print(f"[MUSIC] 退出听歌模式（{reason}）", flush=True)
 
     def exit_by_user(self, reason: str) -> None:

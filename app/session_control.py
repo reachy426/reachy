@@ -9,7 +9,7 @@ import asyncio
 import time
 from typing import Any
 
-from config import move_parts
+from config import move_parts, output_volume
 
 HOME_DURATION = 1.5
 
@@ -130,12 +130,16 @@ class SessionControl:
         self.fx._export()
         return True
 
+    def update_output_volume(self) -> None:
+        if self.duplex is not None and hasattr(self.duplex, "output_volume"):
+            self.duplex.output_volume = output_volume()
+
     def music(self, enabled: bool, preset: str | None = None) -> dict[str, Any]:
         from brain.music import music as music_mode
         from music.director import director
 
         if enabled:
-            music_mode.enter()
+            music_mode.enter(manual=True)   # GUI 有明确意图：暂停时也不自动撤回
         else:
             music_mode.exit_by_user("GUI 关闭")
         if preset:
