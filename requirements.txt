@@ -7,6 +7,7 @@ pyobjc-framework-libdispatch==13.0
 onnxruntime>=1.17,<2
 sherpa-onnx>=1.10
 httpx[http2]>=0.28,<1
+packaging>=24,<27
 
 # 其余依赖已在运行时 venv 内（sounddevice / faster-whisper / openai /
 # mlx-audio 等），不在此重复锁定。

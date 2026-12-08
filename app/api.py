@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import Body, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import catalog
+from app import catalog, versions
 from app.actions import ActionError, apply_pose, sanitize_pose, validate_move
 from app.settings_store import patch
 from app.state import VERSION
@@ -53,6 +53,14 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.get("/api/state", dependencies=guard)
     async def state() -> dict[str, Any]:
         return runtime.snapshot()
+
+    @app.get("/api/versions", dependencies=guard)
+    async def installed_versions() -> dict[str, Any]:
+        return await versions.report(runtime)
+
+    @app.post("/api/versions/check", dependencies=guard)
+    async def check_versions() -> dict[str, Any]:
+        return await versions.report(runtime, check=True)
 
     @app.post("/api/session/connect", dependencies=guard)
     async def connect() -> dict[str, Any]:

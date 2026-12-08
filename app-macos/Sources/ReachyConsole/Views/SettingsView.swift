@@ -10,6 +10,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    VersionsView()
                     runtimeCard
                     secretsCard
                     if let patch = model.lastPatch, !patch.diff.isEmpty {

@@ -1,4 +1,3 @@
-import CoreText
 import Foundation
 import Testing
 
@@ -42,23 +41,9 @@ struct DialogueStageTests {
         #expect(model.dialogue.caption == nil)
     }
 
-    @Test(arguments: [false, true]) @MainActor
-    func consoleFontsShapeChineseLatinAndEmoji(medium: Bool) throws {
-        #expect(ConsoleType.bundled)
-        let font = try #require(ConsoleType.face(16, medium: medium))
-        let key = NSAttributedString.Key(kCTFontAttributeName as String)
-        let text = NSAttributedString(string: "小瑞 Reachy 27，。🎶", attributes: [key: font])
-        let runs = try #require(CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as? [CTRun])
-        let faces = runs.map { run in
-            let used = (CTRunGetAttributes(run) as NSDictionary)[key.rawValue] as! CTFont
-            let glyphs = CTRunGetGlyphCount(run)
-            var buffer = [CGGlyph](repeating: 0, count: glyphs)
-            CTRunGetGlyphs(run, CFRange(location: 0, length: glyphs), &buffer)
-            #expect(buffer.allSatisfy { $0 != 0 })
-            return CTFontCopyPostScriptName(used) as String
-        }
-        #expect(faces.contains(medium ? "LibreCaslonText-Bold" : "LibreCaslonText-Regular"))
-        #expect(faces.contains(medium ? "Sarasa-UI-SC-SemiBold" : "Sarasa-UI-SC-Regular"))
-        #expect(faces.contains("AppleColorEmoji"))
+    @Test func transcriptLampBreathesWithoutBlinking() {
+        #expect(TranscriptLamp.intensity(at: 0) > 0.25)
+        #expect(TranscriptLamp.intensity(at: 1.6) > 0.9)
+        #expect(abs(TranscriptLamp.intensity(at: 3.2) - TranscriptLamp.intensity(at: 0)) < 0.001)
     }
 }

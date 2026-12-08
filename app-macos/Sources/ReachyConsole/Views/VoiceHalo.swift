@@ -50,31 +50,24 @@ struct HaloLight: View {
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let hue = warm ? 0.092 + frame.tint * 0.052 : 0.55 + frame.tint * 0.074
-            let tint = Color(hue: hue, saturation: frame.saturation, brightness: 1)
-            let field = frame.diffusion(center: center, radius: radius)
-            let fog = 0.59 + 0.32 * frame.brightness
-            context.fill(Path(ellipseIn: field), with: .radialGradient(
-                Gradient(stops: [.init(color: tint.opacity(0.38 * fog), location: 0),
-                                 .init(color: tint.opacity(0.31 * fog), location: 0.44),
-                                 .init(color: tint.opacity(0.14 * fog), location: 0.80),
-                                 .init(color: .clear, location: 1)]),
-                center: CGPoint(x: field.midX, y: field.midY), startRadius: 0,
-                endRadius: min(field.width, field.height) / 2
-            ))
+            let hue = warm ? 0.091 + frame.tint * 0.04 : 0.55 + frame.tint * 0.044
+            let tint = Color(hue: hue, saturation: 0.63, brightness: 1)
 
-            let sections = (0...36).map { frame.section(Double($0) / 36, radius: radius) }
-            let light = frame.section(0.5 + 0.19 * tanh(frame.velocity), radius: radius).point(center: center)
-            let outside = sections.map { $0.point(center: center, edge: 1.29) }
-            let inside = sections.reversed().map { $0.point(center: center, edge: -1.29) }
-            let ribbon = Path { path in
-                path.addLines(outside + inside)
-                path.closeSubpath()
+            func fog(at point: CGPoint, extent: CGFloat, opacity: Double) {
+                let bounds = CGRect(x: point.x - extent, y: point.y - extent,
+                                    width: 2 * extent, height: 2 * extent)
+                let gradient = Gradient(stops: [.init(color: tint.opacity(opacity), location: 0),
+                                                .init(color: tint.opacity(opacity * 0.56), location: 0.69),
+                                                .init(color: .clear, location: 1)])
+                context.fill(Path(ellipseIn: bounds), with: .radialGradient(
+                    gradient, center: point, startRadius: 0, endRadius: extent))
             }
-            context.fill(ribbon, with: .radialGradient(
-                Gradient(colors: [tint.opacity(0.73 * frame.brightness), tint.opacity(0.35 * frame.brightness), .clear]),
-                center: light, startRadius: 0, endRadius: radius * 1.94
-            ))
+
+            fog(at: center, extent: radius * frame.spread, opacity: 0.43 * frame.brightness)
+            for cloud in frame.clouds {
+                fog(at: cloud.center(around: center, radius: radius), extent: radius * cloud.spread,
+                    opacity: cloud.opacity * frame.brightness)
+            }
         }
         .blur(radius: max(14, radius * 0.26))
     }

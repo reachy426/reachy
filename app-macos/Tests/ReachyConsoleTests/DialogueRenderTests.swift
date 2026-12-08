@@ -40,31 +40,22 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test func haloChangesDirectionAndNeverShrinksInsideTheRing() throws {
+    @Test func haloDriftsInTwoAxesWithoutJumpingAtTheSeam() {
         let motion = HaloMotion.preview
-        // Include knot boundaries and a wrap of the speed track.
-        let frames = (0...12_000).map { motion.frame(at: Double($0) / 100) }
-        #expect(frames[0].velocity > 0 && frames[240].velocity < 0)
-        #expect(zip(frames, frames.dropFirst()).allSatisfy { a, b in
-            abs((b.orbit - a.orbit) * 100 - a.velocity) < 0.025
-                && abs(a.brightness - b.brightness) < 0.025
-                && abs(a.tint - b.tint) < 0.025
-        })
-        let ring = CGRect(x: -60, y: -60, width: 120, height: 120)
-        #expect(frames.allSatisfy { $0.diffusion(center: .zero, radius: 60).contains(ring) })
-        for (channel, change) in [(\.span, 1.0), (\.width, 0.25), (\.spread, 0.3),
-                                  (\.distortion, 0.4), (\.tint, 1.0), (\.brightness, 0.4)] as [(KeyPath<HaloFlowFrame, Double>, Double)] {
-            let values = frames.map { $0[keyPath: channel] }
-            #expect(try #require(values.max()) - #require(values.min()) > change)
+        let frames = (0...6000).map { motion.frame(at: Double($0) / 50) }
+        #expect(frames.allSatisfy { $0.spread > 1.4 })
+        for cloud in 0..<3 {
+            let steps = zip(frames, frames.dropFirst()).map { a, b in
+                (b.clouds[cloud].x - a.clouds[cloud].x, b.clouds[cloud].y - a.clouds[cloud].y)
+            }
+            #expect(steps.allSatisfy { hypot($0.0, $0.1) < 0.12 })
+            #expect(steps.contains { $0.0 > 0.02 } && steps.contains { $0.0 < -0.02 })
+            #expect(steps.contains { $0.1 > 0.02 } && steps.contains { $0.1 < -0.02 })
         }
-        let peaks = frames.indices.dropFirst().dropLast().filter {
-            frames[$0].brightness > frames[$0 - 1].brightness && frames[$0].brightness > frames[$0 + 1].brightness
-        }
-        let periods = zip(peaks, peaks.dropFirst()).map { $1 - $0 }
-        #expect(try #require(periods.max()) - #require(periods.min()) > 35)
+        #expect(frames[100].clouds[0].x != frames[100].clouds[1].x)
     }
 
-    @Test @MainActor func haloFramesRenderThroughTheBreathingTrough() throws {
+    @Test @MainActor func haloFramesKeepWideSoftCoverage() throws {
         for (index, seconds) in stride(from: 0.0, through: 4.0, by: 0.5).enumerated() {
             let frame = HaloMotion.preview.frame(at: seconds)
             let view = ZStack {
@@ -143,7 +134,7 @@ struct DialogueRenderTests {
         let corner = try #require(rendered.colorAt(x: Int(width) - 24, y: Int(height) - 24)?.usingColorSpace(.sRGB))
         #expect(corner.alphaComponent == 1 && corner.redComponent < 0.20 && corner.blueComponent < 0.20)
         if fullScreen {
-            let sample = try #require(rendered.colorAt(x: Int(width * 0.55), y: Int(height * 0.556))?.usingColorSpace(.sRGB))
+            let sample = try #require(rendered.colorAt(x: Int(width * 0.50), y: Int(height * 0.52))?.usingColorSpace(.sRGB))
             if listening { #expect(sample.blueComponent - sample.redComponent > 0.02) }
             else if speaking { #expect(sample.redComponent - sample.blueComponent > 0.02) }
             else { #expect(max(sample.redComponent, sample.blueComponent) < 0.18) }

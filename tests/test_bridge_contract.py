@@ -45,6 +45,17 @@ class BridgeContractTest(unittest.TestCase):
         self.assertIn("session", state)
         self.assertTrue(state["fake"])
 
+    def test_versions_are_authenticated_and_demo_does_not_check_online(self) -> None:
+        self.assertEqual(self.client.get("/api/versions").status_code, 401)
+        self.assertEqual(self.client.post("/api/versions/check").status_code, 401)
+        report = self.client.get("/api/versions", headers=HEAD).json()
+        self.assertIsNone(report["daemon"])
+        self.assertEqual(report["firmware"], "not_exposed")
+        self.assertTrue(report["packages"])
+        checked = self.client.post("/api/versions/check", headers=HEAD).json()
+        self.assertIn(checked["mode"], ("demo", "offline"))
+        self.assertTrue(all(row["latest"] is None for row in checked["packages"]))
+
     def test_connect_is_idempotent(self) -> None:
         first = self.client.post("/api/session/connect", headers=HEAD).json()
         second = self.client.post("/api/session/connect", headers=HEAD).json()

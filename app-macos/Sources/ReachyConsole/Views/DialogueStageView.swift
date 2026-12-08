@@ -2,10 +2,12 @@ import SwiftUI
 
 struct DialogueStageView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var transcriptTime = Date.now
     let startupAt: Date?
 
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
+    private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var status: String {
         if model.demo.running { return "本机演示 · \(state.phase.label)" }
         if model.launchWithoutRobot || model.state?.fake == true { return "演示待机" }
@@ -28,6 +30,14 @@ struct DialogueStageView: View {
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 subtitles.padding(.top, proxy.size.height * 0.60)
+                ZStack {
+                    if heard != nil {
+                        TranscriptLamp(reduceMotion: reduceMotion, start: state.heardUntil?.addingTimeInterval(-4))
+                            .transition(.opacity)
+                    }
+                }
+                .position(x: center.x, y: proxy.size.height * 0.89)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: heard != nil)
             }
         }
         .accessibilityElement(children: .contain)
@@ -44,7 +54,7 @@ struct DialogueStageView: View {
 
     private var subtitles: some View {
         VStack(spacing: 8) {
-            if model.showMyTranscript, let heard = state.transcript(at: transcriptTime) {
+            if let heard {
                 Text("你：\(heard)").consoleFont(15).foregroundStyle(ConsolePalette.muted).lineLimit(2)
             }
             if let caption = state.caption {
@@ -57,5 +67,27 @@ struct DialogueStageView: View {
         .frame(maxWidth: 680)
         .padding(.horizontal, 28)
         .textSelection(.enabled)
+    }
+}
+
+struct TranscriptLamp: View {
+    let reduceMotion: Bool
+    let start: Date?
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
+            let seconds = start.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0
+            let strength = reduceMotion ? 0.67 : Self.intensity(at: seconds)
+            Capsule().fill(Color(hex: 0xA4DFE6))
+                .frame(width: 34, height: 2.5)
+                .shadow(color: Color(hex: 0x7BCCDB).opacity(0.72), radius: 8)
+                .opacity(strength)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    nonisolated static func intensity(at seconds: TimeInterval) -> Double {
+        0.28 + 0.64 * (1 - cos(2 * .pi * seconds / 3.2)) / 2
     }
 }
