@@ -22,9 +22,14 @@ struct OverviewView: View {
     private var stageCard: some View {
         Card(title: "对话舞台") {
             HStack(spacing: 12) {
-                Toggle("显示我的转录", isOn: Binding(get: { model.showMyTranscript },
-                                                     set: { model.showMyTranscript = $0 }))
-                    .toggleStyle(.switch).controlSize(.small)
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("显示我的转录", isOn: Binding(get: { model.showMyTranscript },
+                                                         set: { model.showMyTranscript = $0 }))
+                    Toggle("底部氛围光", isOn: Binding(get: { model.showTranscriptGlow },
+                                                      set: { model.showTranscriptGlow = $0 }))
+                        .help("仅在舞台显示你的转录时亮起")
+                }
+                .toggleStyle(.switch).controlSize(.small)
                 Spacer()
                 if model.demo.running {
                     Button("停止演示") { model.demo.stop() }

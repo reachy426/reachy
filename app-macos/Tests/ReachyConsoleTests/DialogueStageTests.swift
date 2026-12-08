@@ -20,10 +20,15 @@ struct DialogueStageTests {
         var stage = DialogueStageState()
         let start = Date(timeIntervalSince1970: 10)
         stage.apply("transcript", text: "你好", at: start)
-        #expect(stage.transcript(at: start.addingTimeInterval(3.99)) == "你好")
-        #expect(stage.transcript(at: start.addingTimeInterval(4)) == nil)
+        #expect(stage.heardAt == start)
+        #expect(stage.transcript(at: start.addingTimeInterval(2.49)) == "你好")
+        #expect(stage.transcript(at: start.addingTimeInterval(2.5)) == nil)
+
+        stage.apply("transcript", text: String(repeating: "请继续说。", count: 12), at: start)
+        #expect(stage.transcript(at: start.addingTimeInterval(5.99)) != nil)
+        #expect(stage.transcript(at: start.addingTimeInterval(6)) == nil)
         stage.apply("listening")
-        #expect(stage.transcript(at: start) == nil)
+        #expect(stage.transcript(at: start) == nil && stage.heardAt == nil)
     }
 
     @Test @MainActor func oldAndReplayedCaptionsCannotReopenStage() {
@@ -39,6 +44,16 @@ struct DialogueStageTests {
         model.apply(.init(seq: 4, t: 0, type: "dialogue", data: cue))
         model.apply(.init(seq: -1, t: 0, type: "socket", data: ["state": .string("disconnected")]))
         #expect(model.dialogue.caption == nil)
+    }
+
+    @Test func captionFadesAtSentenceEndButInterruptionDestroysPresentation() {
+        var stage = DialogueStageState()
+        let before = stage.presentationID
+        stage.apply("caption", text: "你好")
+        stage.apply("ready")
+        #expect(stage.presentationID == before && stage.caption == nil)
+        stage.apply("interrupted")
+        #expect(stage.presentationID != before && stage.caption == nil)
     }
 
     @Test func transcriptLampBreathesWithoutBlinking() {

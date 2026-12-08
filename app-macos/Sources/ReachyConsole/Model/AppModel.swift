@@ -32,6 +32,9 @@ final class AppModel {
     var stageSpeechSuppressed = false
     let demo = DialogueDemo()
     let launchWithoutRobot = ProcessInfo.processInfo.arguments.contains("--demo")
+    var showTranscriptGlow = UserDefaults.standard.object(forKey: "showTranscriptGlow") as? Bool ?? true {
+        didSet { store("showTranscriptGlow", showTranscriptGlow) }
+    }
     var showMyTranscript = UserDefaults.standard.bool(forKey: "showMyTranscript") {
         didSet {
             store("showMyTranscript", showMyTranscript)

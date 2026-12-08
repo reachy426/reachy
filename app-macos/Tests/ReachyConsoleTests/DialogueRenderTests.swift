@@ -148,6 +148,29 @@ struct DialogueRenderTests {
         }
     }
 
+    @Test @MainActor func transcriptLightReachesAcrossTheBottomAndFeathersUpward() throws {
+        let view = ZStack {
+            ConsolePalette.smoke
+            TranscriptLamp(reduceMotion: true, start: nil)
+                .frame(height: 220)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+        .frame(width: 880, height: 640)
+        let image = try #require(ImageRenderer(content: view).cgImage)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let top = try #require(bitmap.colorAt(x: 440, y: 400)?.usingColorSpace(.sRGB))
+        let center = try #require(bitmap.colorAt(x: 440, y: 630)?.usingColorSpace(.sRGB))
+        #expect(center.greenComponent > top.greenComponent + 0.10)
+        for x in [12, 120, 760, 868] {
+            let edge = try #require(bitmap.colorAt(x: x, y: 630)?.usingColorSpace(.sRGB))
+            #expect(edge.greenComponent > top.greenComponent + 0.045)
+        }
+        if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent("console-transcript-light.png")
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
+        }
+    }
+
     @MainActor private func hostedBitmap(for content: some View, width: CGFloat, height: CGFloat) -> NSBitmapImageRep? {
         let frame = CGRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)

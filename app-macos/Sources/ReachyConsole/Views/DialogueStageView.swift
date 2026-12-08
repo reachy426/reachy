@@ -8,6 +8,7 @@ struct DialogueStageView: View {
 
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
+    private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
     private var status: String {
         if model.demo.running { return "本机演示 · \(state.phase.label)" }
         if model.launchWithoutRobot || model.state?.fake == true { return "演示待机" }
@@ -23,6 +24,16 @@ struct DialogueStageView: View {
             let radius = StartupRibbon.radius(in: markSize)
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height * 0.43)
             ZStack(alignment: .top) {
+                ZStack {
+                    if showGlow {
+                        TranscriptLamp(reduceMotion: reduceMotion, start: state.heardAt)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height * 0.34)
+                .position(x: center.x, y: proxy.size.height * 0.83)
+                .animation(transitionTiming, value: showGlow)
+                .id(state.presentationID)
                 VoiceHalo(phase: state.phase, level: state.level, radius: radius)
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
@@ -30,14 +41,7 @@ struct DialogueStageView: View {
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 subtitles.padding(.top, proxy.size.height * 0.60)
-                ZStack {
-                    if heard != nil {
-                        TranscriptLamp(reduceMotion: reduceMotion, start: state.heardUntil?.addingTimeInterval(-4))
-                            .transition(.opacity)
-                    }
-                }
-                .position(x: center.x, y: proxy.size.height * 0.89)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: heard != nil)
+                    .id(state.presentationID)
             }
         }
         .accessibilityElement(children: .contain)
@@ -52,16 +56,33 @@ struct DialogueStageView: View {
         }
     }
 
+    private var transitionTiming: Animation { .easeOut(duration: reduceMotion ? 0.16 : 0.22) }
+
+    private var subtitleTransition: AnyTransition {
+        .asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)),
+                    removal: .opacity)
+    }
+
     private var subtitles: some View {
         VStack(spacing: 8) {
-            if let heard {
-                Text("你：\(heard)").consoleFont(15).foregroundStyle(ConsolePalette.muted).lineLimit(2)
+            ZStack {
+                if let heard {
+                    Text("你：\(heard)").consoleFont(10.5).foregroundStyle(ConsolePalette.muted).lineLimit(2)
+                        .id(heard)
+                        .transition(subtitleTransition)
+                }
             }
-            if let caption = state.caption {
-                Text(caption).consoleFont(29, medium: true, relativeTo: .title)
-                    .accessibilityLabel("小瑞说：\(caption)")
-                    .lineLimit(3).minimumScaleFactor(0.74)
+            .animation(transitionTiming, value: heard)
+            ZStack {
+                if let caption = state.caption {
+                    Text(caption).consoleFont(20.3, medium: true, relativeTo: .title)
+                        .accessibilityLabel("小瑞说：\(caption)")
+                        .lineLimit(3).minimumScaleFactor(0.74)
+                        .id(caption)
+                        .transition(subtitleTransition)
+                }
             }
+            .animation(transitionTiming, value: state.caption)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 680)
@@ -78,10 +99,16 @@ struct TranscriptLamp: View {
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
             let seconds = start.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0
             let strength = reduceMotion ? 0.67 : Self.intensity(at: seconds)
-            Capsule().fill(Color(hex: 0xA4DFE6))
-                .frame(width: 34, height: 2.5)
-                .shadow(color: Color(hex: 0x7BCCDB).opacity(0.72), radius: 8)
-                .opacity(strength)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: Color(hex: 0x478A91).opacity(0.08), location: 0.42),
+                .init(color: Color(hex: 0x65B6BF).opacity(0.23), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .overlay {
+                EllipticalGradient(colors: [Color(hex: 0x93D5D9).opacity(0.20), .clear],
+                                   center: .bottom, endRadiusFraction: 0.64)
+            }
+            .opacity(strength)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

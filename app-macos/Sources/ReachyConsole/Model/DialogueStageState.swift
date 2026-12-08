@@ -18,7 +18,10 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
     private(set) var phase: Phase = .ready
     private(set) var level: Double = 0
     private(set) var caption: String?
+    // A hard reset discards outgoing subtitle views, including an in-flight fade.
+    private(set) var presentationID = UUID()
     private(set) var heard: String?
+    private(set) var heardAt: Date?
     private(set) var heardUntil: Date?
 
     mutating func apply(_ event: String, text: String? = nil, level: Double = 0,
@@ -34,8 +37,12 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
             phase = .speaking
             caption = text
         case "transcript":
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             heard = text
-            heardUntil = time.addingTimeInterval(4)
+            heardAt = time
+            let count = text.lazy.filter { !$0.isWhitespace }.prefix(47).count
+            let duration = min(6, 2.5 + Double(max(0, count - 12)) * 0.1)
+            heardUntil = time.addingTimeInterval(duration)
             return
         case "ready": phase = .ready
         case "interrupted": self = .init()
@@ -49,6 +56,7 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
 
     mutating func clearTranscript() {
         heard = nil
+        heardAt = nil
         heardUntil = nil
     }
 
