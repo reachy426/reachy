@@ -7,7 +7,7 @@
 ## 快速开始
 
 ```bash
-# 1. 无硬件体验对话：启动后点「播放示例」，可选「显示我的转录」
+# 1. 无硬件体验：打开右上角设置 → 设备概览 → 播放本机演示，可选「显示我的转录」
 cd app-macos && swift run ReachyConsole --demo
 # 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
 # 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
@@ -50,11 +50,13 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 ## 面板
 
-**对话舞台**默认打开。你的转录默认关闭，启用后保留最近一句约四秒。小瑞字幕从 PCM 开始输出时出现，
+**对话舞台**默认打开。窗口模式仅显示原生交通灯和右上角设置按钮；全屏隐藏按钮，按 ⌘, 打开设置。
+舞台与设置共用暖黄玻璃背景（macOS 26+ Liquid Glass，macOS 15 使用模糊材质）。
+你的转录默认关闭，启用后保留最近一句约四秒。小瑞字幕从 PCM 开始输出时出现，
 播完、插话、停止或断线即清除；历史仍在声音和设备概览。舞台支持「减少动态效果」。
 界面使用随包的开源思源黑体（简中和拉丁；SIL OFL 1.1），无需联网加载字体。
 
-设备概览（阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
+以下面板均在「展开设置」里：设备概览（对话开关/演示/阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
 动作（表情库/舞蹈库搜索播放、WALL·E 拟声）· 音乐（律动部位、12 套曲风锁定、鼓件引擎）·
 模型（路由/离线开关/VLM）· 视觉（单帧抓拍、注视与手势）· 实验室（可运行、可取消）·
 日志（筛选/搜索/复制）· 设置（路径、串口、密钥、`.env` diff）。
@@ -63,7 +65,7 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 ```bash
 python scripts/check_file_size.py        # app/ 与 app-macos/ 单文件 ≤200 行
-swift test                               # 协议样例解码 + 事件归约（11 项）
+swift test                               # 协议解码、事件归约、舞台渲染
 python -m pytest tests/test_catalog.py tests/test_settings_store.py \
   tests/test_events.py tests/test_bridge_contract.py tests/test_session_lifecycle.py \
   tests/test_labs.py tests/test_bridge_fixtures.py -q

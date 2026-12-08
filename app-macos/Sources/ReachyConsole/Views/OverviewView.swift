@@ -2,16 +2,44 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
+    let openStage: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                connectionCard
-                interactionCard
-                telemetryCard
-                transcriptCard
+                stageCard
+                if !model.launchWithoutRobot {
+                    connectionCard
+                    interactionCard
+                    telemetryCard
+                    transcriptCard
+                }
             }
             .padding(16)
+        }
+    }
+
+    private var stageCard: some View {
+        Card(title: "对话舞台") {
+            HStack(spacing: 12) {
+                Toggle("显示我的转录", isOn: Binding(get: { model.showMyTranscript },
+                                                     set: { model.showMyTranscript = $0 }))
+                    .toggleStyle(.switch).controlSize(.small)
+                Spacer()
+                if model.demo.running {
+                    Button("停止演示") { model.demo.stop() }
+                } else {
+                    Button("播放本机演示") {
+                        model.demo.start()
+                        openStage()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.session.active)
+                }
+            }
+            if let message = model.demo.failure {
+                Label(message, systemImage: "exclamationmark.circle").consoleFont(12)
+            }
         }
     }
 
@@ -62,7 +90,10 @@ struct OverviewView: View {
                 .frame(maxWidth: 300)
 
                 Button(model.session.active ? "重启互动" : "开始互动") {
-                    Task { await model.startSession() }
+                    Task {
+                        await model.startSession()
+                        if model.session.active { openStage() }
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.connected && !model.session.active)

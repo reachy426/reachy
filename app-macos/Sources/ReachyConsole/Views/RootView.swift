@@ -1,7 +1,6 @@
 import SwiftUI
 
 enum Panel: String, CaseIterable, Identifiable {
-    case dialogue = "对话舞台"
     case overview = "设备概览"
     case voice = "声音"
     case motion = "动作"
@@ -15,7 +14,6 @@ enum Panel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .dialogue: "waveform.circle"
         case .overview: "dot.radiowaves.left.and.right"
         case .voice: "waveform"
         case .motion: "figure.dance"
@@ -30,40 +28,88 @@ enum Panel: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @State private var selection: Panel = .dialogue
-
-    private var palette: ConsolePalette { .init(dark: scheme == .dark) }
+    @State private var showSettings = false
+    @State private var fullScreen = false
+    @State private var selection: Panel = .overview
 
     var body: some View {
-        NavigationSplitView {
+        ConsoleSurface(showSettings: $showSettings, selection: $selection, fullScreen: fullScreen)
+            .background(FullScreenObserver(fullScreen: $fullScreen))
+            .focusedSceneValue(\.consoleSettings, $showSettings)
+    }
+}
+
+struct ConsoleSurface: View {
+    @Binding var showSettings: Bool
+    @Binding var selection: Panel
+    let fullScreen: Bool
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            ConsoleGlass()
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            if showSettings {
+                ConsoleSettings(selection: $selection) { showSettings = false }
+                    .onExitCommand { showSettings = false }
+            } else {
+                DialogueStageView()
+            }
+            if showSettings || !fullScreen {
+                Button {
+                    showSettings.toggle()
+                } label: {
+                    Image(systemName: showSettings ? "xmark" : "gearshape")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 36, height: 36)
+                        .background(.white.opacity(0.45), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showSettings ? "返回对话舞台" : "展开设置")
+                .help(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）")
+                .padding(.top, 8)
+                .padding(.trailing, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .light)
+        .font(ConsoleType.font(14))
+        .foregroundStyle(ConsolePalette.ink)
+        .tint(ConsolePalette.accent)
+    }
+}
+
+private struct ConsoleSettings: View {
+    @Environment(AppModel.self) private var model
+    @Binding var selection: Panel
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
             List(selection: $selection) {
-                Section("互动") { rows([.dialogue, .voice, .motion, .music]) }
-                Section("设备") { rows([.overview, .models, .vision]) }
+                Section("设备") { rows([.overview, .vision]) }
+                Section("互动") { rows([.voice, .motion, .music, .models]) }
                 Section("工具") { rows([.lab, .logs, .settings]) }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 148, ideal: 180)
-        } detail: {
-            if selection == .dialogue {
-                DialogueStageView()
-            } else {
-                VStack(spacing: 0) {
-                    StatusBar()
-                    Divider()
-                    if let error = model.errorText.nonEmpty {
-                        ErrorBanner(message: error) { model.errorText = "" }
-                    }
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollContentBackground(.hidden)
+            .frame(width: 174)
+            .accessibilityLabel("设置分类")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(selection.rawValue)
+                    .consoleFont(24, medium: true, relativeTo: .title)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 16)
+                StatusBar()
+                if let error = model.errorText.nonEmpty {
+                    ErrorBanner(message: error) { model.errorText = "" }
                 }
-                .foregroundStyle(palette.ink)
-                .background(palette.canvas)
-                .navigationTitle(selection.rawValue)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .font(ConsoleType.font(14))
-        .tint(palette.accent)
+        .padding(.top, 48)
     }
 
     private func rows(_ panels: [Panel]) -> some View {
@@ -76,8 +122,7 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         switch selection {
-        case .dialogue: DialogueStageView()
-        case .overview: OverviewView()
+        case .overview: OverviewView(openStage: close)
         case .voice: VoiceView()
         case .motion: MotionView()
         case .music: MusicView()

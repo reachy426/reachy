@@ -45,6 +45,6 @@ struct SettingsApplyBar: View {
             .disabled(changes.isEmpty)
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(.bar)
+        .background(ConsolePalette.panel)
     }
 }

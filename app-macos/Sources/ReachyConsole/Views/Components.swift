@@ -3,15 +3,15 @@ import SwiftUI
 /// 工作面板仅保留连接与急停；高频遥测放进设备概览。
 struct StatusBar: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    private var accent: Color { ConsolePalette(dark: scheme == .dark).accent }
+    private var accent: Color { ConsolePalette.accent }
 
     var body: some View {
         HStack(spacing: 14) {
             Circle()
                 .fill(model.connected ? accent : Color.secondary.opacity(0.4))
                 .frame(width: 8, height: 8)
-            Text(model.state?.fake == true ? "演示替身" : model.connected ? "Lite 已连接" : "Lite 未连接")
+            Text(model.launchWithoutRobot || model.demo.running ? "本机演示 · 不使用麦克风" :
+                 model.state?.fake == true ? "演示替身" : model.connected ? "Lite 已连接" : "Lite 未连接")
                 .consoleFont(12, medium: true)
             if let mode = model.session.mode {
                 Text(mode == "voice" ? "语音对话" : "桌面宠物")
@@ -37,16 +37,13 @@ struct StatusBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
     }
-
 }
 
 struct Card<Content: View>: View {
     let title: String
     var subtitle: String?
     @ViewBuilder var content: Content
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -59,7 +56,7 @@ struct Card<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ConsolePalette(dark: scheme == .dark).panel, in: RoundedRectangle(cornerRadius: 12))
+        .background(ConsolePalette.panel, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

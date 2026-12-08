@@ -2,7 +2,6 @@ import SwiftUI
 
 struct VoiceView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
     @State private var draft: [String: String?] = [:]
     @State private var fxParams: [String: Double] = [:]
     @State private var sayText = "你好，我是小瑞。"
@@ -42,7 +41,7 @@ struct VoiceView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                         .background(model.session.fx == name
-                                    ? AnyShapeStyle(ConsolePalette(dark: scheme == .dark).accent.opacity(0.16))
+                                    ? AnyShapeStyle(ConsolePalette.accent.opacity(0.16))
                                     : AnyShapeStyle(.quaternary.opacity(0.35)),
                                     in: RoundedRectangle(cornerRadius: 10))
                     }

@@ -2,8 +2,7 @@ import SwiftUI
 
 struct MusicView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    private var accent: Color { ConsolePalette(dark: scheme == .dark).accent }
+    private var accent: Color { ConsolePalette.accent }
     @State private var draft: [String: String?] = [:]
     @State private var lockedPreset: String?
 

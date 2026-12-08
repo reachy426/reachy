@@ -17,8 +17,10 @@ struct ReachyConsoleApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 760)
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         .commands {
+            ConsoleSettingsCommand()
             CommandGroup(replacing: .appTermination) {
                 Button("退出 Reachy 控制台") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
@@ -32,6 +34,18 @@ struct ReachyConsoleApp: App {
                 Button("急停并归位") { Task { await model.panic() } }
                     .keyboardShortcut(".", modifiers: [.command])
             }
+        }
+    }
+}
+
+private struct ConsoleSettingsCommand: Commands {
+    @FocusedValue(\.consoleSettings) private var showSettings
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("设置…") { showSettings?.wrappedValue.toggle() }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(showSettings == nil)
         }
     }
 }
