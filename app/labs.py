@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.events import EventBus, redact
+from app.finish_task import finish
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
@@ -94,11 +95,13 @@ class LabRunner:
         self.bus = bus
         self._procs: dict[str, asyncio.subprocess.Process] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self._starting: dict[str, asyncio.Future[None]] = {}
+        self._closed = False
 
     def catalog(self, offline: bool) -> list[dict[str, Any]]:
         rows = []
         for key, spec in LABS.items():
-            running = key in self._procs and self._procs[key].returncode is None
+            running = key in self._starting or key in self._tasks
             rows.append({"id": key, "title": spec["title"], "desc": spec["desc"],
                          "long": spec["long"], "running": running,
                          "needsNetwork": key in ("vlm_probe",)})
@@ -119,9 +122,19 @@ class LabRunner:
     async def run(self, lab_id: str, params: dict[str, Any], offline: bool) -> dict[str, Any]:
         if (reason := self.blocked(lab_id, params, offline)):
             raise ValueError(reason)
-        if lab_id in self._procs and self._procs[lab_id].returncode is None:
+        if self._closed:
+            raise ValueError("后端正在退出")
+        if lab_id in self._starting or lab_id in self._tasks:
             raise ValueError("该实验已在运行")
         argv = LABS[lab_id]["argv"](params)
+        started = self._starting[lab_id] = asyncio.get_running_loop().create_future()
+        try:
+            return await finish(self._spawn(lab_id, argv))
+        finally:
+            self._starting.pop(lab_id)
+            started.set_result(None)
+
+    async def _spawn(self, lab_id: str, argv: list[str]) -> dict[str, Any]:
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(ROOT), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -133,29 +146,45 @@ class LabRunner:
 
     async def _pump(self, lab_id: str, proc: asyncio.subprocess.Process) -> None:
         assert proc.stdout is not None
-        while line := await proc.stdout.readline():
+        while True:
+            try:
+                line = await proc.stdout.readline()
+            except ValueError:  # StreamReader drops the oversized line.
+                continue
+            if not line:
+                break
             self.bus.emit("lab", event="line", id=lab_id, line=redact(line.decode(errors="ignore").rstrip()))
         code = await proc.wait()
         self._procs.pop(lab_id, None)
+        self._tasks.pop(lab_id, None)
         self.bus.emit("lab", event="exit", id=lab_id, code=code,
                       ok=code == 0, artifact="bench_out/")
 
     async def cancel(self, lab_id: str) -> bool:
+        if started := self._starting.get(lab_id):
+            await asyncio.shield(started)
         proc = self._procs.get(lab_id)
         if proc is None or proc.returncode is not None:
             return False
-        proc.terminate()
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return False
+        self.bus.emit("lab", event="cancelled", id=lab_id)
         try:
             await asyncio.wait_for(proc.wait(), timeout=5)
         except TimeoutError:
-            proc.kill()
-        self.bus.emit("lab", event="cancelled", id=lab_id)
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
         return True
 
     async def stop_all(self) -> None:
-        for lab_id in list(self._procs):
-            await self.cancel(lab_id)
-        for task in self._tasks.values():
+        self._closed = True
+        await asyncio.gather(*(self.cancel(lab_id) for lab_id in self._starting.keys() | self._procs.keys()))
+        tasks = tuple(self._tasks.values())
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+        self._procs.clear()

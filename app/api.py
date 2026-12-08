@@ -11,7 +11,7 @@ from fastapi import Body, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 
 from app import catalog, monitor, versions
-from app.actions import ActionError, apply_pose, sanitize_pose, validate_move
+from app.actions import ActionError, validate_move
 from app.session_launch import SessionStartError
 from app.settings_store import patch
 from app.state import VERSION
@@ -76,7 +76,8 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
         return await runtime.stop_session()
     @app.post("/api/panic", dependencies=guard)
     async def panic() -> dict[str, Any]:
-        return await runtime.panic()
+        await runtime.stop_session()
+        return {"ok": True}
     @app.get("/api/catalog/settings", dependencies=guard)
     async def settings() -> dict[str, Any]:
         return catalog.settings_catalog()
@@ -147,16 +148,11 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.post("/api/actions/pose", dependencies=guard)
     async def pose(payload: Payload) -> dict[str, Any]:
-        if runtime.mini is None:
-            raise ApiError("尚未连接真机", "not_connected", 409)
-        if runtime.session is not None and runtime.session.active:
-            raise ApiError("会话运行中不允许手动姿态，请先停止互动", "busy", 409)
-        sanitize_pose(payload)  # 先校验，越界值直接拒绝
-        return {"ok": True, "pose": await apply_pose(runtime.mini, payload)}
+        return {"ok": True, "pose": await runtime.set_pose(payload)}
 
     @app.get("/api/devices", dependencies=guard)
     async def devices() -> dict[str, Any]:
-        return runtime.devices()
+        return await asyncio.to_thread(monitor.devices, runtime)
     @app.post("/api/vision/snapshot", dependencies=guard)
     async def snapshot() -> dict[str, Any]:
         from config import config

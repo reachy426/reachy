@@ -23,8 +23,12 @@ class SessionLaunch:
         self._task: asyncio.Task | None = None
         self._report_error = report_error
 
+    @property
+    def pending(self) -> bool:
+        return self._task is not None and not self._task.done()
+
     def start(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...] = ()) -> None:
-        if self._task is not None and not self._task.done():
+        if self.pending:
             raise SessionStartError("互动正在启动，请等就绪或先停止", "session_starting", 409)
         try:
             session.preflight(mode)
