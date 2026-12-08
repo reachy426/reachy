@@ -41,6 +41,7 @@ struct AppearanceView: View {
                             .monospacedDigit()
                     }
                     Toggle(locale.ui("Glitch 撕裂效果"), isOn: $model.preferences.glitch).toggleStyle(.switch)
+                    Toggle(locale.ui("CRT 显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
                     ReachyMark(phase: .speaking, level: 0.6, startupAt: nil)
                         .frame(height: 108)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
@@ -108,6 +109,11 @@ extension ConsolePreferences.Mark {
         case .echo: "双环回声"
         case .wave: "水平声线"
         case .dots: "双点脉冲"
+        case .ribbon: "柔带"
+        case .ink: "墨环"
+        case .orbit: "光轨"
+        case .prism: "折面"
+        case .lattice: "干涉格"
         }
     }
 }

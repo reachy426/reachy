@@ -28,15 +28,15 @@ STATUS_SEC = STATUS_INTERVAL
 _EMPTY = Features(0, 0.0, 0.0, 1.0, True)
 
 
-async def _speak_canned(fsm, text: str) -> None:
+async def _speak_canned(fsm, text: str, stop_event: asyncio.Event) -> None:
     """主动问候的固定短句：直接走 TTS 播放，不经过 LLM。"""
     tts, duplex = getattr(fsm, "_tts", None), getattr(fsm, "_duplex", None)
     if tts is None or duplex is None:
         return
+    from brain.turn import speak_fixed
+
     try:
-        async for chunk in tts.stream(text):
-            await duplex.write(chunk)
-        duplex.drain()
+        await speak_fixed(fsm, text, tts, duplex, stop_event)
     except Exception as exc:  # noqa: BLE001 — 问候失败只记录，不影响主循环
         print(f"[PROACTIVE] 语音问候失败({type(exc).__name__})，仅做动作", flush=True)
 
@@ -59,6 +59,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,
                       config.proactive_cooldown_sec)
     t0 = last = time.monotonic()
+    canned: asyncio.Task | None = None
 
     try:
       while not stop_event.is_set():
@@ -128,8 +129,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         if greeting:
             print("[PROACTIVE] 触发欢迎", flush=True)
             fsm.affect.on_speech(now); fsm.overlay.trigger("perk", now)
-            if config.proactive_speak:
-                asyncio.create_task(_speak_canned(fsm, greeting))
+            if config.proactive_speak and (canned is None or canned.done()):
+                canned = asyncio.create_task(_speak_canned(fsm, greeting, stop_event))
         life_moves(fsm, now, face=face, idle=idle, music_on=music_on)
         moves = getattr(fsm, "moves", None)
         clip = None
@@ -159,4 +160,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
         await asyncio.sleep(fsm.mixer.period)
     finally:
+        if canned is not None and not canned.done():
+            canned.cancel()
+            await asyncio.gather(canned, return_exceptions=True)
         engine.close()

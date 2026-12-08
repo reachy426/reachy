@@ -3,11 +3,9 @@ import asyncio
 import time
 from enum import Enum, auto
 
-import numpy as np
-
-from brain.hallucination import is_echo, norm_text
+from brain.facts import FactQueries
+from brain.hallucination import norm_text
 from brain.music import music
-from brain.music_intent import handle as handle_music
 from brain.unspoken import Unspoken
 from config import config
 from motion.affect import Affect
@@ -16,7 +14,7 @@ from motion.dsp_factory import BLACKHOLE_BAND, LOW_BAND, make_dsp
 from motion.gaze import GazeController
 from motion.idle import IdleAnimation
 from motion.mixer import MotionMixer
-from motion.player import MovePlayer, catalog_tag
+from motion.player import MovePlayer
 from motion.talking import BodyCue, GestureOverlay, HeadLimiter, TalkingAnimation
 from motion.think import ThinkLayer
 from robot.vision import FaceTracker
@@ -35,9 +33,11 @@ class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
         self.state = State.IDLE
-        self.current_rms = 0.0
+        self.current_rms = self.mic_rms = 0.0
         self.turn_id = 0
         self.dialogue = None
+        self.facts = FactQueries()
+        self.voice_output = asyncio.Lock()
         self._speech_guard = False
         self._guard_until = 0.0
         self._spoken_norm = ""
@@ -87,75 +87,10 @@ class ReachyFSM:
             print("[GESTURE] 触发 thumbs_up → 正向反馈+点头", flush=True)
             self.affect.on_tag("agree", now); self.overlay.trigger("nod", now)
     async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
-        self.vads, self._duplex = (vad_listen, vad_speak), duplex
-        prev_vad = None
-        while not stop_event.is_set():
-            if self.state is State.DANCING:
-                prev_vad = None
-                await asyncio.sleep(0.1)
-                continue
-            frames, preroll, started, run, silent, turn = [], [], False, 0, 0, self.turn_id
-            next_meter = 0.0
-            while not stop_event.is_set() and self.state is not State.DANCING:
-                frame = await duplex.read(timeout=0.5)
-                if frame is None:
-                    continue
-                self.mic_rms = float(np.sqrt(np.mean(np.square(frame))))
-                if self.capture is None:
-                    self.dsp.feed(frame, time.monotonic())
-                preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
-                guard = not started and (self._speech_guard or time.monotonic() < self._guard_until or duplex.is_playing)
-                if guard:
-                    self._voice_until = time.monotonic() + 0.5  # 播报本身也算人声
-                vad, need = (vad_speak, SPEAK_START_FRAMES) if guard else (vad_listen, START_FRAMES)
-                if vad is not prev_vad:
-                    vad.reset(); prev_vad, run = vad, 0
-                if not started:
-                    loud = self.mic_rms >= config.vad_min_rms
-                    run = run + 1 if vad.is_speech(frame) and loud else 0
-                    if run >= need:
-                        started = True
-                        self.turn_id = turn = self.turn_id + 1
-                        self.interrupt_turn(duplex, keep_unspoken=not guard and self.state is not State.SPEAKING)
-                        prev_vad = vad_listen
-                        frames = preroll if guard else preroll[-PRE_ROLL_FRAMES:]
-                        now = time.monotonic()
-                        self.dialogue_event("listening", level=self.mic_rms)
-                        self.overlay.trigger("heard", now); self.body.nudge(now, 2)
-                        if guard:  # 仅真实打断播报才算交互；空闲杂音不重置打盹计时
-                            self.affect.on_interrupt(now)
-                        print(f"[VAD] {'打断' if guard else '开口'}，turn={turn}，开始录音", flush=True)
-                    continue
-                frames.append(frame)
-                if self.dialogue is not None and (now := time.monotonic()) >= next_meter:
-                    next_meter = now + 0.09
-                    self.dialogue_event("input", level=self.mic_rms)
-                silent = 0 if vad_listen.is_speech(frame) else silent + 1
-                if silent >= config.vad_silence_frames or len(frames) >= MAX_UTTERANCE_FRAMES:
-                    break
-            if stop_event.is_set() or not started or not frames:
-                continue
-            self.dialogue_event("recognizing")
-            text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
-            self.dialogue_event("ready")
-            if len(text) >= 2 and turn == self.turn_id:  # 过滤单字碎片
-                if is_echo(text, self._spoken_norm):
-                    print(f"[STT] 丢弃回声文本：{text}", flush=True)
-                else:
-                    print(f"[STT] 转写：{text}", flush=True)
-                    self.dialogue_event("transcript", text=text)
-                    if not music.enabled:
-                        heard = catalog_tag(text)
-                        if heard:
-                            self.moves.request(*heard)
-                        else:
-                            self.moves.request_heard(getattr(stt, "last_emotion", None))
-                    if not music.enabled and music.enter_phrase(text):  # 本地直通兜底
-                        print("[MUSIC] 本地直通：进入听歌模式", flush=True); music.enter(); continue
-                    if handle_music(self, text):
-                        continue
-                    self.affect.on_speech(time.monotonic())  # 仅有效文本唤醒/重置打盹
-                    self.transcripts.put_nowait((turn, self._unspoken.append(text, time.monotonic())))
+        from brain.listen import listen
+
+        await listen(self, duplex, vad_listen, vad_speak, stt, stop_event)
+
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         self._tts = tts  # 供主动问候播放固定短句（不经过 LLM）
         while not stop_event.is_set():
@@ -173,7 +108,8 @@ class ReachyFSM:
     async def _generate_and_speak(self, turn, text, llm, tts, duplex, stop_event) -> None:
         from brain.turn import generate_and_speak
 
-        await generate_and_speak(self, turn, text, llm, tts, duplex, stop_event)
+        async with self.voice_output:
+            await generate_and_speak(self, turn, text, llm, tts, duplex, stop_event)
 
     def _reset_cues(self) -> None:
         self.overlay.reset()

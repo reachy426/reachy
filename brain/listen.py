@@ -1,0 +1,116 @@
+"""Capture speculative barge-in without cutting the current speaker."""
+
+import asyncio
+import time
+
+import numpy as np
+
+from brain.hallucination import is_echo
+from brain.music import music
+from brain.music_intent import handle as handle_music
+from brain.prosody import VoiceMeter
+from config import config
+from motion.player import catalog_tag
+from robot.audio import rms
+
+
+async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
+    from brain.runtime import (
+        MAX_UTTERANCE_FRAMES,
+        PRE_ROLL_FRAMES,
+        SPEAK_START_FRAMES,
+        START_FRAMES,
+        State,
+    )
+
+    fsm.vads, fsm._duplex = (vad_listen, vad_speak), duplex
+    prev_vad = None
+    meter = VoiceMeter()
+
+    def begin(level: float, *, guarded: bool) -> int:
+        fsm.turn_id += 1
+        fsm.interrupt_turn(duplex, keep_unspoken=not guarded and fsm.state is not State.SPEAKING)
+        fsm.dialogue_event("listening", level=level)
+        now = time.monotonic()
+        fsm.overlay.trigger("heard", now)
+        fsm.body.nudge(now, 2)
+        if guarded:
+            fsm.affect.on_interrupt(now)
+        return fsm.turn_id
+
+    while not stop_event.is_set():
+        if fsm.state is State.DANCING:
+            prev_vad = None
+            await asyncio.sleep(0.1)
+            continue
+        frames, preroll = [], []
+        guarded = False
+        run = silent = 0
+        turn, next_meter = fsm.turn_id, 0.0
+        while not stop_event.is_set() and fsm.state is not State.DANCING:
+            frame = await duplex.read(timeout=0.5)
+            if frame is None:
+                continue
+            fsm.mic_rms = rms(frame)
+            if fsm.capture is None:
+                fsm.dsp.feed(frame, time.monotonic())
+            if not frames:
+                preroll = (preroll + [frame])[-(PRE_ROLL_FRAMES + SPEAK_START_FRAMES):]
+                guarded = fsm._speech_guard or time.monotonic() < fsm._guard_until or duplex.is_playing
+                if guarded:
+                    fsm._voice_until = time.monotonic() + 0.5
+                vad, need = (vad_speak, SPEAK_START_FRAMES) if guarded else (vad_listen, START_FRAMES)
+                if vad is not prev_vad:
+                    vad.reset()
+                    prev_vad, run = vad, 0
+                loud = fsm.mic_rms >= config.vad_min_rms
+                run = run + 1 if vad.is_speech(frame) and loud else 0
+                if run >= need:
+                    turn = fsm.turn_id if guarded else begin(fsm.mic_rms, guarded=False)
+                    vad_listen.reset()
+                    prev_vad = vad_listen
+                    meter.level = 0.0
+                    frames = preroll if guarded else preroll[-PRE_ROLL_FRAMES:]
+                continue
+            frames.append(frame)
+            if not guarded and fsm.dialogue is not None and (now := time.monotonic()) >= next_meter:
+                level = fsm.mic_rms
+                fsm.dialogue_event("input", level=level, **meter.features(np.concatenate(frames[-2:]), level))
+                next_meter = now + 0.075
+            silent = 0 if vad_listen.is_speech(frame) else silent + 1
+            if silent >= config.vad_silence_frames or len(frames) >= MAX_UTTERANCE_FRAMES:
+                break
+        if stop_event.is_set() or not frames:
+            continue
+        if not guarded:
+            fsm.dialogue_event("recognizing")
+        text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
+        if stop_event.is_set() or turn != fsm.turn_id or fsm.state is State.DANCING:
+            continue
+        if not guarded:
+            fsm.dialogue_event("ready")
+        if len(text) < 2:
+            continue
+        if is_echo(text, fsm._spoken_norm):
+            print("[STT] 丢弃回声文本", flush=True)
+            continue
+        if guarded:
+            turn = begin(fsm.mic_rms, guarded=True)
+            fsm.dialogue_event("recognizing")
+            fsm.dialogue_event("ready")
+            print(f"[VAD] 已确认插话，turn={turn}", flush=True)
+        print(f"[STT] 转写：{text}", flush=True)
+        fsm.dialogue_event("transcript", text=text)
+        if not music.enabled:
+            if heard := catalog_tag(text):
+                fsm.moves.request(*heard)
+            else:
+                fsm.moves.request_heard(getattr(stt, "last_emotion", None))
+            if music.enter_phrase(text):
+                print("[MUSIC] 本地直通：进入听歌模式", flush=True)
+                music.enter()
+                continue
+        if handle_music(fsm, text):
+            continue
+        fsm.affect.on_speech(time.monotonic())
+        fsm.transcripts.put_nowait((turn, fsm._unspoken.append(text, time.monotonic())))

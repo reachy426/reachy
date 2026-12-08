@@ -62,7 +62,8 @@ struct GlassOpticsTests {
         #expect(MarkPose(mode: .breathe, phase: .ready, level: 0, time: 1).yScale != idle.yScale)
         #expect(MarkPose(mode: .drift, phase: .ready, level: 0, time: 1).x !=
                 MarkPose(mode: .drift, phase: .ready, level: 0, time: 2).x)
-        #expect(MarkPose.glitch(at: 0).amount == 0)
-        #expect(MarkPose.glitch(at: 0.8).amount > 0.9)
+        #expect(StageEffects.strength(at: 0, signal: 0) == 0)
+        #expect(StageEffects.strength(at: 1.27, signal: 0) > 0.6)
+        #expect(StageEffects.strength(at: 2, signal: 0.9) > 0.75)
     }
 }

@@ -98,18 +98,20 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
                 stop.set()
                 return None
 
-            def clear():
-                self.assertEqual(len(frames), len(continuation))
+            duplex = SimpleNamespace(read=read, is_playing=True, clear_spk=Mock())
 
-            duplex = SimpleNamespace(read=read, is_playing=True, clear_spk=Mock(side_effect=clear))
-            stt = SimpleNamespace(transcribe=AsyncMock(return_value="hello"))
+            async def transcribe(audio):
+                duplex.clear_spk.assert_not_called()
+                self.assertFalse(frames)
+                np.testing.assert_array_equal(audio, np.concatenate(prefix + continuation))
+                return "hello"
+
+            stt = SimpleNamespace(transcribe=AsyncMock(side_effect=transcribe))
             await fsm.listen_loop(duplex, listen, speak, stt, stop)
         duplex.clear_spk.assert_called_once()
         self.assertEqual(speak_reset.call_count, 2)
-        listen_reset.assert_called_once_with()
-        args, _ = stt.transcribe.call_args
+        self.assertEqual(listen_reset.call_count, 2)
         stt.transcribe.assert_awaited_once()
-        np.testing.assert_array_equal(args[0], np.concatenate(prefix + continuation))
         self.assertEqual(fsm.transcripts.get_nowait(), (1, "hello"))
 
     async def test_unspoken_continuation_caps_at_three_and_clears_on_speech(self):

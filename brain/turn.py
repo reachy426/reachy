@@ -12,6 +12,30 @@ from brain.speak import stream_speak
 from motion.player import catalog_tag
 
 
+async def speak_fixed(fsm, text: str, tts, duplex, stop_event) -> bool:
+    """Preview and proactive lines share the dialogue speaker, not another PCM writer."""
+    turn = fsm.turn_id
+    async with fsm.voice_output:
+        if stop_event.is_set() or fsm.turn_id != turn or fsm.state is State.DANCING:
+            return False
+        interrupt = fsm._interrupt = asyncio.Event()
+
+        async def reply(_):
+            return text
+
+        try:
+            return await stream_speak(turn, text, None, tts, duplex, stop_event, lambda: turn == fsm.turn_id,
+                               fsm._on_speech_start, fsm._set_rms, on_segment=fsm._note_spoken,
+                               on_playback=fsm.dialogue_event if fsm.dialogue is not None else None,
+                               interrupt=interrupt, lookup=reply, await_playback=True)
+        finally:
+            if fsm._speech_guard:
+                fsm._guard_until = time.monotonic() + SPEAK_HANGOVER
+                fsm._speech_guard = False
+            if fsm.state is State.SPEAKING:
+                fsm.transition(State.LISTENING)
+
+
 async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> None:
     if turn != fsm.turn_id:
         return
@@ -50,7 +74,7 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
                            on_segment=note_segment, on_tag=on_action,
                            on_visible=fsm._reset_cues, on_thinking=thinking,
                            on_playback=fsm.dialogue_event if fsm.dialogue is not None else None,
-                           interrupt=fsm._interrupt)
+                           interrupt=fsm._interrupt, lookup=fsm.facts.answer, await_playback=True)
     except asyncio.CancelledError:
         if not fsm._interrupt.is_set():
             fsm.interrupt_turn(duplex)

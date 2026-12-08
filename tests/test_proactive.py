@@ -1,9 +1,13 @@
 """主动欢迎：离开时长、人脸稳定、空闲态与冷却四道门。"""
+import asyncio
 import unittest
 from types import SimpleNamespace
 
+import numpy as np
+
 from brain.motion_loop import _speak_canned
 from brain.proactive import GREETING, Greeter
+from brain.runtime import ReachyFSM
 
 
 class GreeterTest(unittest.TestCase):
@@ -44,27 +48,30 @@ class CannedGreetTest(unittest.IsolatedAsyncioTestCase):
         class TTS:
             async def stream(self, text):
                 self.text = text
-                yield b"a"
-                yield b"b"
+                yield np.ones(2, dtype=np.float32)
+                yield np.full(2, 2, dtype=np.float32)
 
         class Duplex:
             def __init__(self):
-                self.written, self.drained = [], False
+                self.written, self.finished = [], False
 
             async def write(self, chunk):
-                self.written.append(chunk)
+                self.written.extend(chunk.tolist())
 
-            def drain(self):
-                self.drained = True
+            async def write_boundary(self, done):
+                self.finished = True
+                done()
 
         tts, duplex = TTS(), Duplex()
-        await _speak_canned(SimpleNamespace(_tts=tts, _duplex=duplex), GREETING)
+        fsm = ReachyFSM(None)
+        fsm._tts, fsm._duplex = tts, duplex
+        await _speak_canned(fsm, GREETING, asyncio.Event())
         self.assertEqual(tts.text, GREETING)
-        self.assertEqual(duplex.written, [b"a", b"b"])
-        self.assertTrue(duplex.drained)
+        self.assertEqual(duplex.written, [1, 1, 2, 2])
+        self.assertTrue(duplex.finished)
 
     async def test_missing_tts_is_a_noop(self):
-        await _speak_canned(SimpleNamespace(_tts=None, _duplex=None), GREETING)
+        await _speak_canned(SimpleNamespace(_tts=None, _duplex=None), GREETING, asyncio.Event())
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ struct PreferencesTests {
         preferences.speed = 1.4
         preferences.motion = .drift
         preferences.glitch = true
+        preferences.crt = true
         preferences.transparency = 0.75
         preferences.mark = .dots
         preferences.listenTint = 0xFF8833
@@ -65,7 +66,7 @@ struct PreferencesTests {
             let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             captures.insert(data)
         }
-        #expect(captures.count == 5)
+        #expect(captures.count == 10)
     }
 
     @Test @MainActor func continuousSliderBindingSnapsAndKeepsEndpoints() {

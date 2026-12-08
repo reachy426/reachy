@@ -53,7 +53,9 @@ extension AppModel {
             if event.replay != true, !stageSpeechSuppressed, let phase = event.data["phase"]?.string,
                phase != "transcript" || showMyTranscript {
                 dialogue.apply(phase, text: event.data["text"]?.string,
-                               level: event.data["level"]?.double ?? 0)
+                               level: event.data["level"]?.double ?? 0,
+                               pitch: event.data["pitch"]?.double ?? 0,
+                               accent: event.data["accent"]?.double)
                 if state?.fake == false { conversationLatency.apply(phase, at: event.t) }
             }
         case "transcript":

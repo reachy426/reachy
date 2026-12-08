@@ -4,6 +4,8 @@ struct ReachyMark: View {
     let phase: DialogueStageState.Phase
     let level: Double
     let startupAt: Date?
+    var pitch: Double = 0
+    var accent: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
@@ -35,6 +37,8 @@ struct ReachyMark: View {
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: phase)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: level)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: pitch)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: accent)
                 }
             }
         }
@@ -48,21 +52,18 @@ struct ReachyMark: View {
     }
 
     private func animatedGlyph(radius: CGFloat, time: Double) -> some View {
-        let glitch = appearance.glitch && !reduceMotion
-        let motion = reduceMotion ? MarkPose(mode: .voice, phase: .ready, level: 0, time: 0)
-            : MarkPose(mode: appearance.motion, phase: phase, level: level, time: time)
-        let glyph = StageGlyph(preset: appearance.mark, radius: radius, level: reduceMotion ? 0 : level,
-                               time: time, glitch: glitch)
-        let tear = MarkPose.glitch(at: time)
-        return glyph.overlay {
-            if glitch, appearance.mark != .fractured, tear.amount > 0 {
-                glyph
-                    .colorMultiply(Color(hex: 0x86CFF6))
-                    .offset(x: radius * 0.15 * tear.amount)
-                    .mask { Rectangle().frame(height: radius * 0.13).offset(y: radius * tear.position) }
-                    .opacity(tear.amount * 0.62)
-            }
-        }
+        let voiced = phase == .listening || phase == .speaking
+        let energy = voiced && !reduceMotion ? sqrt(max(0, min(1, level))) : 0
+        let tone = voiced && !reduceMotion ? pitch : 0
+        let attack = voiced && !reduceMotion ? accent : 0
+        let clock = reduceMotion ? 0 : time
+        let motion = MarkPose(mode: reduceMotion ? .voice : appearance.motion,
+                              phase: reduceMotion ? .ready : phase, level: energy, time: clock,
+                              pitch: tone, accent: attack)
+        let body = StageGlyph(preset: appearance.mark, radius: radius, level: energy,
+                              time: clock, pitch: tone, accent: attack)
+        return body.modifier(StageEffects(radius: radius, time: clock, signal: attack,
+                                         glitch: appearance.glitch, crt: appearance.crt, reduced: reduceMotion))
         .scaleEffect(x: motion.xScale, y: motion.yScale)
         .rotationEffect(.degrees(motion.degrees))
         .offset(x: radius * motion.x, y: radius * motion.y)

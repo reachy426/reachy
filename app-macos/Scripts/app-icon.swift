@@ -19,29 +19,29 @@ func render(size: Int, at url: URL) {
     ctx.saveGState()
     ctx.addPath(tile)
     ctx.clip()
-    let navy = [CGColor(red: 0.17, green: 0.25, blue: 0.30, alpha: 1),
-                CGColor(red: 0.07, green: 0.11, blue: 0.16, alpha: 1)] as CFArray
+    let navy = [CGColor(red: 0.20, green: 0.13, blue: 0.17, alpha: 1),
+                CGColor(red: 0.09, green: 0.07, blue: 0.11, alpha: 1)] as CFArray
     let gradient = CGGradient(colorsSpace: rgb, colors: navy, locations: [0, 1])!
     ctx.drawLinearGradient(gradient, start: CGPoint(x: 256, y: 96),
                            end: CGPoint(x: 768, y: 928), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     ctx.restoreGState()
 
-    ctx.setStrokeColor(CGColor(red: 1, green: 0.95, blue: 0.84, alpha: 1))
+    ctx.setStrokeColor(CGColor(red: 1, green: 0.89, blue: 0.76, alpha: 1))
     ctx.setLineCap(.round)
-    ctx.setLineWidth(size <= 32 ? 50 : 39)
-    ctx.addPath(CGPath(roundedRect: CGRect(x: 267, y: 368, width: 490, height: 326),
-                       cornerWidth: 108, cornerHeight: 108, transform: nil))
+    ctx.setLineWidth(size <= 32 ? 63 : 45)
+    // Two antenna strokes; a single elliptical arc suggests the head without drawing a face.
+    ctx.move(to: CGPoint(x: 374, y: 418))
+    ctx.addQuadCurve(to: CGPoint(x: 308, y: 275), control: CGPoint(x: 352, y: 316))
+    ctx.move(to: CGPoint(x: 652, y: 409))
+    ctx.addQuadCurve(to: CGPoint(x: 713, y: 252), control: CGPoint(x: 676, y: 312))
     ctx.strokePath()
 
-    // One angled antenna keeps the silhouette distinct from the physical Reachy.
-    ctx.move(to: CGPoint(x: 512, y: 368))
-    ctx.addLine(to: CGPoint(x: 555, y: 278))
-    ctx.move(to: CGPoint(x: 430, y: 500))
-    ctx.addLine(to: CGPoint(x: 430, y: 555))
-    ctx.move(to: CGPoint(x: 594, y: 500))
-    ctx.addLine(to: CGPoint(x: 594, y: 555))
+    ctx.move(to: CGPoint(x: 270, y: 559))
+    ctx.addCurve(to: CGPoint(x: 755, y: 546), control1: CGPoint(x: 316, y: 420),
+                 control2: CGPoint(x: 697, y: 418))
+    ctx.addCurve(to: CGPoint(x: 380, y: 661), control1: CGPoint(x: 778, y: 661),
+                 control2: CGPoint(x: 502, y: 718))
     ctx.strokePath()
-    ctx.strokeEllipse(in: CGRect(x: 548, y: 218, width: 48, height: 48))
 
     let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(output, ctx.makeImage()!, nil)

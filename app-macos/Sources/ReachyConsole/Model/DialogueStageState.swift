@@ -17,6 +17,8 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
 
     private(set) var phase: Phase = .ready
     private(set) var level: Double = 0
+    private(set) var pitch: Double = 0
+    private(set) var accent: Double = 0
     private(set) var caption: String?
     // A hard reset discards outgoing subtitle views, including an in-flight fade.
     private(set) var presentationID = UUID()
@@ -25,7 +27,7 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
     private(set) var heardUntil: Date?
 
     mutating func apply(_ event: String, text: String? = nil, level: Double = 0,
-                        at time: Date = .now) {
+                        pitch: Double = 0, accent: Double? = nil, at time: Date = .now) {
         switch event {
         case "listening":
             self = .init()
@@ -51,7 +53,11 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
         default: return
         }
         if phase != .speaking { caption = nil }
-        self.level = min(max(level.isFinite ? level * 5 : 0, 0), 1)
+        let energy = min(max(level.isFinite ? level * 5 : 0, 0), 1)
+        self.pitch = min(1, max(-1, pitch.isFinite ? pitch : 0))
+        let attack = accent ?? max(0, energy - self.level) * 1.7
+        self.accent = min(1, max(0, attack.isFinite ? attack : 0))
+        self.level = energy
     }
 
     mutating func clearTranscript() {

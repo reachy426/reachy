@@ -2,14 +2,23 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from functools import partial
 
 from brain import tags
+from brain.prosody import VoiceMeter
 from robot.audio import rms
 
 THINK_DELAY = 0.450
+
+
+async def wait_for_playback(duplex) -> None:
+    if boundary := getattr(duplex, "write_boundary", None):
+        consumed = asyncio.Event()
+        await boundary(consumed.set)
+        async with asyncio.timeout(5):
+            await consumed.wait()
 
 
 async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: asyncio.Event,
@@ -20,10 +29,13 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                        on_visible: Callable[[], None] | None = None,
                        on_thinking: Callable[[], None] | None = None,
                        on_playback: Callable[..., None] | None = None,
-                       interrupt: asyncio.Event | None = None) -> None:
+                       interrupt: asyncio.Event | None = None,
+                       lookup: Callable[[str], Awaitable[str | None]] | None = None,
+                       await_playback: bool = False) -> bool:
     q: asyncio.Queue[str | None] = asyncio.Queue()
 
     cancelled = thought = seen = False
+    first = True
 
     def active() -> bool:
         return not cancelled and not stop_event.is_set() and (interrupt is None or not interrupt.is_set()) and is_current()
@@ -54,6 +66,11 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
 
     async def _stream() -> None:
         try:
+            if lookup is not None and (answer := await lookup(text)) is not None:
+                if active():
+                    visible()
+                    q.put_nowait(answer)
+                return
             speech = getattr(llm, "speech_segments", None)
             if speech:
                 stream = speech(text, visible, on_search=think)
@@ -71,17 +88,17 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             q.put_nowait(None)
 
     async def _speaker() -> None:
-        first = True
         pending = ""
+        meter = VoiceMeter()
         short_chars = 5  # 小于该长度的分句先拼给下一句，避免 2–4 字短句单独合成导致口音漂移
 
         marked_write = getattr(duplex, "write_marked", None)
         boundary = getattr(duplex, "write_boundary", None)
         captions = on_playback is not None and marked_write is not None and boundary is not None
 
-        def played(phase: str, cue: str, level: float, action: str | None = None) -> None:
+        def played(phase: str, cue: str, level: float, action: str | None = None, **signal) -> None:
             if active() and on_playback is not None:
-                on_playback(phase, text=cue, level=level)
+                on_playback(phase, text=cue, level=level, **signal)
             if action is not None:
                 emit(action)
 
@@ -108,7 +125,9 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                     set_rms(level)
                     if captions and marked_write is not None:
                         phase = "output" if began else "caption"
-                        await marked_write(chunk, partial(played, phase, plain if not began else "", level, action))
+                        signal = meter.features(chunk, level)
+                        await marked_write(chunk, partial(played, phase, plain if not began else "", level, action,
+                                                          **signal))
                         began = True
                     elif marked_write is not None and action and on_tag:
                         await marked_write(chunk, partial(emit, action))
@@ -133,6 +152,8 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             pending = ""
         if pending and active():
             await play(pending, None)
+        if await_playback and not first and active():
+            await wait_for_playback(duplex)
 
     workers = [asyncio.create_task(coro) for coro in (_stream(), _speaker())]
     speaking = asyncio.gather(*workers)
@@ -155,3 +176,4 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
         set_rms(0.0)
         if cancelled and on_playback is not None:
             on_playback("interrupted")
+    return not first and active()

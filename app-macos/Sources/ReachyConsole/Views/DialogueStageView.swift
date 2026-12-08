@@ -38,7 +38,8 @@ struct DialogueStageView: View {
                 VoiceHalo(phase: state.phase, level: state.level, radius: radius)
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
-                ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt)
+                ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
+                           pitch: state.pitch, accent: state.accent)
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 subtitles.padding(.top, proxy.size.height * 0.60)

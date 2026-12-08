@@ -21,6 +21,11 @@
 "倾听" = "Listening";
 "播报" = "Speaking";
 "撕裂环" = "Fractured ring";
+"柔带" = "Ribbon";
+"墨环" = "Ink ring";
+"光轨" = "Light orbit";
+"折面" = "Prism";
+"干涉格" = "Interference grid";
 "极简圆" = "Minimal circle";
 "双环回声" = "Echo rings";
 "水平声线" = "Wave line";
@@ -382,3 +387,4 @@
 "随机形变" = "Random morphing";
 "动画速度" = "Motion speed";
 "Glitch 撕裂效果" = "Glitch effect";
+"CRT 显像管" = "CRT display";

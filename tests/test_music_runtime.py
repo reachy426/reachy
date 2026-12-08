@@ -98,7 +98,7 @@ class LocalDirectEnterTest(unittest.IsolatedAsyncioTestCase):
         frames = [__import__("numpy").full(480, 0.05, dtype="float32")] * 30
         stop = asyncio.Event()
         buffer = io.StringIO()
-        with patch("brain.runtime.music", mode), contextlib.redirect_stdout(buffer):
+        with patch("brain.listen.music", mode), contextlib.redirect_stdout(buffer):
             task = asyncio.create_task(fsm.listen_loop(
                 _FrameDuplex(frames), _HeadVAD(), _HeadVAD(), _TextSTT("进入听歌模式"), stop))
             await asyncio.sleep(0.05)

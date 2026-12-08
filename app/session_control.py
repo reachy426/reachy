@@ -67,17 +67,16 @@ class SessionControl:
         if (not self.active or self.mode != "voice" or self.tts is None or self.duplex is None
                 or self._preview is not None or not text.strip()):
             return False
+        from brain.turn import speak_fixed
+
         self._preview = asyncio.current_task()
         try:
-            async for pcm in self.tts.stream(text):
-                await self.duplex.write(pcm)
-            self.duplex.drain()
+            return await speak_fixed(self.fsm, text, self.tts, self.duplex, self._stop)
         except Exception as exc:  # noqa: BLE001 — 试听失败只回报错误
             self._emit("error", where="say", message=f"{type(exc).__name__}: {exc}")
             return False
         finally:
             self._preview = None
-        return True
 
     async def _read_music(self, fsm, duplex) -> None:
         while not self._stop.is_set():

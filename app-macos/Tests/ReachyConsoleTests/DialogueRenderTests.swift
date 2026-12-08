@@ -52,7 +52,7 @@ struct DialogueRenderTests {
             let view = ZStack {
                 ConsolePalette.smoke
                 HaloLight(frame: frame, radius: 62, warm: true).opacity(0.8)
-                FracturedRing(radius: 62, time: seconds).frame(width: 146, height: 146)
+                StageGlyph(preset: .fractured, radius: 62, time: seconds).frame(width: 146, height: 146)
             }
             .frame(width: 360, height: 360)
             let image = try #require(ImageRenderer(content: view).cgImage)
@@ -68,15 +68,36 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test @MainActor func tornRingLoopsButDoesNotStayStill() throws {
-        func render(at time: TimeInterval) throws -> Data {
-            let view = FracturedRing(radius: 62, time: time, glitch: true).frame(width: 150, height: 150)
+    @Test(arguments: ConsolePreferences.Mark.allCases) @MainActor
+    func everyGlyphReactsToPitchAndLoudness(preset: ConsolePreferences.Mark) throws {
+        func render(_ level: Double, _ pitch: Double) throws -> Data {
+            let view = StageGlyph(preset: preset, radius: 53, level: level, time: 0.4,
+                                  pitch: pitch, accent: level * 0.7)
+                .frame(width: 145, height: 145)
             let image = try #require(ImageRenderer(content: view).cgImage)
             return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         }
-        let start = try render(at: 0)
-        #expect(try render(at: FracturedRing.duration) == start)
-        #expect(try render(at: 1.86) != start)
+        let idle = try render(0, 0)
+        let low = try render(0.9, -0.8)
+        let high = try render(0.9, 0.8)
+        #expect(idle != low && low != high)
+        if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
+            try high.write(to: URL(fileURLWithPath: directory).appendingPathComponent("glyph-\(preset.rawValue).png"))
+        }
+    }
+
+    @Test @MainActor func effectsAreSeparateAndReducedMotionSuppressesTears() throws {
+        func render(_ glitch: Bool, _ crt: Bool) throws -> Data {
+            let view = StageGlyph(preset: .prism, radius: 52, level: 0.75)
+                .modifier(StageEffects(radius: 52, time: 1.27, signal: 0.8, glitch: glitch, crt: crt, reduced: false))
+                .frame(width: 142, height: 142)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        let normal = try render(false, false)
+        #expect(try render(true, false) != normal)
+        #expect(try render(false, true) != normal)
+        #expect(StageEffects.strength(at: 1.27, signal: 0.8, reduced: true) == 0)
     }
 
     enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }
