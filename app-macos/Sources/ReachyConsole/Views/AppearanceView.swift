@@ -17,12 +17,34 @@ struct AppearanceView: View {
                     .pickerStyle(.segmented)
                 }
                 GlassControls()
+                Card(title: locale.ui("舞台控件"), subtitle: locale.ui("移到右上角打开快捷开关，右下角打开设置。")) {
+                    Picker(locale.ui("右上角快捷开关"), selection: $model.preferences.quickControl) {
+                        ForEach(QuickStageControl.allCases) { option in Text(locale.ui(option.title)).tag(option) }
+                    }
+                    Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
+                }
+                Card(title: locale.ui("我的转录")) {
+                    Picker(locale.ui("中文字体"), selection: $model.preferences.hanTypeface) {
+                        ForEach(HanTypeface.allCases) { face in Text(locale.ui(face.title)).tag(face) }
+                    }
+                    Picker(locale.ui("英文字体"), selection: $model.preferences.latinTypeface) {
+                        ForEach(LatinTypeface.allCases) { face in Text(locale.ui(face.title)).tag(face) }
+                    }
+                    Picker(locale.ui("我的转录动画"), selection: $model.preferences.transcriptStyle) {
+                        Text(locale.ui("随声音")).tag("voice")
+                        Text(locale.ui("随机入场")).tag("random")
+                        Text(locale.ui("关闭动画")).tag("off")
+                    }
+                    TranscriptTypeface(text: "你好，小瑞。 Hello, Reachy!")
+                        .foregroundStyle(ConsolePalette.muted)
+                }
                 Card(title: locale.ui("颜色")) {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
                         swatch("玻璃颜色", $model.preferences.windowTint)
                         swatch("我的光晕", $model.preferences.listenTint)
                         swatch("小瑞的光晕", $model.preferences.speakTint)
                         swatch("转录底光", $model.preferences.transcriptTint)
+                        swatch("图形强调色", $model.preferences.accentRGB)
                     }
                     preview
                 }
@@ -44,12 +66,6 @@ struct AppearanceView: View {
                     Toggle(locale.ui("Stripe 图形条纹"), isOn: $model.preferences.stripe).toggleStyle(.switch)
                     Toggle(locale.ui("CRT 舞台显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
                     Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
-                    Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
-                    Picker(locale.ui("我的转录动画"), selection: $model.preferences.transcriptStyle) {
-                        Text(locale.ui("随声音")).tag("voice")
-                        Text(locale.ui("随机入场")).tag("random")
-                        Text(locale.ui("关闭动画")).tag("off")
-                    }
                     ReachyMark(phase: .speaking, level: 0.6, startupAt: nil)
                         .frame(height: 108)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
@@ -132,6 +148,17 @@ extension ConsolePreferences.Mark {
         case .shuttle: "导轨梭"
         case .bellows: "手风琴折页"
         case .parallax: "视差窗"
+        case .starGate: "狭缝星门"
+        case .terrain: "地形光台"
+        case .docking: "对接信标"
+        case .uplink: "火星上行"
+        case .transfer: "转移轨道"
+        case .tomogram: "断层扫描"
+        case .synapse: "突触图"
+        case .lunarRelay: "月面中继"
+        case .registry: "身份条码"
+        case .pixelFocus: "点阵焦点"
+        case .celCockpit: "赛璐珞座舱"
         }
     }
 }

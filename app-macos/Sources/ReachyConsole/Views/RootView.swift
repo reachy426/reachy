@@ -38,7 +38,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showSettings = false
     @State private var fullScreen = false
-    @State private var settingsHovered = false
+    @State private var visibleCorners: Set<StageCorner> = []
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     @State private var selection: Panel = .overview
@@ -46,9 +46,9 @@ struct RootView: View {
     var body: some View {
         ConsoleSurface(showSettings: $showSettings, selection: $selection,
                        fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt,
-                       settingsHovered: settingsHovered)
+                       visibleCorners: visibleCorners)
             .background(WindowControlHover(enabled: model.preferences.hideControls && !accessibilityEnabled && !showSettings,
-                                           settingsVisible: $settingsHovered))
+                                           visible: $visibleCorners))
             .background(FullScreenObserver(fullScreen: $fullScreen).frame(width: 0, height: 0))
             .focusedSceneValue(\.consoleSettings, $showSettings)
     }
@@ -62,10 +62,14 @@ struct ConsoleSurface: View {
     let fullScreen: Bool
     let reduceTransparency: Bool
     var startupAt: Date? = nil
-    var settingsHovered = false
+    var visibleCorners: Set<StageCorner> = []
+
+    private func reveals(_ corner: StageCorner) -> Bool {
+        !model.preferences.hideControls || accessibilityEnabled || visibleCorners.contains(corner)
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             if showSettings {
                 ConsoleGlass(reduceTransparency: reduceTransparency)
                 ConsoleSettings(selection: $selection) { showSettings = false }
@@ -80,26 +84,32 @@ struct ConsoleSurface: View {
                     if crt { CRTStageSurface(oledBlack: black) }
                 }
             }
-            let automatic = model.preferences.hideControls && !accessibilityEnabled
-            if showSettings || (automatic ? settingsHovered : !fullScreen) {
-                let locale = model.preferences.language.locale
-                Button {
-                    showSettings.toggle()
-                } label: {
-                    Image(systemName: showSettings ? "xmark" : "gearshape")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.11), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(locale.ui(showSettings ? "返回对话舞台" : "展开设置"))
-                .help(locale.ui(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）"))
-                .padding(.top, 8)
-                .padding(.trailing, 16)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottomTrailing) {
+            if showSettings || reveals(.settings) {
+                let locale = model.preferences.language.locale
+                Button { showSettings.toggle() } label: { cornerIcon(showSettings ? "xmark" : "gearshape") }
+                    .buttonStyle(CornerButtonStyle())
+                    .accessibilityLabel(locale.ui(showSettings ? "返回对话舞台" : "展开设置"))
+                    .help(locale.ui(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）"))
+                    .padding([.trailing, .bottom], 12)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            let control = model.preferences.quickControl
+            if !showSettings, control != .none, reveals(.quick) {
+                let locale = model.preferences.language.locale
+                let on = model.quickControlIsOn
+                Button { model.toggleQuickStageControl() } label: { cornerIcon(control.icon(on: on)) }
+                    .buttonStyle(CornerButtonStyle())
+                    .foregroundStyle(on ? ConsolePalette.accent : ConsolePalette.muted)
+                    .accessibilityLabel(locale.ui(control.title))
+                    .accessibilityValue(locale.ui(on ? "已开启" : "已关闭"))
+                    .help(locale.ui(control.title) + " (⌥⌘T)")
+                    .padding([.trailing, .top], 12)
+            }
+        }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .environment(\.locale, model.preferences.language.locale)
@@ -109,6 +119,18 @@ struct ConsoleSurface: View {
         .tint(ConsolePalette.accent)
     }
 
+    private func cornerIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct CornerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.55 : 1)
+    }
 }
 
 extension String {

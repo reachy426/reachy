@@ -93,7 +93,8 @@ struct DialogueStageView: View {
         VStack(spacing: 8) {
             ZStack {
                 if let heard {
-                    Text(locale.message("你：\(heard)")).consoleFont(10.5).foregroundStyle(ConsolePalette.muted).lineLimit(2)
+                    TranscriptTypeface(text: locale.message("你：\(heard)"))
+                        .foregroundStyle(ConsolePalette.muted).lineLimit(2)
                         .id(state.heardID)
                         .transition(transcriptTransition)
                 }

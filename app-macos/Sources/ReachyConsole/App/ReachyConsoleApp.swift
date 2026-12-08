@@ -23,6 +23,14 @@ struct ReachyConsoleApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .commands {
             ConsoleSettingsCommand(locale: locale)
+            CommandMenu(locale.ui("舞台")) {
+                Toggle(locale.ui(model.preferences.quickControl.title), isOn: Binding(
+                    get: { model.quickControlIsOn },
+                    set: { on in if on != model.quickControlIsOn { model.toggleQuickStageControl() } }
+                ))
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(model.preferences.quickControl == .none)
+            }
             CommandGroup(replacing: .appTermination) {
                 Button(locale.ui("退出 Reachy 控制台")) { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")

@@ -59,6 +59,10 @@ struct PreferencesTests {
         preferences.transparency = 0.75
         preferences.mark = .dots
         preferences.listenTint = 0xFF8833
+        preferences.accentRGB = 0xF05654
+        preferences.quickControl = .stripe
+        preferences.hanTypeface = .song
+        preferences.latinTypeface = .menlo
         preferences.save(defaults)
         #expect(ConsolePreferences.load(defaults) == preferences)
         var captures = Set<Data>()
@@ -68,7 +72,7 @@ struct PreferencesTests {
             let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             captures.insert(data)
         }
-        #expect(captures.count == 20)
+        #expect(captures.count == 31)
     }
 
     @Test @MainActor func continuousSliderBindingSnapsAndKeepsEndpoints() {

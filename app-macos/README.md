@@ -7,7 +7,7 @@
 ## 快速开始
 
 ```bash
-# 1. 无硬件体验：打开右上角设置 → 设备概览 → 播放本机演示，可选「显示我的转录」
+# 1. 无硬件体验：打开右下角设置 → 设备概览 → 播放本机演示，可选「显示我的转录」
 cd app-macos && swift run ReachyConsole --demo
 # 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
 # 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
@@ -63,7 +63,11 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 转录可见时，底光从整个下缘向上渐隐。「减少动态效果」保留静态底光并取消字幕位移。
 界面使用 macOS 系统字体；简体中文由系统回退到苹方，无需安装字体。
 设置区用留白分组；分类和预设的选中态为玻璃胶囊（旧系统或「减少透明度」时为实色胶囊）。
-「外观」可切换跟随系统、简体中文或 English，自选玻璃颜色、光晕与底光。20 款舞台图形随语音音量、音高与重音变化，支持预览、0.25～2.5 倍速、随声音／自由呼吸／随机形变。Glitch 和 Stripe 只作用于中央图形；CRT 是覆盖全舞台的平直横扫描线。可选自动隐藏控件，移到顶部左右角恢复；`⌘,` 仍可打开设置。开启「全屏 OLED 纯黑背景」后，只有全屏舞台的背景变为 `#000000`，图形、光晕和字幕照常显示。
+「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。31 款舞台图形随音量、音高和重音变化，支持预览、0.25～2.5 倍速、随声音／自由呼吸／随机形变。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
+
+右下角是设置；右上角可指定 CRT、OLED、我的转录或 Stripe，也可选不显示。开启自动隐藏后，移入对应角落立即显示，移出 700 ms 后隐藏；左上交通灯同样适用。全屏交通灯由 macOS 管理。`⌘,` 打开设置，`⌥⌘T` 操作快捷开关。「我的转录」可分开给中文和英文选字体；不改变机器人字幕。
+
+新图形参考 [《2001》狭缝扫描](https://airandspace.si.edu/stories/editorial/making-2001s-star-gate-sequence)、[《遗落战境》光台](https://gmunk.com/OBLIVION-GFX/Print)、[《星际穿越》仪表](https://www.chriskieffer.com/work/interstellar)、[《火星救援》](https://territorystudio.com/project/the-martian/)、[《星际探索》](https://territorystudio.com/project/adastra/)、[《普罗米修斯》](https://territorystudio.com/project/prometheus/)、[《机械姬》](https://territorystudio.com/project/ex_machina/)、[《月球》](https://ilikeinterfaces.com/2015/04/07/ui-review-moon/)及《千钧一发》。另有 Nothing OS × Apple 点阵焦点和《超时空要塞》启发的赛璐珞座舱；不包含片中素材或品牌标志。
 「监控」打开时读取 Mac CPU 与估算内存、后端 CPU 与峰值常驻内存，分列本地 HTTP 往返和最近一次从语音检测结束到首段 PCM 输出的延迟。缺少样本显示 `—`。
 「高级设置 → 版本与兼容性」只读显示 daemon 与后端依赖。稳定版查询必须手动触发；符合版本范围不代表通过兼容测试，不会自动更新。Lite daemon 不提供电机固件版本。
 

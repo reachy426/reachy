@@ -22,6 +22,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     enum Mark: String, Codable, CaseIterable, Identifiable {
         case fractured, circle, echo, wave, dots, ribbon, ink, orbit, prism, lattice
         case spectrum, telegraph, needle, shutter, helix, arcTree, magnetic, shuttle, bellows, parallax
+        case starGate, terrain, docking, uplink, transfer, tomogram, synapse, lunarRelay, registry, pixelFocus, celCockpit
         var id: Self { self }
     }
 
@@ -42,6 +43,16 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var stageOLED: Bool?
     var stageAutoHide: Bool?
     var transcriptMotion: String?
+    var glyphAccent: UInt32?
+    var stageShortcut: QuickStageControl?
+    var transcriptHanTypeface: HanTypeface?
+    var transcriptLatinTypeface: LatinTypeface?
+
+    static let defaultGlyphAccent: UInt32 = 0x83CCD9
+    var accentRGB: UInt32 { get { glyphAccent ?? Self.defaultGlyphAccent } set { glyphAccent = newValue } }
+    var quickControl: QuickStageControl { get { stageShortcut ?? .crt } set { stageShortcut = newValue } }
+    var hanTypeface: HanTypeface { get { transcriptHanTypeface ?? .system } set { transcriptHanTypeface = newValue } }
+    var latinTypeface: LatinTypeface { get { transcriptLatinTypeface ?? .system } set { transcriptLatinTypeface = newValue } }
 
     var blur: Double { get { glassBlur ?? 0.55 } set { glassBlur = newValue } }
     var capture: Bool { get { glassCaptureEnabled ?? false } set { glassCaptureEnabled = newValue } }

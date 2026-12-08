@@ -3,70 +3,131 @@ import SwiftUI
 
 struct WindowControlHover: NSViewRepresentable {
     let enabled: Bool
-    @Binding var settingsVisible: Bool
+    @Binding var visible: Set<StageCorner>
 
     func makeNSView(context: Context) -> ZoneView { ZoneView() }
     func updateNSView(_ view: ZoneView, context: Context) {
-        view.onSettings = { settingsVisible = $0 }
+        view.onVisibility = { visible = $0 }
         if view.enabled != enabled { view.enabled = enabled; view.updateTrackingAreas() }
     }
-    static func dismantleNSView(_ view: ZoneView, coordinator: ()) { view.showLights(true) }
+    static func dismantleNSView(_ view: ZoneView, coordinator: ()) { view.stop() }
 
     final class ZoneView: NSView {
+        static let hideDelay: Duration = .milliseconds(700)
+        var delay = hideDelay
         var enabled = false
-        var onSettings: ((Bool) -> Void)?
-        private var zones: [NSTrackingArea] = []
+        var onVisibility: ((Set<StageCorner>) -> Void)?
+        private var areas: [NSTrackingArea] = []
+        private var hides: [StageCorner: Task<Void, Never>] = [:]
+        private var publication: Task<Void, Never>?
+        private var trackingKey = false
+        private(set) var visible: Set<StageCorner> = []
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func updateTrackingAreas() {
-            for zone in zones { removeTrackingArea(zone) }
-            zones.removeAll()
+            for area in areas { removeTrackingArea(area) }
+            areas.removeAll()
             super.updateTrackingAreas()
-            guard enabled, bounds.width > 0 else { showLights(true); return }
-            let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow]
-            for (key, x) in [("lights", 0.0), ("settings", max(0, bounds.width - 88))] {
-                let rect = CGRect(x: x, y: max(0, bounds.height - 54), width: 88, height: 54)
-                let zone = NSTrackingArea(rect: rect, options: options, owner: self, userInfo: ["zone": key])
-                addTrackingArea(zone)
-                zones.append(zone)
+            guard enabled, let window, window.isKeyWindow, bounds.width > 0, bounds.height > 0 else {
+                reset()
+                return
             }
-            let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? .zero
-            let key = window?.isKeyWindow == true
-            showLights(!key || zones.first?.rect.contains(point) == true)
-            let settings = key && zones.last?.rect.contains(point) == true
-            Task { @MainActor [weak self] in self?.onSettings?(settings) }
+            let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .enabledDuringMouseDrag]
+            let cursor = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !trackingKey { trackingKey = true; update(.lights, inside: true) }
+            for corner in StageCorner.allCases {
+                let rect = corner.zone(in: bounds)
+                let area = NSTrackingArea(rect: rect, options: options, owner: self, userInfo: ["corner": corner.rawValue])
+                addTrackingArea(area)
+                areas.append(area)
+                update(corner, inside: rect.contains(cursor))
+            }
+            showLights(visible.contains(.lights))
         }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             NotificationCenter.default.removeObserver(self)
-            showLights(true)
+            reset()
             super.viewWillMove(toWindow: newWindow)
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let window {
-                for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-                    NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: window)
+                for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                             NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                    NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
                 }
             }
             updateTrackingAreas()
         }
 
-        @objc private func keyWindowChanged() { updateTrackingAreas() }
+        @objc private func windowChanged() { updateTrackingAreas() }
 
-        func showLights(_ show: Bool) {
+        func stop() {
+            NotificationCenter.default.removeObserver(self)
+            onVisibility = nil
+            reset()
+            publication?.cancel()
+            publication = nil
+        }
+
+        private func reset() {
+            trackingKey = false
+            for task in hides.values { task.cancel() }
+            hides.removeAll()
+            setVisible([])
+            showLights(true)
+        }
+
+        private func showLights(_ show: Bool) {
             let visible = show || window?.styleMask.contains(.fullScreen) == true
             for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 window?.standardWindowButton(kind)?.alphaValue = visible ? 1 : 0
             }
         }
 
-        override func mouseEntered(with event: NSEvent) { update(event, visible: true) }
-        override func mouseExited(with event: NSEvent) { update(event, visible: false) }
-        private func update(_ event: NSEvent, visible: Bool) {
-            if event.trackingArea?.userInfo?["zone"] as? String == "lights" { showLights(visible) }
-            else { onSettings?(visible) }
+        override func mouseEntered(with event: NSEvent) { handle(event, inside: true) }
+        override func mouseExited(with event: NSEvent) { handle(event, inside: false) }
+
+        private func handle(_ event: NSEvent, inside: Bool) {
+            guard enabled, trackingKey, let area = event.trackingArea, areas.contains(where: { $0 === area }),
+                  let key = area.userInfo?["corner"] as? String, let corner = StageCorner(rawValue: key) else { return }
+            update(corner, inside: inside)
+        }
+
+        @discardableResult
+        func update(_ corner: StageCorner, inside: Bool) -> Task<Void, Never>? {
+            if inside {
+                hides.removeValue(forKey: corner)?.cancel()
+                setVisible(visible.union([corner]))
+                return nil
+            }
+            guard visible.contains(corner), hides[corner] == nil else { return hides[corner] }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: delay)
+            let task = Task { [weak self] in
+                do { try await clock.sleep(until: deadline) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                hides[corner] = nil
+                setVisible(visible.subtracting([corner]))
+            }
+            hides[corner] = task
+            return task
+        }
+
+        private func setVisible(_ corners: Set<StageCorner>) {
+            guard visible != corners else { return }
+            visible = corners
+            showLights(corners.contains(.lights))
+            if publication == nil {
+                publication = Task { [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    publication = nil
+                    onVisibility?(visible)
+                }
+            }
         }
     }
 }

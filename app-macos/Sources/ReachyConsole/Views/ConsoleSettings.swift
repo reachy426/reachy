@@ -33,6 +33,7 @@ struct ConsoleSettings: View {
             .padding(.horizontal, 12)
         }
         .padding(.top, 56)
+        .padding(.bottom, 48)
         .padding(.horizontal, 12)
         .tint(ConsolePalette.ink)
     }

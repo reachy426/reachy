@@ -6,6 +6,7 @@ nonisolated struct InstrumentGlyphs {
     let tone: Double
     let accent: Double
     let time: Double
+    let customizedAccent: Bool
 
     func draw(_ preset: ConsolePreferences.Mark) {
         switch preset {
@@ -44,8 +45,9 @@ nonisolated struct InstrumentGlyphs {
                 let y = lane * (0.26 + accent * 0.045)
                 let dash = 0.042 + (column.isMultiple(of: 2) ? 0.045 : 0.0)
                 let flash = sin(time * 4 + Double(row * 2 + column)) * 0.5 + 0.5
+                let ink = customizedAccent && row == 1 ? pen.cool : pen.ink
                 pen.stroke(pen.poly([(x - dash, y), (x + dash, y)]),
-                           pen.ink.opacity(0.62 + energy * flash * 0.32), 1.45 + accent * 0.64)
+                           ink.opacity(0.62 + energy * flash * 0.32), 1.45 + accent * 0.64)
             }
         }
     }
@@ -114,8 +116,9 @@ nonisolated struct InstrumentGlyphs {
             let x = cos(a) * distance, y = sin(a) * distance * 0.77
             let flux = sin(a * 2) + tone * 2
             let t = 0.034 + energy * 0.034 + accent * 0.022
+            let ink = customizedAccent && i.isMultiple(of: 4) ? pen.cool : pen.ink
             pen.stroke(pen.poly([(x - t * cos(flux), y - t * sin(flux)), (x + t * cos(flux), y + t * sin(flux))]),
-                       pen.ink.opacity(0.34 + 0.57 * abs(sin(k + time * energy))), 0.84)
+                       ink.opacity(0.34 + 0.57 * abs(sin(k + time * energy))), 0.84)
         }
     }
 
