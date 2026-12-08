@@ -23,11 +23,14 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
     // A hard reset discards outgoing subtitle views, including an in-flight fade.
     private(set) var presentationID = UUID()
     private(set) var heard: String?
+    private(set) var heardID = UUID()
+    private(set) var heardEnergy = 0.0
+    private(set) var heardEmotion = ""
     private(set) var heardAt: Date?
     private(set) var heardUntil: Date?
 
     mutating func apply(_ event: String, text: String? = nil, level: Double = 0,
-                        pitch: Double = 0, accent: Double? = nil, at time: Date = .now) {
+                        pitch: Double = 0, accent: Double? = nil, emotion: String? = nil, at time: Date = .now) {
         switch event {
         case "listening":
             self = .init()
@@ -41,6 +44,9 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
         case "transcript":
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             heard = text
+            heardID = UUID()
+            heardEnergy = level.isFinite ? min(1, max(0, level)) : 0
+            heardEmotion = emotion ?? ""
             heardAt = time
             let count = text.lazy.filter { !$0.isWhitespace }.prefix(47).count
             let duration = min(6, 2.5 + Double(max(0, count - 12)) * 0.1)

@@ -16,8 +16,8 @@ struct ReachyMark: View {
         Group {
             if let startupAt, !reduceMotion, !introFinished,
                Date.now.timeIntervalSince(startupAt) < StartupRibbon.duration {
-                TimelineView(.animation(minimumInterval: 1.0 / 60)) { tick in
-                    StartupRibbon(progress: tick.date.timeIntervalSince(startupAt) / StartupRibbon.duration)
+                StageFrames(interval: 1.0 / 60, paused: false) { date in
+                    StartupRibbon(progress: date.timeIntervalSince(startupAt) / StartupRibbon.duration)
                 }
                 .task(id: startupAt) {
                     let remaining = StartupRibbon.duration - Date.now.timeIntervalSince(startupAt)
@@ -29,8 +29,8 @@ struct ReachyMark: View {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
                     let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0)
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tick in
-                        let time = accumulated + max(0, tick.date.timeIntervalSince(anchor)) * appearance.speed
+                    StageFrames(interval: 1.0 / 60, paused: !animate) { date in
+                        let time = accumulated + max(0, date.timeIntervalSince(anchor)) * appearance.speed
                         animatedGlyph(radius: radius, time: time)
                     }
                     .frame(width: 2.54 * radius, height: 2.54 * radius)

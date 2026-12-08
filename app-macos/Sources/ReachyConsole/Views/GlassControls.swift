@@ -11,7 +11,7 @@ struct GlassControls: View {
     var body: some View {
         @Bindable var model = model
         Card(title: locale.ui("玻璃"), subtitle: locale.ui("100% 透明时移除窗体颜色和模糊，保留前景。")) {
-            slider("模糊程度", $model.preferences.blur)
+            slider(model.preferences.capture && authorized ? "模糊程度" : "系统模糊混合", $model.preferences.blur)
             slider("透明度", $model.preferences.transparency)
             if reduceTransparency {
                 Text(locale.ui("macOS 已启用减少透明度，暂用实色。"))
@@ -23,7 +23,7 @@ struct GlassControls: View {
                     Text(locale.ui("只处理窗后画面，不保存、不上传。"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(locale.ui("实时模糊需要屏幕录制权限。不启用时用系统模糊，模糊强度不会连续变化。"))
+                    Text(locale.ui("未启用时，两条滑杆调节系统模糊的混合量和窗体染色透明度。实时模糊需要屏幕录制权限。"))
                         .font(.caption).foregroundStyle(.secondary)
                     if asked && !authorized {
                         Button(locale.ui("打开屏幕录制设置")) {

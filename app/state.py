@@ -20,9 +20,8 @@ VERSION = "1.0.0"
 
 class BridgeRuntime:
     def __init__(self, bus: EventBus, *, host: str | None = None, port: int | None = None,
-                 serial: str = "auto", fake: bool = False) -> None:
-        self.bus = bus
-        self.fake = fake
+                 serial: str = "auto", fake: bool = False, agents=None) -> None:
+        self.bus, self.fake, self.agents = bus, fake, agents
         self.host = host or config.reachy_host
         self.port = port or config.reachy_port
         self.serial = serial
@@ -70,8 +69,10 @@ class BridgeRuntime:
                     self.mini = await asyncio.to_thread(self._connect_sdk)
                 self.set_stage("motors_enabled")
                 self.set_stage("neutral_pose")
-                self.session = RobotSession(self.mini, self.bus,
-                                            factories=fakes.factories() if self.fake else None)
+                factories = fakes.factories() if self.fake else {}
+                if self.agents is not None:
+                    factories["agent"] = self.agents.voice
+                self.session = RobotSession(self.mini, self.bus, factories=factories)
                 self.set_stage("connected", mode=None, fake=self.fake)
                 self._start_telemetry()
             except DaemonError as exc:
@@ -106,7 +107,6 @@ class BridgeRuntime:
         else:
             await self.session.stop()
         return {"stopped": True}
-
     async def panic(self) -> dict[str, Any]:
         await self.stop_session()
         return {"ok": True}
@@ -119,6 +119,8 @@ class BridgeRuntime:
             if self._telemetry is not None:
                 self._telemetry.cancel()
             try:
+                if self.agents is not None:
+                    await self.agents.cancel()
                 await self.stop_session()
             finally:
                 await asyncio.to_thread(self.daemon.shutdown)
@@ -177,6 +179,8 @@ class BridgeRuntime:
             self.offline = enabled
             os.environ["REACHY_OFFLINE"] = "1" if enabled else "0"
             self.bus.emit("state", offline=enabled)
+            if enabled and self.agents is not None:
+                await self.agents.cancel()
             session = self.session
             if session is not None and session.mode == "voice":
                 await self._session_launch.cancel_pending()
@@ -185,7 +189,6 @@ class BridgeRuntime:
                 await session.llm.close()  # WALL·E can hold a warm but unused Voice client.
                 session.llm = None
         return {"offline": self.offline}
-
 
 def _rss_mb() -> int:
     try:

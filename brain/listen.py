@@ -84,7 +84,8 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
             continue
         if not guarded:
             fsm.dialogue_event("recognizing")
-        text = (await stt.transcribe(np.concatenate(frames)) or "").strip()
+        audio = np.concatenate(frames)
+        text = (await stt.transcribe(audio) or "").strip()
         if stop_event.is_set() or turn != fsm.turn_id or fsm.state is State.DANCING:
             continue
         if not guarded:
@@ -100,7 +101,8 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
             fsm.dialogue_event("ready")
             print(f"[VAD] 已确认插话，turn={turn}", flush=True)
         print(f"[STT] 转写：{text}", flush=True)
-        fsm.dialogue_event("transcript", text=text)
+        energy = max((rms(frame) for frame in frames), default=0.0)
+        fsm.dialogue_event("transcript", text=text, level=energy, emotion=getattr(stt, "last_emotion", None))
         if not music.enabled:
             if heard := catalog_tag(text):
                 fsm.moves.request(*heard)

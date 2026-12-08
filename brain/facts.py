@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
 
 import httpx
@@ -75,8 +76,12 @@ async def forecast(city: str, day: int, zh: bool) -> str:
 class FactQueries:
     def __init__(self) -> None:
         self.pending: tuple[int, bool] | None = None
+        self.delegate: Callable[[str], str | None] | None = None
 
     async def answer(self, text: str, *, now: datetime | None = None) -> str | None:
+        if self.delegate is not None and (offer := self.delegate(text)) is not None:
+            self.pending = None
+            return offer
         zh = bool(_CHINESE.search(text))
         if _DATE_ZH.search(text) or _DATE_EN.search(text):
             self.pending = None

@@ -111,12 +111,17 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
 
 
 async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settings, actions: bool,
-                      on_search: Callable[[], None] | None) -> AsyncGenerator[str, None]:
+                      on_search: Callable[[], None] | None, *, evidence: list[dict] | None = None) -> AsyncGenerator[str, None]:
     search = getattr(cloud, "search", None)
     tools = cloud.tools() if hasattr(cloud, "tools") else []
     tools = tools if isinstance(tools, list) else []  # 测试替身/旧客户端 → 纯文本路径
     if not tools:
         async with aclosing(_timed(cloud.stream(messages), settings, actions)) as chunks:
+            async for text in chunks:
+                yield text
+        return
+    if evidence:
+        async with aclosing(_timed(cloud.events([*messages, *evidence], tools, final=True), settings, actions)) as chunks:
             async for text in chunks:
                 yield text
         return
@@ -157,6 +162,8 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
     results = [{"role": "tool", "tool_call_id": c["id"], "content": result if i == 0 else SEARCH_UNAVAILABLE}
                for i, c in enumerate(ordered)]
     assistant = {"role": "assistant", "tool_calls": ordered, "content": "".join(preamble) or None}
+    if evidence is not None:
+        evidence.extend((assistant, *results))
     followup = cloud.events([*messages, assistant, *results], tools, final=True)
     async with aclosing(_timed(followup, settings, actions)) as chunks:
         async for text in chunks:
@@ -166,10 +173,11 @@ async def timed_cloud(cloud: CloudClient, messages: list[dict], settings: Settin
 async def resilient_cloud(cloud: CloudClient, messages: list[dict], settings: Settings, actions: bool,
                           on_search: Callable[[], None] | None) -> AsyncGenerator[str, None]:
     """瞬时断连在本轮内最多重试一次；已经吐字则不重试，避免重复播报。"""
+    evidence: list[dict] = []
     for attempt in (1, 2):
         emitted = False
         try:
-            async with aclosing(timed_cloud(cloud, messages, settings, actions, on_search)) as chunks:
+            async with aclosing(timed_cloud(cloud, messages, settings, actions, on_search, evidence=evidence)) as chunks:
                 async for text in chunks:
                     emitted = True
                     yield text

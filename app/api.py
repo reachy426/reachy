@@ -57,15 +57,12 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.get("/api/versions", dependencies=guard)
     async def installed_versions() -> dict[str, Any]:
         return await versions.report(runtime)
-
     @app.post("/api/versions/check", dependencies=guard)
     async def check_versions() -> dict[str, Any]:
         return await versions.report(runtime, check=True)
-
     @app.post("/api/session/connect", dependencies=guard)
     async def connect() -> dict[str, Any]:
         return await runtime.connect()
-
     @app.post("/api/session/start", dependencies=guard)
     async def start(payload: Payload | None = None) -> dict[str, Any]:
         payload = payload or {}
@@ -77,7 +74,6 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     @app.post("/api/session/stop", dependencies=guard)
     async def stop() -> dict[str, Any]:
         return await runtime.stop_session()
-
     @app.post("/api/panic", dependencies=guard)
     async def panic() -> dict[str, Any]:
         return await runtime.panic()
@@ -98,6 +94,10 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
             result["written"] = patch({k: v for k, v in values.items()
                                       if k not in catalog.SECRET_ENVS})
         session = runtime.session
+        if session is not None and "REACHY_OUTPUT_VOLUME" in values:
+            session.update_output_volume()
+        if runtime.agents is not None and not runtime.agents.enabled():
+            await runtime.agents.cancel()
         if payload.get("restart") and result["needsRestart"] and session is not None and session.active:
             await runtime.start_session(session.mode or "voice", session.snapshot()["fx"] or "none",
                                         tuple(result["needsRestart"]))

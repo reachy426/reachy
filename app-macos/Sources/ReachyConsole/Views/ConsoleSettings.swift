@@ -108,6 +108,7 @@ struct ConsoleSettings: View {
         case .settings: SettingsView()
         case .monitor: MonitorView()
         case .appearance: AppearanceView()
+        case .agents: AgentView()
         }
     }
 }

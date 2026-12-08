@@ -36,6 +36,10 @@ def _env(key: str, default: str) -> str:
     return default if val is None or val == "" else val
 
 
+def output_volume() -> float:
+    return min(100, max(0, _int("REACHY_OUTPUT_VOLUME", 100))) / 100
+
+
 def _int(key: str, default: int) -> int:
     try:
         return int(_env(key, str(default)))
@@ -111,6 +115,7 @@ class Settings:
     vad_min_rms: float = max(0.0, _float("VAD_MIN_RMS", 0.0))
     vad_max_speech_sec: float = max(1.0, _float("VAD_MAX_SPEECH_SEC", 15.0))
     vad_model: str = _env("VAD_MODEL", "~/reachy-mini-cli/models/silero_vad.onnx")
+    output_volume: int = 100
 
     # --- LLM ---
     dialogue_log: str = _env("DIALOGUE_LOG", os.path.expanduser("~/.reachy-mini/dialogue.jsonl"))

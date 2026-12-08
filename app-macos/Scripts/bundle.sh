@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-OUT="$HOME/Library/Application Support/Reachy Console/Build"
+OUT="${REACHY_CONSOLE_OUT:-$HOME/Library/Application Support/Reachy Console/Build}"
 APP="$OUT/ReachyConsole.app"
 LINK="$ROOT/build/ReachyConsole.app"
 mkdir -p "$OUT" "$ROOT/build"
@@ -24,6 +24,7 @@ printf 'APPL????' > "$BUNDLE/Contents/PkgInfo"
 
 # Sign outside Documents, where File Provider can put Finder metadata back during signing.
 codesign --force --sign - "$BUNDLE"
+codesign --verify --deep --strict "$BUNDLE"
 rm -rf "$APP"
 mv "$BUNDLE" "$APP"
 codesign --verify --deep --strict "$APP"

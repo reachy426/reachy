@@ -4,7 +4,7 @@ import Security
 /// 密钥只进 macOS 钥匙串；打开 App 时作为环境变量注入后端进程。
 enum Keychain {
     static let service = "console.reachy.mini"
-    static let keys = ["DEEPSEEK_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
+    static let keys = ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
                        "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY"]
 
     static func load(_ account: String) -> String {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,8 @@ def parse_result(text: str, emotion: str, lang: str) -> tuple[str, str | None, b
     code = (lang or "").strip().strip("<|>")
     label = _EMO.get(raw)
     cleaned = strip_hallucinations(text or "")
-    return cleaned, label, code in _DROP_LANG
+    blocked = code in _DROP_LANG and not (code == "yue" and os.getenv("STT_KEEP_YUE") == "1")
+    return cleaned, label, blocked
 
 
 class SenseVoiceSTT:

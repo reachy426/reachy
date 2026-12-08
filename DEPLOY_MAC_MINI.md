@@ -199,13 +199,11 @@ python scripts/gui_smoke.py
 ```sh
 sysctl vm.swapusage; ps -Ao pid,ppid,command | grep app.bridge | grep -v grep
 footprint <pid> | grep phys_footprint   # 真实占用，别看 RSS
-kill -TERM <ppid=1 的孤儿>; sudo purge  # 彻底归零要重启
+python scripts/reclaim.py  # 只列出候选遗留进程与内存占用
 ```
 
 避免复发：一次只跑一套（`main.py` 与 Console 都要 TTS + UAC 设备）；`app/bridge.py` 现带
-parent watchdog，父进程消失 3 s 内自退，并在下次启动时自动 `sweep()` 掉上次残留；不聊天时
-`pkill -f mlx_lm.server` 可腾 3 GB。
+parent watchdog，父进程退出后 bridge 自行收摊。Console 启动默认不清理其他进程。
 
-自动清理：Console 每次启动都会跑 `app/reclaim.py` 的 sweep（只动 `ppid=1` 的本仓库进程）；
-想手动体检/清理用 `python scripts/reclaim.py [--kill] [--purge]`，会打印每个孤儿的 footprint
-和清理前后的 swap。注意 swap 文件由内核按压力回收，没有“立即归还”的接口。
+需要清理时，先用 `python scripts/reclaim.py` 核对候选 PID；确认是遗留进程后再加 `--kill`。
+手动启动 bridge 的 `--reclaim` 也会清理，但必须先取得互动会话锁。swap 由内核逐步回收。

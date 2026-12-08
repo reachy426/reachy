@@ -6,6 +6,7 @@ struct SettingRow: View {
     let item: SettingItem
     @Binding var draft: [String: String?]
     @Environment(AppModel.self) private var model
+    @State private var volume: Double?
 
     private var label: String { locale.ui(item.label) }
     private var value: String { (draft[item.env] ?? nil) ?? item.value.display }
@@ -39,7 +40,21 @@ struct SettingRow: View {
     }
 
     @ViewBuilder private var control: some View {
-        if item.secret {
+        if item.env == "REACHY_OUTPUT_VOLUME" {
+            HStack(spacing: 8) {
+                let level = volume ?? Double(value) ?? 100
+                Slider(value: Binding(get: { level }, set: { volume = $0 }).quantized(in: 0...100, step: 1),
+                       in: 0...100) { Text(label) }.labelsHidden()
+                Text("\(Int(level))%").monospacedDigit().frame(width: 48, alignment: .trailing)
+            }
+            .disabled(model.client == nil)
+            .task(id: volume) {
+                guard let volume else { return }
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                await model.applySettings([item.env: format(volume)], persist: true, restart: false)
+                if !Task.isCancelled { self.volume = nil }
+            }
+        } else if item.secret {
             HStack(spacing: 6) {
                 Image(systemName: model.secrets[item.env] == nil ? "lock.open" : "lock.fill")
                     .foregroundStyle(model.secrets[item.env] == nil ? Color.secondary : Color.teal)

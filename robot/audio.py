@@ -15,7 +15,7 @@ from collections.abc import Callable
 import numpy as np
 import sounddevice as sd
 
-from config import config
+from config import config, output_volume
 
 SAMPLE_RATE = 16000        # 采样率（麦克风与 TTS 统一）
 FRAME_SAMPLES = 480        # 30ms（webrtcvad 帧长）
@@ -51,6 +51,8 @@ class DuplexAudio:
         if self.device is None:
             raise RuntimeError(f"未找到全双工设备：{DEVICE_NAME}")
         self.gain = gain
+        self.output_volume = output_volume()
+        self._output_current = self.output_volume
         self._loop = asyncio.get_running_loop()
         self._mic: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
         self._spk: queue.Queue[tuple[np.ndarray, Callable[[], None] | None]] = queue.Queue(maxsize=24)
@@ -76,6 +78,12 @@ class DuplexAudio:
         self._loop.call_soon_threadsafe(self._put_mic, chunk.copy())
         starts: list[Callable[[], None]] = []
         out = self._read_spk(frames, starts)
+        volume = self.output_volume
+        if volume != self._output_current:
+            out *= volume if frames == 1 else np.linspace(self._output_current, volume, frames, dtype=np.float32)
+            self._output_current = volume
+        elif volume != 1:
+            out *= volume
         outdata[:, 0] = out
         for start in starts:
             self._loop.call_soon_threadsafe(start)

@@ -5,6 +5,8 @@ struct DialogueStageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var transcriptTime = Date.now
+    @State private var clock = StageFrameClock()
+    @State private var introActive = true
     let startupAt: Date?
 
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
@@ -46,6 +48,16 @@ struct DialogueStageView: View {
                     .id(state.presentationID)
             }
         }
+        .environment(\.stageClock, clock)
+        .background(StageFrameDriver(clock: clock, active: !reduceMotion && (showGlow ||
+            state.phase == .listening || state.phase == .speaking || model.preferences.glitch ||
+            model.preferences.motion != .voice || (startupAt != nil && introActive))).frame(width: 0, height: 0))
+        .task(id: startupAt) {
+            guard let startupAt else { introActive = false; return }
+            do { try await Task.sleep(for: .seconds(max(0, StartupRibbon.duration + startupAt.timeIntervalSinceNow))) }
+            catch { return }
+            introActive = false
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(locale.message("对话舞台 · \(status)"))
         .task(id: state.heardUntil) {
@@ -60,6 +72,18 @@ struct DialogueStageView: View {
 
     private var transitionTiming: Animation { .easeOut(duration: reduceMotion ? 0.16 : 0.22) }
 
+    private var transcriptTransition: AnyTransition {
+        guard !reduceMotion, model.preferences.transcriptStyle != "off" else { return .opacity }
+        let variation = Int(state.heardID.uuid.0) % 3
+        let emphatic = state.heardEnergy > 0.11 || ["happy", "surprised", "angry"].contains(state.heardEmotion)
+        let motion: AnyTransition = switch model.preferences.transcriptStyle == "random" ? variation : (emphatic ? 1 : 0) {
+        case 1: .scale(scale: 0.96).combined(with: .offset(y: 7))
+        case 2: .offset(x: variation == 2 ? -9 : 9)
+        default: .offset(y: 3)
+        }
+        return .asymmetric(insertion: .opacity.combined(with: motion), removal: .opacity)
+    }
+
     private var subtitleTransition: AnyTransition {
         .asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)),
                     removal: .opacity)
@@ -70,11 +94,12 @@ struct DialogueStageView: View {
             ZStack {
                 if let heard {
                     Text(locale.message("你：\(heard)")).consoleFont(10.5).foregroundStyle(ConsolePalette.muted).lineLimit(2)
-                        .id(heard)
-                        .transition(subtitleTransition)
+                        .id(state.heardID)
+                        .transition(transcriptTransition)
                 }
             }
-            .animation(transitionTiming, value: heard)
+            .animation(reduceMotion || model.preferences.transcriptStyle == "off" ? nil : transitionTiming, value: state.heardID)
+            .animation(transitionTiming, value: heard == nil)
             ZStack {
                 if let caption = state.caption {
                     Text(caption).consoleFont(20.3, medium: true, relativeTo: .title)
@@ -99,8 +124,8 @@ struct TranscriptLamp: View {
     let start: Date?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
-            let seconds = start.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0
+        StageFrames(interval: 1.0 / 60, paused: reduceMotion) { date in
+            let seconds = start.map { max(0, date.timeIntervalSince($0)) } ?? 0
             let strength = reduceMotion ? 0.67 : Self.intensity(at: seconds)
             let tint = Color(hex: appearance.transcriptTint)
             LinearGradient(stops: [

@@ -8,6 +8,7 @@ enum Panel: String, CaseIterable, Identifiable {
     case models = "模型"
     case vision = "视觉"
     case lab = "实验室"
+    case agents = "Agent"
     case logs = "日志"
     case settings = "高级设置"
     case monitor = "监控"
@@ -23,6 +24,7 @@ enum Panel: String, CaseIterable, Identifiable {
         case .models: "brain"
         case .vision: "eye"
         case .lab: "flask"
+        case .agents: "person.2"
         case .logs: "text.alignleft"
         case .settings: "gearshape"
         case .monitor: "gauge.with.dots.needle.50percent"
@@ -36,12 +38,18 @@ struct RootView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showSettings = false
     @State private var fullScreen = false
+    @State private var settingsHovered = false
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     @State private var selection: Panel = .overview
 
     var body: some View {
         ConsoleSurface(showSettings: $showSettings, selection: $selection,
-                       fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt)
-            .background(FullScreenObserver(fullScreen: $fullScreen))
+                       fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt,
+                       settingsHovered: settingsHovered)
+            .background(WindowControlHover(enabled: model.preferences.hideControls && !accessibilityEnabled && !showSettings,
+                                           settingsVisible: $settingsHovered))
+            .background(FullScreenObserver(fullScreen: $fullScreen).frame(width: 0, height: 0))
             .focusedSceneValue(\.consoleSettings, $showSettings)
     }
 }
@@ -50,9 +58,11 @@ struct ConsoleSurface: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
     @Binding var selection: Panel
+    @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     let fullScreen: Bool
     let reduceTransparency: Bool
     var startupAt: Date? = nil
+    var settingsHovered = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -66,19 +76,12 @@ struct ConsoleSurface: View {
                 ZStack {
                     if black { Color.black }
                     else { ConsoleGlass(reduceTransparency: reduceTransparency) }
-                    if black && crt {
-                        stage(crt: true)
-                            .overlay { CRTStageSurface(oledBlack: true).blendMode(.sourceAtop) }
-                            .compositingGroup()
-                    } else {
-                        stage(crt: crt)
-                    }
-                }
-                .overlay {
-                    if crt && !black { CRTStageSurface(oledBlack: false) }
+                    DialogueStageView(startupAt: startupAt)
+                    if crt { CRTStageSurface(oledBlack: black) }
                 }
             }
-            if showSettings || !fullScreen {
+            let automatic = model.preferences.hideControls && !accessibilityEnabled
+            if showSettings || (automatic ? settingsHovered : !fullScreen) {
                 let locale = model.preferences.language.locale
                 Button {
                     showSettings.toggle()
@@ -106,9 +109,6 @@ struct ConsoleSurface: View {
         .tint(ConsolePalette.accent)
     }
 
-    private func stage(crt: Bool) -> some View {
-        DialogueStageView(startupAt: startupAt).modifier(CRTPhosphor(enabled: crt))
-    }
 }
 
 extension String {

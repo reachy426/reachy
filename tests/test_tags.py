@@ -93,6 +93,8 @@ class SpeechTest(unittest.IsolatedAsyncioTestCase):
         visible = Mock()
         self.assertEqual([s async for s in chat.speech_segments("你好", visible)], ["[nod]第一句有六个字。", "[perk]"])
         visible.assert_called_once()
+        self.assertEqual(len(chat._messages), 1)  # Synthesis is not playback.
+        chat.note_heard("你好", "第一句有六个字。")
         self.assertEqual(chat._messages[-1]["content"], "第一句有六个字。")
 
         async def silent(_):

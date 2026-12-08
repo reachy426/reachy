@@ -12,6 +12,7 @@ def open_io(session, duplex) -> None:
     session.duplex = duplex
     duplex.start()
     fsm = session.fsm = ReachyFSM(session.mini)
+    fsm.facts.delegate = session._factory.get("agent")
     fsm._duplex = duplex
     if session.bus is not None:
         fsm.transcripts = TeeQueue(session.bus)

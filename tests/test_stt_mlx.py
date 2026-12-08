@@ -91,14 +91,14 @@ class STTTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_legacy_override_and_rejection_propagation(self):
         audio = np.ones(1600)
-        with patch("brain.stt.config", SimpleNamespace(stt_engine="whisper", stt_mlx_model="unused")), \
+        with patch("brain.stt.config", replace(config, stt_engine="whisper", stt_mlx_model="unused")), \
                 patch("brain.stt.WhisperSTT") as factory:
             factory.return_value.transcribe = AsyncMock(return_value="")
             factory.return_value.last_language_rejected = True
             stt = STT()
             self.assertEqual(await stt.transcribe(audio, "auto"), "")
             self.assertTrue(stt.last_language_rejected)
-            factory.assert_called_once_with("small", "cpu", "int8")
+            factory.assert_called_once_with("small", "cpu", "int8", initial_prompt=None)
             factory.return_value.transcribe.assert_awaited_once_with(audio, None)
         self.decode.assert_not_called()
 

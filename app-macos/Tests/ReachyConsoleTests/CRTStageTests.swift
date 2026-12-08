@@ -26,8 +26,11 @@ struct CRTStageTests {
             try #require(raster.colorAt(x: 54, y: y)?.usingColorSpace(.sRGB)).greenComponent
         }
         #expect((samples.max() ?? 0) - (samples.min() ?? 0) > 0.10)
-        let corner = try #require(raster.colorAt(x: 12, y: 16)?.usingColorSpace(.sRGB))
-        #expect(corner.greenComponent < 0.50)
+        for y in [16, 17, 18, 19] {
+            let left = try #require(raster.colorAt(x: 12, y: y)?.usingColorSpace(.sRGB))
+            let right = try #require(raster.colorAt(x: 220, y: y)?.usingColorSpace(.sRGB))
+            #expect(abs(left.greenComponent - right.greenComponent) < 0.01)
+        }
     }
 
     @Test(arguments: [false, true]) @MainActor

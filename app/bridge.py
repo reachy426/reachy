@@ -97,14 +97,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fake-mini", action="store_true", help="无硬件替身（冒烟/联调）")
     parser.add_argument("--no-connect", action="store_true", help="启动时不自动连接")
     parser.add_argument("--watch-stdin", action="store_true", help="stdin EOF 时退出（App 所有）")
+    parser.add_argument("--reclaim", action="store_true", help="显式清理遗留进程；默认不清理")
     args = parser.parse_args(argv)
-    if not args.fake_mini:
-        from app.reclaim import sweep
-
-        sweep()   # 上次被强杀的 Console 可能留下 GB 级孤儿，开新会话前先清掉
     owner = contextlib.nullcontext() if args.fake_mini else interaction_owner()
     try:
         with owner:
+            if args.reclaim and not args.fake_mini:
+                from app.reclaim import sweep
+
+                sweep()
             return _serve(args)
     except InteractionBusy as exc:
         print(exc, file=sys.stderr, flush=True)

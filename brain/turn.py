@@ -41,6 +41,7 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
         return
     fsm._interrupt = asyncio.Event()
     fsm._reply_parts = []
+    consumed: list[str] = []
     fsm.transition(State.THINKING)
     fsm.dialogue_event("thinking")
     mode = fsm.think.begin(time.monotonic(), text)  # 0 微晃 / 1 歪头 / 2 缓低头
@@ -71,7 +72,7 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
     try:
         await stream_speak(turn, text, llm, tts, duplex, stop_event,
                            lambda: turn == fsm.turn_id, fsm._on_speech_start, fsm._set_rms,
-                           on_segment=note_segment, on_tag=on_action,
+                           on_segment=note_segment, on_consumed=consumed.append, on_tag=on_action,
                            on_visible=fsm._reset_cues, on_thinking=thinking,
                            on_playback=fsm.dialogue_event if fsm.dialogue is not None else None,
                            interrupt=fsm._interrupt, lookup=fsm.facts.answer, await_playback=True)
@@ -86,8 +87,10 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
                             if fsm._speech_guard else fsm._guard_until)
         if fsm.state is State.THINKING and turn == fsm.turn_id and not fsm._interrupt.is_set():
             fsm.dialogue_event("ready")  # 本轮没有可播放的 PCM。
-        fsm._speech_guard, reply = False, "".join(fsm._reply_parts)
-        if not reply and turn == fsm.turn_id and not fsm._interrupt.is_set():
+        fsm._speech_guard, reply = False, " ".join(consumed)
+        if reply and (note := getattr(llm, "note_heard", None)) is not None:
+            note(text, reply)
+        if not fsm._reply_parts and turn == fsm.turn_id and not fsm._interrupt.is_set():
             fsm._unspoken.clear()
         await asyncio.to_thread(append_turn, turn, getattr(llm, "engine", "local"), text, reply,
                                 fsm._interrupt.is_set())

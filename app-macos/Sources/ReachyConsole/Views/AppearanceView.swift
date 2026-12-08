@@ -44,6 +44,12 @@ struct AppearanceView: View {
                     Toggle(locale.ui("Stripe 图形条纹"), isOn: $model.preferences.stripe).toggleStyle(.switch)
                     Toggle(locale.ui("CRT 舞台显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
                     Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
+                    Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
+                    Picker(locale.ui("我的转录动画"), selection: $model.preferences.transcriptStyle) {
+                        Text(locale.ui("随声音")).tag("voice")
+                        Text(locale.ui("随机入场")).tag("random")
+                        Text(locale.ui("关闭动画")).tag("off")
+                    }
                     ReachyMark(phase: .speaking, level: 0.6, startupAt: nil)
                         .frame(height: 108)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {

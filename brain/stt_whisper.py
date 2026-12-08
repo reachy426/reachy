@@ -21,10 +21,12 @@ _MAX_COMPRESSION = 2.4                   # 高于此值视为重复循环
 class STT:
     """加载一次模型，多次转写。传 numpy 数组绕开 av.decode_audio 兼容问题。"""
 
-    def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8") -> None:
+    def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8",
+                 *, cached_only: bool = False, initial_prompt: str | None = None) -> None:
         from faster_whisper import WhisperModel
 
-        self._model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        self._model = WhisperModel(model_size, device=device, compute_type=compute_type, local_files_only=cached_only)
+        self._initial_prompt = initial_prompt
 
     async def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
         """转写音频：白名单(zh/en)外的高置信语种直接丢弃，低置信度回退中文，并丢掉字幕幻觉。"""
@@ -49,6 +51,7 @@ class STT:
             language=language,
             temperature=0.0,
             condition_on_previous_text=False,
+            initial_prompt=self._initial_prompt,
             without_timestamps=True,  # 短句不需要时间戳，避免 seek 不前进把倾听线程卡死
             vad_filter=False,
         )

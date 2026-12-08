@@ -25,6 +25,7 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                        is_current: Callable[[], bool], on_start: Callable[[], None],
                        set_rms: Callable[[float], None],
                        on_segment: Callable[[str], None] | None = None, *,
+                       on_consumed: Callable[[str], None] | None = None,
                        on_tag: Callable[[str], None] | None = None,
                        on_visible: Callable[[], None] | None = None,
                        on_thinking: Callable[[], None] | None = None,
@@ -102,6 +103,14 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             if action is not None:
                 emit(action)
 
+        def finished(plain: str) -> None:
+            if not active():
+                return
+            if on_consumed is not None:
+                on_consumed(plain)
+            if captions:
+                played("ready", "", 0.0)
+
         async def play(plain: str, action: str | None) -> None:
             nonlocal first
             if not any(ch.isalnum() for ch in plain):
@@ -128,16 +137,16 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
                         signal = meter.features(chunk, level)
                         await marked_write(chunk, partial(played, phase, plain if not began else "", level, action,
                                                           **signal))
-                        began = True
                     elif marked_write is not None and action and on_tag:
                         await marked_write(chunk, partial(emit, action))
                     else:
                         await duplex.write(chunk)
                         if action:
                             emit(action)
+                    began = True
                     action = None
-            if began and active() and boundary is not None:
-                await boundary(partial(played, "ready", "", 0.0))
+            if began and active() and boundary is not None and (captions or on_consumed is not None):
+                await boundary(partial(finished, plain))
 
         while (seg := await q.get()) is not None and active():
             plain, action = tags.split(seg)

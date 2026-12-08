@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 SECRETS = (
-    "DEEPSEEK_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
+    "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
     "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY",
 )
 
@@ -40,6 +40,7 @@ SETTINGS: tuple[dict, ...] = (
     _spec("REACHY_FX", None, "voice", "声线预设", "choice", "hot",
           choices=["clean", "eve_cute", "walle_metal", "pocket_bot", "tiny_spk", "none"]),
     _spec("REACHY_FX_PARAMS", None, "voice", "声线参数文件", "path", "process"),
+    _spec("REACHY_OUTPUT_VOLUME", "output_volume", "voice", "Reachy 扬声器音量", "int", "hot", min=0, max=100, step=1),
     # --- TTS ---
     _spec("TTS_MODEL_SIZE", "tts_model_size", "voice", "TTS 模型规模", "choice", "tts",
           choices=["0.6b", "1.7b"]),
@@ -63,7 +64,9 @@ SETTINGS: tuple[dict, ...] = (
           choices=["sensevoice", "mlx_whisper", "whisper"]),
     _spec("STT_MLX_MODEL", "stt_mlx_model", "stt", "MLX Whisper 模型", restart="stt"),
     _spec("STT_SENSEVOICE_DIR", "stt_sensevoice_dir", "stt", "SenseVoice 目录", "path", "stt"),
-    _spec("STT_INITIAL_PROMPT", "stt_initial_prompt", "stt", "初始提示词（建议留空）", restart="stt"),
+    _spec("STT_INITIAL_PROMPT", "stt_initial_prompt", "stt", "Whisper 热词提示", restart="stt"),
+    _spec("STT_RECHECK", None, "stt", "空转写用已缓存 Whisper 复核", "bool", "hot"),
+    _spec("STT_KEEP_YUE", None, "stt", "保留判为粤语的转写", "bool", "hot"),
     # --- VAD ---
     _spec("VAD_SILENCE_FRAMES", "vad_silence_frames", "stt", "收尾静音帧", "int", "session",
           min=3, max=60),
@@ -74,7 +77,11 @@ SETTINGS: tuple[dict, ...] = (
     _spec("VAD_MODEL", "vad_model", "stt", "Silero ONNX 路径", "path", "session"),
     # --- LLM ---
     _spec("LLM_MODE", "llm_mode", "brain", "对话路由", "choice", "llm",
-          choices=["auto", "cloud", "local"]),
+          choices=["auto", "cloud", "local", "smart"]),
+    _spec("OPENAI_CHAT_ENABLED", None, "brain", "启用 OpenAI 聊天线路", "bool", "llm"),
+    _spec("OPENAI_CHAT_MODEL", None, "brain", "OpenAI 聊天模型", "choice", "llm", choices=["gpt-6.1-terra", "gpt-6-luna"]),
+    _spec("OPENAI_API_KEY", None, "brain", "OpenAI API Key（钥匙串）", "secret", "llm"),
+    _spec("REACHY_AGENT_ENABLED", None, "brain", "允许提交本地 Agent 任务", "bool", "hot"),
     _spec("LLM_BASE_URL", "llm_base_url", "brain", "本地 LLM 端点", restart="llm"),
     _spec("LLM_MODEL", "llm_model", "brain", "本地 LLM 模型", restart="llm"),
     _spec("DEEPSEEK_MODEL", "cloud_model", "brain", "云端模型 ID", restart="llm"),

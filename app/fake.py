@@ -35,7 +35,10 @@ class FakeDuplex:
     """读永远返回静音帧；写只计数，避免占用真实设备。"""
 
     def __init__(self, gain: float = 1.0) -> None:
+        from config import output_volume
+
         self.gain = gain
+        self.output_volume = output_volume()
         self.fx = None
         self.played = 0
         self._stop = asyncio.Event()

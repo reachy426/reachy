@@ -1,4 +1,25 @@
 /* Chinese source keys and English UI translations. */
+"Reachy 扬声器音量" = "Reachy speaker volume";
+"Whisper 热词提示" = "Whisper vocabulary hint";
+"空转写用已缓存 Whisper 复核" = "Retry empty transcripts with cached Whisper";
+"保留判为粤语的转写" = "Keep transcripts detected as Cantonese";
+"启用 OpenAI 聊天线路" = "Use OpenAI for routine cloud chat";
+"OpenAI 聊天模型" = "OpenAI chat model";
+"OpenAI API Key（钥匙串）" = "OpenAI API key (Keychain)";
+"允许提交本地 Agent 任务" = "Enable simulated agent tasks";
+"本地 Agent" = "Local agents";
+"真实执行尚未通过隔离验证" = "Real execution is disabled until isolation is verified";
+"要委托的任务" = "Task to delegate";
+"预览任务" = "Preview task";
+"Agent 任务" = "Agent task";
+"确认运行" = "Run simulation";
+"取消任务" = "Cancel task";
+"确认模拟 Agent 任务？" = "Simulate this agent task?";
+"自动隐藏舞台控件" = "Auto-hide stage controls";
+"我的转录动画" = "My transcript animation";
+"随机入场" = "Random entrance";
+"系统模糊混合" = "Native blur mix";
+"未启用时，两条滑杆调节系统模糊的混合量和窗体染色透明度。实时模糊需要屏幕录制权限。" = "With Live Blur off, adjust the native blur mix and window tint transparency. Live Blur requires Screen Recording permission.";
 "语言" = "Language";
 "界面语言" = "App language";
 "跟随系统" = "System";

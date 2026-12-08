@@ -14,8 +14,8 @@ struct VoiceHalo: View {
 
     var body: some View {
         let intensity = reduceMotion ? 0.75 : 0.65 + level * 0.30
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { tick in
-            let runTime = startedAt.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0
+        StageFrames(interval: 1.0 / 60, paused: !moving) { date in
+            let runTime = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
             let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime)
             ZStack {
                 glow(.listening, intensity: intensity, frame: frame)

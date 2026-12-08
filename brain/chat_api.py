@@ -25,6 +25,8 @@ from music.player_control import CONTROL_PROMPT, CONTROL_TOOLS, PLAY_PROMPT, PLA
 _LOG = logging.getLogger(__name__)
 _PROMPT = [{"role": "user", "content": "你好"}]
 _CLOUD_URL = "https://api.deepseek.com/chat/completions"
+_OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+_TOOL_MODELS = {"deepseek-chat", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "gpt-6.1-terra", "gpt-6-luna"}
 _cloud_http: httpx.AsyncClient | None = None
 
 
@@ -57,7 +59,7 @@ def cloud_error(exc: Exception) -> str:
         detail = str(response.json()["error"]["message"])
     except (ValueError, KeyError, TypeError, httpx.ResponseNotRead):
         pass
-    for key in ("DEEPSEEK_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY"):
+    for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY"):
         if secret := os.getenv(key):
             detail = detail.replace(secret, "[REDACTED]")
     detail = re.sub(r"(?i)\b(?:bearer\s+|sk-|tvly-)[a-z0-9_.-]+", "[REDACTED]", detail)
@@ -65,14 +67,16 @@ def cloud_error(exc: Exception) -> str:
 
 
 class CloudClient:
-    def __init__(self, key: str, model: str | None = None, *, search: Search | None = None) -> None:
+    def __init__(self, key: str, model: str | None = None, *, search: Search | None = None,
+                 openai: bool = False) -> None:
         self._headers = {"Authorization": f"Bearer {key}"}
         self.model = model or config.cloud_model
-        self.search = search if self.model == "deepseek-chat" else None
+        self.openai, self.url = openai, _OPENAI_URL if openai else _CLOUD_URL
+        self.search = search if self.model in _TOOL_MODELS else None
 
     def tools(self) -> list[dict]:
         """本轮可用工具：搜索（有 Key）与按需单帧视觉（VLM 就绪）。"""
-        if self.model != "deepseek-chat":
+        if self.model not in _TOOL_MODELS:
             return []
         return ([WEB_SEARCH] if self.search is not None else []) + \
             ([SEE_CAMERA] if vision_available() else []) + \
@@ -85,11 +89,14 @@ class CloudClient:
         return "\n".join(text for text, enabled in hints if enabled)
 
     def _body(self, messages: list[dict], *, stream: bool) -> dict:
-        return {"model": self.model, "messages": messages, "max_tokens": 512 if stream else 1,
-                "stream": stream, "temperature": config.cloud_temperature, "thinking": {"type": "disabled"}}
+        base = {"model": self.model, "messages": messages, "stream": stream}
+        if self.openai:
+            return {**base, "max_completion_tokens": 512 if stream else 8, "reasoning_effort": "none"}
+        return {**base, "max_tokens": 512 if stream else 1, "temperature": config.cloud_temperature,
+                "thinking": {"type": "disabled"}}
 
     async def probe(self) -> None:
-        response = await _cloud_session().post(_CLOUD_URL, headers=self._headers,
+        response = await _cloud_session().post(self.url, headers=self._headers,
                                                json=self._body(_PROMPT, stream=False))
         response.raise_for_status()
         if not response.json().get("choices"):
@@ -105,11 +112,12 @@ class CloudClient:
     async def events(self, messages: list[dict], tools: list[dict] | None = None, *,
                      final: bool = False) -> AsyncGenerator[dict, None]:
         body = self._body(messages, stream=True)
+        body["stream_options"] = {"include_usage": True}
         if tools:
             body["tools"] = tools
             if final:
                 body["tool_choice"] = "none"
-        async with _cloud_session().stream("POST", _CLOUD_URL, headers=self._headers, json=body) as response:
+        async with _cloud_session().stream("POST", self.url, headers=self._headers, json=body) as response:
             if response.is_error:
                 await response.aread()
             response.raise_for_status()
@@ -123,6 +131,9 @@ class CloudClient:
                     event = json.loads(data)
                     if event.get("error"):
                         raise CloudStreamError("DeepSeek SSE error")
+                    if usage := event.get("usage"):
+                        print(f"[LLM_USAGE] {self.model} in={usage.get('prompt_tokens', 0)} "
+                              f"out={usage.get('completion_tokens', 0)}", flush=True)
                     choices = event.get("choices") or []
                     if choices:
                         delta = choices[0].get("delta") or {}
@@ -196,12 +207,18 @@ def make_chat():
         raise ValueError("离线对话只允许回环地址的本地 LLM")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     search = os.getenv("WEB_SEARCH_ENABLED", str(config.web_search_enabled)).lower() in ("1", "true", "yes", "on")
+    lookup = Search.from_env() if search and mode != "local" else None
     cloud = CloudClient(key, model=os.getenv("DEEPSEEK_MODEL", config.cloud_model),
-                        search=Search.from_env() if search else None) if key and mode != "local" else None
+                        search=lookup) if key and mode != "local" else None
+    flash = CloudClient(key, "deepseek-flash", search=lookup) if cloud is not None else None
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    companion = CloudClient(openai_key, os.getenv("OPENAI_CHAT_MODEL", "gpt-6.1-terra"), search=lookup, openai=True) if (
+        openai_key and mode != "local" and os.getenv("OPENAI_CHAT_ENABLED") == "1"
+    ) else None
     if cloud is not None:
         print(f"[CLOUD] model={cloud.model} "
               f"tools={[tool['function']['name'] for tool in cloud.tools()]}", flush=True)
     return HybridChat(
-        mode=mode, cloud=cloud, local=LocalClient(url, model),
+        mode=mode, cloud=cloud, flash=flash, companion=companion, local=LocalClient(url, model),
         memory=Memory(Path.home() / ".reachy-mini" / "profile.json"),
     )

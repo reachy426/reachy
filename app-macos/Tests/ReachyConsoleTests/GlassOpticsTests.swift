@@ -21,6 +21,16 @@ struct GlassOpticsTests {
         #expect(state(1, 0).mode(authorized: true) == .solid)
     }
 
+    @Test func nativeMixIsAdjustableAndFullyClearAtMaximumTransparency() {
+        let clear = NativeGlassMix(blur: 1, transparency: 1)
+        #expect(clear.material == 0 && clear.tint == 0)
+        let tintOnly = NativeGlassMix(blur: 0, transparency: 0.5)
+        #expect(tintOnly.material == 0 && tintOnly.tint == 0.5)
+        let mixed = NativeGlassMix(blur: 0.5, transparency: 0.5)
+        #expect(mixed.material == 0.5 && mixed.tint < tintOnly.tint)
+        #expect(NativeGlassMix(blur: 0.5, transparency: 0.95).material < mixed.material)
+    }
+
     @Test func captureCoordinatesClipAndConvertToDisplayLocalTopLeft() throws {
         let region = try #require(GlassRegion(windowSurface: CGRect(x: 250, y: 640, width: 200, height: 340),
                                                display: CGRect(x: 300, y: 480, width: 600, height: 450), displayID: 1))

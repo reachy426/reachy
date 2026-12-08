@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ConsoleGlass: View {
@@ -8,9 +9,15 @@ struct ConsoleGlass: View {
         Group {
             if reduceTransparency {
                 Color(hex: appearance.windowTint)
-            } else {
+            } else if appearance.capture && CGPreflightScreenCaptureAccess() {
                 WindowBackdrop(optics: GlassOptics(blur: appearance.blur, transparency: appearance.transparency,
-                    tint: appearance.windowTint, captureEnabled: appearance.capture, reduceTransparency: false))
+                    tint: appearance.windowTint, captureEnabled: true, reduceTransparency: false))
+            } else {
+                let mix = NativeGlassMix(blur: appearance.blur, transparency: appearance.transparency)
+                ZStack {
+                    if mix.material > 0 { NativeGlass(opacity: mix.material) }
+                    Color(hex: appearance.windowTint).opacity(mix.tint)
+                }
             }
         }
         .accessibilityHidden(true)

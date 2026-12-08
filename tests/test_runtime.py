@@ -54,11 +54,16 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([vad.reset_count for vad in fsm.vads], [1, 1])
             yield "[nod]这是已经生成的回复。"
 
+        class ImmediatePlayback(FakeDuplex):
+            async def write_boundary(self, callback):
+                callback()
+
         llm = Mock(engine="cloud", speech_segments=segments)
         self.assertEqual(THINK_DELAY, 0.45)
         with patch("brain.speak.THINK_DELAY", 0.001), patch.object(fsm.overlay, "trigger", trigger), \
                 patch.object(fsm.overlay, "reset", reset), patch("brain.turn.print") as output:
-            await fsm._generate_and_speak(1, "原文\n续句", llm, FakeTTS(n=2), FakeDuplex(), asyncio.Event())
+            await fsm._generate_and_speak(1, "原文\n续句", llm, FakeTTS(n=2), ImmediatePlayback(), asyncio.Event())
+        llm.note_heard.assert_called_once_with("原文\n续句", "这是已经生成的回复。")
         self.assertEqual([c.args[0] for c in trace.call_args_list], ["thinking", "reset", "speak", "nod"])
         logs = [call.args[0] for call in output.call_args_list
                 if call.args[0].startswith(("[TURN]", "[REPLY]"))]

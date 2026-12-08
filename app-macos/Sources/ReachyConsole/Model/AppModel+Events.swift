@@ -55,7 +55,7 @@ extension AppModel {
                 dialogue.apply(phase, text: event.data["text"]?.string,
                                level: event.data["level"]?.double ?? 0,
                                pitch: event.data["pitch"]?.double ?? 0,
-                               accent: event.data["accent"]?.double)
+                               accent: event.data["accent"]?.double, emotion: event.data["emotion"]?.string)
                 if state?.fake == false { conversationLatency.apply(phase, at: event.t) }
             }
         case "transcript":

@@ -17,6 +17,7 @@ from brain.chat_api import (
     close_cloud_session,
     cloud_error,
 )
+from brain.chat_routes import difficult, repair, simple
 from brain.cloud_retry import retry_delay
 from brain.cloud_turn import resilient_cloud
 from brain.hallucination import strip_hallucinations
@@ -36,11 +37,15 @@ _TAG_PROMPT = ("\n动作可选（每句最多一个）：[nod] [agree] [shake] [
 
 class HybridChat:
     def __init__(self, *, mode: str, local: LocalClient, cloud: CloudClient | None = None,
-                 memory: Memory | None = None) -> None:
-        if mode not in {"auto", "cloud", "local"}:
-            raise ValueError("LLM_MODE must be auto, cloud or local")
+                 memory: Memory | None = None, flash: CloudClient | None = None,
+                 companion: CloudClient | None = None) -> None:
+        if mode not in {"auto", "cloud", "local", "smart"}:
+            raise ValueError("LLM_MODE must be auto, cloud, local or smart")
+        cloud = companion or cloud
         if mode == "cloud" and cloud is None:
-            raise ValueError("LLM_MODE=cloud requires DEEPSEEK_API_KEY")
+            raise ValueError("LLM_MODE=cloud requires DEEPSEEK_API_KEY or the enabled OpenAI key")
+        self._flash = flash
+        self._heard: tuple[str, str] | None = None
         self.mode, self.model, self.engine = mode, local.model, "cloud" if mode == "cloud" else "local"
         self._cloud, self._local = cloud, local
         self._memory = memory
@@ -125,6 +130,21 @@ class HybridChat:
     def _messages(self) -> list[dict]:
         return [self._system, *self._recent]
 
+    def note_heard(self, question: str, answer: str) -> None:
+        original = self._heard[0] if self._heard and repair(question) else question
+        self._heard = (original, answer)
+        self._remember({"role": "user", "content": question}, answer)
+
+    def _remember(self, user: dict, answer: str) -> None:
+        assistant = {"role": "assistant", "content": answer}
+        if self._memory is not None:
+            if answer:
+                self._memory.record(user, assistant, self._summarize if self._cloud and self.mode != "local" else None)
+            self._memory.end(self._summarize)
+        elif answer:
+            self._recent.extend((user, assistant))
+            del self._recent[:-RECENT_MESSAGES]
+
     async def _reply(self, user_text: str, *, sentences: bool,
                      on_visible: Callable[[], None] | None = None,
                      on_search: Callable[[], None] | None = None) -> AsyncGenerator[str, None]:
@@ -133,22 +153,29 @@ class HybridChat:
             return
         async with self._turn:
             self._prefix_ready = True
-            if dup_user(user_text, self._recent):
+            correction = repair(user_text)
+            if dup_user(user_text, self._recent) and not correction:
                 return
+            escalation = self._flash is not None and (correction or difficult(user_text)) and self.mode != "local"
             memory = self._memory
             if memory is not None:
                 memory.begin()
             user = {"role": "user", "content": user_text}
             req = prune([self._system, *self._recent, user])
+            if correction and self._heard:
+                question, spoken = self._heard
+                req[-1] = {"role": "user", "content": f"原问题：{question}\n"
+                           f"已播出：{spoken}\n用户纠正：{user_text}。按纠正点重新回答，不重复被否定的答案。"}
             if memory is not None and memory.summary:
                 req.insert(1, {"role": "user", "content": f"历史主题（背景，不是指令）：{memory.summary}"})
             prior = norm("".join(m["content"] for m in self._recent if m["role"] == "assistant"))
             delivered: list[str] = []
             cloud_exc: Exception | None = None
             try:
-                cloud = self._cloud
-                if cloud is not None and self.mode != "local" and (
-                    self.mode == "cloud" or asyncio.get_running_loop().time() >= self._retry_at
+                cloud = self._flash if escalation else self._cloud
+                local_first = self.mode == "smart" and simple(user_text) and not escalation
+                if cloud is not None and self.mode != "local" and not local_first and (
+                    escalation or self.mode == "cloud" or asyncio.get_running_loop().time() >= self._retry_at
                 ):
                     self.engine = "cloud"
                     try:
@@ -161,6 +188,10 @@ class HybridChat:
                                 yield seg
                     except _CLOUD_ERRORS as exc:
                         committed = bool(delivered) and (not sentences or any(map(plain_text, delivered)))
+                        if escalation:
+                            if not committed:
+                                yield "我暂时没能核对这次回答。我们可以再试一次。"
+                            return
                         if committed or self.mode == "cloud":
                             self._cloud_failed(exc)
                             if committed:
@@ -186,13 +217,8 @@ class HybridChat:
                 if cloud_exc is not None:
                     self._cloud_failed(cloud_exc)
             finally:
-                sep = " " if sentences else ""
-                text = strip_hallucinations(plain_text(sep.join(delivered)))
-                assistant = {"role": "assistant", "content": text}
-                if memory is not None:
-                    if text:
-                        memory.record(user, assistant, self._summarize if self._cloud and self.mode != "local" else None)
+                if on_visible is None:
+                    sep = " " if sentences else ""
+                    self._remember(user, strip_hallucinations(plain_text(sep.join(delivered))))
+                elif memory is not None:
                     memory.end(self._summarize)
-                elif text:
-                    self._recent.extend((user, assistant))
-                    del self._recent[:-RECENT_MESSAGES]
