@@ -60,6 +60,17 @@ class Director:
         self._pulse_at = -1e9
         self._last_mode: bool | None = None
         self._kind = ""
+        self._lock: str | None = None   # GUI 手动锁定曲风（切歌不解除）
+
+    def lock(self, name: str) -> str:
+        """手动锁定曲风：切歌也保持，直到 unlock。"""
+        self._lock = name
+        self._preset = name
+        return name
+
+    def unlock(self) -> None:
+        self._lock = None
+        self._preset = None
 
     @property
     def blocked(self) -> bool:
@@ -94,7 +105,7 @@ class Director:
         key = track_key(playback)
         if key != self._track:  # 新曲：一次脉冲 + 重评曲风
             self._track, self._started = key, now
-            self._preset = None
+            self._preset = self._lock
             self._kind = ""
             self._pulse_at = now
             pulse = self._pulse(now)
