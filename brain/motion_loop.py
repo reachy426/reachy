@@ -23,6 +23,7 @@ from motion.life_moves import apply as life_moves
 from motion.mixer import library_limits
 from music.loop import MusicRuntime
 from music.presets import clamp_neck
+from music.stage_beats import StageBeats
 
 STATUS_SEC = STATUS_INTERVAL
 _EMPTY = Features(0, 0.0, 0.0, 1.0, True)
@@ -53,7 +54,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     pll = BeatPLL()
     hits, jitter = HitMotion(pll), Jitter()
     pll_marks = [0.0, ""]          # (已消费的事件时刻, 曲目标识)
-    engine = MusicRuntime(getattr(fsm, "dsp", None))
+    emit = getattr(fsm, "dialogue", None)
+    engine = MusicRuntime(getattr(fsm, "dsp", None), stage_beat=StageBeats(emit) if emit else None)
     pet = getattr(fsm, "pet_engine", None)     # walle：姿态 + 音频
     pet_audio = pet or getattr(fsm, "pet_audio", None)  # voice：只出声，不动姿态
     greeter = Greeter(config.proactive_greet_enabled, config.proactive_away_sec,

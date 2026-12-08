@@ -4,13 +4,14 @@ struct VoiceHalo: View {
     let phase: DialogueStageState.Phase
     let level: Double
     let radius: CGFloat
+    var musicAccent: MusicStageBeat.Pulse? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageAppearance) private var appearance
     @State private var startedAt: Date?
     @State private var elapsed: TimeInterval = 0
     @State private var motion: HaloMotion?
 
-    private var moving: Bool { !reduceMotion && (phase == .listening || phase == .speaking) }
+    private var moving: Bool { !reduceMotion && (phase == .listening || phase == .speaking || musicAccent != nil) }
 
     var body: some View {
         let intensity = reduceMotion ? 0.75 : 0.65 + level * 0.30
@@ -19,7 +20,8 @@ struct VoiceHalo: View {
             let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime)
             ZStack {
                 glow(.listening, intensity: intensity, frame: frame)
-                glow(.speaking, intensity: intensity, frame: frame)
+                let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
+                glow(.speaking, intensity: intensity, frame: frame, musicPulse: pulse)
             }
         }
         .onChange(of: moving, initial: true) { _, moving in
@@ -35,10 +37,12 @@ struct VoiceHalo: View {
         .accessibilityHidden(true)
     }
 
-    private func glow(_ activePhase: DialogueStageState.Phase, intensity: Double, frame: HaloFlowFrame) -> some View {
+    private func glow(_ activePhase: DialogueStageState.Phase, intensity: Double, frame: HaloFlowFrame,
+                      musicPulse: Double = 0) -> some View {
         HaloLight(frame: frame, radius: radius, warm: activePhase == .speaking,
                   tintRGB: activePhase == .speaking ? appearance.speakTint : appearance.listenTint)
-            .opacity(phase == activePhase ? intensity : 0)
+            .scaleEffect(1 + 0.18 * musicPulse)
+            .opacity(max(phase == activePhase ? intensity : 0, musicPulse))
             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: phase)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
     }

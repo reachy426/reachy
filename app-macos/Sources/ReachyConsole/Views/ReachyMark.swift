@@ -6,6 +6,7 @@ struct ReachyMark: View {
     let startupAt: Date?
     var pitch: Double = 0
     var accent: Double = 0
+    var kick: MusicStageBeat.Pulse? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageFullScreen) private var fullScreen
     @Environment(\.stageAppearance) private var appearance
@@ -29,10 +30,12 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0)
+                    let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0 || kick != nil)
                     StageFrames(interval: 1.0 / 60, paused: !animate) { date in
                         let time = accumulated + max(0, date.timeIntervalSince(anchor)) * appearance.speed
+                        let pulse = reduceMotion ? 0 : kick?.energy(at: date) ?? 0
                         animatedGlyph(radius: radius, time: time)
+                            .scaleEffect(1 + 0.16 * pulse)
                     }
                     .frame(width: 2.54 * radius, height: 2.54 * radius)
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)

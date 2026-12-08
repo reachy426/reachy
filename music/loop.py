@@ -54,8 +54,9 @@ def format_status(preset: str, track: str, bpm: float, groove, features,
 class MusicRuntime:
     """持有后台 worker + 导演；每 tick 输出 (律动偏移, 机身附加角, 状态行)。"""
 
-    def __init__(self, dsp=None) -> None:
+    def __init__(self, dsp=None, *, stage_beat=None) -> None:
         self.dsp = dsp                        # AudioDsp：切歌时热切换混音模板
+        self.stage_beat = stage_beat
         self._dsp_key = ""
         api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
         if api is None:
@@ -68,10 +69,8 @@ class MusicRuntime:
         self.preset_name, self._next_status, self._next_beat = "indie", 0.0, 0.0
         self.mic_music = False       # 无元数据时，麦克风稳定锁拍 ≥3s 后启用音乐态
         self._mic_since: float | None = None
-        self._last_meta = ""
         self.delay = FeatureDelay(config.music_audio_delay_ms)
-        self._prior_track = ""
-        self._prior_logged = ""
+        self._last_meta = self._prior_track = self._prior_logged = ""
         self.pulse = 0.0
         if debug.ACTIVE:  # 标注瞬间用 AppleScript 位置修正轮询滞后
             from music.applescript import position
@@ -161,6 +160,8 @@ class MusicRuntime:
         self._apply_mode(decision, now, playback)
         self._track_meta(playback)
         self._update_mic_music(playback, features, groove, now)
+        if self.stage_beat is not None:
+            self.stage_beat(features, now, active=music.enabled or self.mic_music)
         if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
             self.worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
         self.preset_name = decision.preset

@@ -8,6 +8,7 @@ struct DialogueStageView: View {
     @State private var transcriptTime = Date.now
     @State private var clock = StageFrameClock()
     @State private var introActive = true
+    @State private var expiredBeat: Date?
     let startupAt: Date?
 
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
@@ -23,6 +24,9 @@ struct DialogueStageView: View {
     }
 
     var body: some View {
+        let beat = reduceMotion || model.demo.running ? MusicStageBeat() : model.musicBeat
+        let beatEnd = beat.end
+        let pulsing = beatEnd.map { $0 != expiredBeat && $0 > .now } ?? false
         GeometryReader { proxy in
             let markSize = CGSize(width: proxy.size.width * 0.70, height: proxy.size.height * 0.38)
             let radius = StartupRibbon.radius(in: markSize)
@@ -38,11 +42,13 @@ struct DialogueStageView: View {
                 .position(x: center.x, y: proxy.size.height * 0.83)
                 .animation(transitionTiming, value: showGlow)
                 .id(state.presentationID)
-                VoiceHalo(phase: state.phase, level: state.level, radius: radius)
+                VoiceHalo(phase: state.phase, level: state.level, radius: radius,
+                          musicAccent: pulsing ? beat.accent : nil)
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
-                           pitch: state.pitch, accent: state.accent)
+                           pitch: state.pitch, accent: state.accent,
+                           kick: pulsing ? beat.kick : nil)
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 subtitles.padding(.top, proxy.size.height * 0.60)
@@ -52,10 +58,16 @@ struct DialogueStageView: View {
         .environment(\.stageClock, clock)
         .background(StageFrameDriver(
             clock: clock,
-            active: !reduceMotion && (showGlow || state.phase == .listening
+            active: !reduceMotion && (pulsing || showGlow || state.phase == .listening
                 || state.phase == .speaking || model.preferences.glitch
                 || model.preferences.motion != .voice || (startupAt != nil && introActive)),
             maxRefresh: fullScreen).frame(width: 0, height: 0))
+        .task(id: beatEnd) {
+            guard let beatEnd else { return }
+            do { try await Task.sleep(for: .seconds(max(0, beatEnd.timeIntervalSinceNow))) }
+            catch { return }
+            expiredBeat = beatEnd
+        }
         .task(id: startupAt) {
             guard let startupAt else { introActive = false; return }
             do { try await Task.sleep(for: .seconds(max(0, StartupRibbon.duration + startupAt.timeIntervalSinceNow))) }
