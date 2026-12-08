@@ -42,12 +42,23 @@ struct DialogueStageTests {
         #expect(model.dialogue.caption == nil)
     }
 
-    @Test @MainActor func customFontCoversChineseAndLatin() {
+    @Test(arguments: [false, true]) @MainActor
+    func consoleFontsShapeChineseLatinAndEmoji(medium: Bool) throws {
         #expect(ConsoleType.bundled)
-        let font = CTFontCreateWithName("SourceHanSansCN-Regular" as CFString, 16, nil)
-        let text = Array("小瑞 Reachy 27，。".utf16)
-        var glyphs = [CGGlyph](repeating: 0, count: text.count)
-        #expect(CTFontGetGlyphsForCharacters(font, text, &glyphs, text.count))
-        #expect(glyphs.allSatisfy { $0 != 0 })
+        let font = try #require(ConsoleType.face(16, medium: medium))
+        let key = NSAttributedString.Key(kCTFontAttributeName as String)
+        let text = NSAttributedString(string: "小瑞 Reachy 27，。🎶", attributes: [key: font])
+        let runs = try #require(CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as? [CTRun])
+        let faces = runs.map { run in
+            let used = (CTRunGetAttributes(run) as NSDictionary)[key.rawValue] as! CTFont
+            let glyphs = CTRunGetGlyphCount(run)
+            var buffer = [CGGlyph](repeating: 0, count: glyphs)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: glyphs), &buffer)
+            #expect(buffer.allSatisfy { $0 != 0 })
+            return CTFontCopyPostScriptName(used) as String
+        }
+        #expect(faces.contains(medium ? "LibreCaslonText-Bold" : "LibreCaslonText-Regular"))
+        #expect(faces.contains(medium ? "LXGWWenKai-Medium" : "LXGWWenKai-Regular"))
+        #expect(faces.contains("AppleColorEmoji"))
     }
 }

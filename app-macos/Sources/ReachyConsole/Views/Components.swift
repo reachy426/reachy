@@ -3,16 +3,14 @@ import SwiftUI
 /// 工作面板仅保留连接与急停；高频遥测放进设备概览。
 struct StatusBar: View {
     @Environment(AppModel.self) private var model
-    private var accent: Color { ConsolePalette.accent }
+    private var localDemo: Bool { model.launchWithoutRobot || model.demo.running }
 
     var body: some View {
-        HStack(spacing: 14) {
-            Circle()
-                .fill(model.connected ? accent : Color.secondary.opacity(0.4))
-                .frame(width: 8, height: 8)
-            Text(model.launchWithoutRobot || model.demo.running ? "本机演示 · 不使用麦克风" :
+        HStack(spacing: 12) {
+            stateDots
+            Text(localDemo ? "本机演示 · 不使用麦克风" :
                  model.state?.fake == true ? "演示替身" : model.connected ? "Lite 已连接" : "Lite 未连接")
-                .consoleFont(12, medium: true)
+                .consoleFont(13)
             if let mode = model.session.mode {
                 Text(mode == "voice" ? "语音对话" : "桌面宠物")
                     .consoleFont(12).foregroundStyle(.secondary)
@@ -24,7 +22,7 @@ struct StatusBar: View {
             }
             Spacer()
             if model.session.music {
-                Label("听歌", systemImage: "music.note").consoleFont(12).foregroundStyle(accent)
+                Label("听歌", systemImage: "music.note").consoleFont(12).foregroundStyle(ConsolePalette.muted)
             }
             Button {
                 Task { await model.panic() }
@@ -35,8 +33,18 @@ struct StatusBar: View {
             .tint(.red)
             .help("取消动作、静音并回中立位（⌘.）")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+    }
+
+    private var stateDots: some View {
+        Canvas { context, _ in
+            for index in 0..<9 {
+                let illuminated = localDemo ? index.isMultiple(of: 2) : model.connected
+                let dot = CGRect(x: (index % 3) * 4, y: (index / 3) * 4, width: 2, height: 2)
+                context.fill(Path(ellipseIn: dot), with: .color(ConsolePalette.ink.opacity(illuminated ? 0.92 : 0.32)))
+            }
+        }
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
     }
 }
 
@@ -46,17 +54,18 @@ struct Card<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).consoleFont(17, medium: true, relativeTo: .headline)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).consoleFont(19, medium: true, relativeTo: .headline)
                     .accessibilityAddTraits(.isHeader)
-                if let subtitle { Text(subtitle).consoleFont(12).foregroundStyle(.secondary) }
+                if let subtitle {
+                    Text(subtitle).consoleFont(13).foregroundStyle(ConsolePalette.muted)
+                }
             }
             content
         }
-        .padding(16)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ConsolePalette.panel, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

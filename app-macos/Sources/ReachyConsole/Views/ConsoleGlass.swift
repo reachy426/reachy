@@ -9,7 +9,7 @@ struct ConsoleGlass: View {
             ZStack {
                 if !reduceTransparency { WindowBackdrop() }
                 ConsolePalette.smoke.opacity(reduceTransparency ? 1 : 0.43)
-                RadialGradient(colors: [ConsolePalette.accent.opacity(0.14), .clear],
+                RadialGradient(colors: [ConsolePalette.accent.opacity(0.09), .clear],
                                center: UnitPoint(x: 0.31, y: 0), startRadius: 8,
                                endRadius: proxy.size.width * 0.62)
             }

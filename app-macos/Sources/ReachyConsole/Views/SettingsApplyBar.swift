@@ -20,31 +20,39 @@ struct SettingsApplyBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(changes.isEmpty ? "没有待应用的改动"
-                                : "待应用 \(changes.count) 项：\(changes.prefix(4).map(\.env).joined(separator: "、"))\(changes.count > 4 ? "…" : "")")
-                .consoleFont(12)
-                .foregroundStyle(changes.isEmpty ? .secondary : .primary)
-            Spacer()
-            if !restarts.isEmpty {
-                Text("需要重启：\(restarts.joined(separator: "、"))")
-                    .consoleFont(12).foregroundStyle(.orange)
-            }
-            Toggle("写入 .env", isOn: $persist).toggleStyle(.checkbox).consoleFont(12)
-            Toggle("立即重启子系统", isOn: $restart).toggleStyle(.checkbox).consoleFont(12)
-            Button("应用") {
-                Task {
-                    let values = Dictionary(uniqueKeysWithValues: changes.map {
-                        ($0.env, draft[$0.env] ?? nil)
-                    })
-                    await model.applySettings(values, persist: persist, restart: restart)
-                    draft = [:]
+        VStack(alignment: .leading, spacing: 8) {
+            if !changes.isEmpty {
+                let keys = changes.map(\.env).joined(separator: "、")
+                HStack(spacing: 10) {
+                    Text("待应用 \(changes.count) 项：\(keys)").lineLimit(1).help(keys)
+                    Spacer(minLength: 4)
+                    if !restarts.isEmpty {
+                        Text("需要重启：\(restarts.joined(separator: "、"))").foregroundStyle(.orange)
+                    }
                 }
+                .consoleFont(12)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(changes.isEmpty)
+            HStack(spacing: 10) {
+                if changes.isEmpty { Text("没有待应用的改动").foregroundStyle(.secondary) }
+                Spacer()
+                Toggle("写入 .env", isOn: $persist).toggleStyle(.checkbox)
+                Toggle("立即重启子系统", isOn: $restart).toggleStyle(.checkbox)
+                Button("应用") {
+                    Task {
+                        let values = Dictionary(uniqueKeysWithValues: changes.map {
+                            ($0.env, draft[$0.env] ?? nil)
+                        })
+                        await model.applySettings(values, persist: persist, restart: restart)
+                        draft = [:]
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(changes.isEmpty)
+            }
+            .consoleFont(12)
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(ConsolePalette.panel)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(ConsolePalette.smoke.opacity(0.38))
+        .overlay(alignment: .top) { Rectangle().fill(ConsolePalette.rule).frame(height: 1) }
     }
 }

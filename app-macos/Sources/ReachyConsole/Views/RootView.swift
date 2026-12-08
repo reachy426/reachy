@@ -9,7 +9,7 @@ enum Panel: String, CaseIterable, Identifiable {
     case vision = "视觉"
     case lab = "实验室"
     case logs = "日志"
-    case settings = "设置"
+    case settings = "高级设置"
 
     var id: String { rawValue }
     var icon: String {
@@ -78,7 +78,7 @@ struct ConsoleSurface: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
-        .font(ConsoleType.font(14))
+        .consoleFont(14)
         .foregroundStyle(ConsolePalette.ink)
         .tint(ConsolePalette.accent)
     }
@@ -91,35 +91,61 @@ private struct ConsoleSettings: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            List(selection: $selection) {
-                Section("设备") { rows([.overview, .vision]) }
-                Section("互动") { rows([.voice, .motion, .music, .models]) }
-                Section("工具") { rows([.lab, .logs, .settings]) }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .frame(width: 174)
-            .accessibilityLabel("设置分类")
+            rail
+            Rectangle().fill(ConsolePalette.rule).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
-                Text(selection.rawValue)
-                    .consoleFont(24, medium: true, relativeTo: .title)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(selection.rawValue)
+                        .consoleFont(32, medium: true, relativeTo: .title)
+                        .accessibilityAddTraits(.isHeader)
+                    StatusBar()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 18)
+                Rectangle().fill(ConsolePalette.rule).frame(height: 1)
                     .padding(.horizontal, 16)
-                StatusBar()
                 if let error = model.errorText.nonEmpty {
                     ErrorBanner(message: error) { model.errorText = "" }
                 }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .padding(.horizontal, 12)
         }
-        .padding(.top, 48)
+        .padding(.top, 56)
+        .padding(.horizontal, 12)
+        .tint(ConsolePalette.ink)
     }
 
-    private func rows(_ panels: [Panel]) -> some View {
-        ForEach(panels) { panel in
-            Label(panel.rawValue, systemImage: panel.icon)
-                .consoleFont(13, medium: selection == panel)
-                .tag(panel)
+    private var rail: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("设置")
+                .consoleFont(26, medium: true, relativeTo: .title2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 12)
+            List(selection: $selection) {
+                section("设备", panels: [.overview, .vision])
+                section("互动", panels: [.voice, .motion, .music, .models])
+                section("工具", panels: [.lab, .logs, .settings])
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .accessibilityLabel("设置分类")
+        }
+        .frame(width: 160)
+        .padding(.trailing, 8)
+    }
+
+    private func section(_ title: String, panels: [Panel]) -> some View {
+        Section {
+            ForEach(panels) { panel in
+                Label(panel.rawValue, systemImage: panel.icon)
+                    .consoleFont(14, medium: selection == panel)
+                    .padding(.vertical, 4)
+                    .listRowSeparator(.hidden)
+                    .tag(panel)
+            }
+        } header: {
+            Text(title).consoleFont(12).foregroundStyle(ConsolePalette.muted)
         }
     }
 

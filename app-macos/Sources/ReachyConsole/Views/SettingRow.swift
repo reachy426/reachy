@@ -13,18 +13,17 @@ struct SettingRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.label).consoleFont(14)
                 HStack(spacing: 6) {
-                    Text(item.env).consoleFont(12).foregroundStyle(.secondary)
+                    Text(item.env).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                     if item.restart != "hot" {
-                        Text(restartLabel).consoleFont(12)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(.secondary.opacity(0.16), in: Capsule())
+                        Text(restartLabel).consoleFont(12).foregroundStyle(ConsolePalette.muted)
                     }
                 }
             }
             Spacer(minLength: 12)
             control.frame(maxWidth: 260, alignment: .trailing)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Rectangle().fill(ConsolePalette.rule).frame(height: 1) }
     }
 
     private var restartLabel: String {

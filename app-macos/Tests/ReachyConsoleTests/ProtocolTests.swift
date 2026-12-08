@@ -4,7 +4,7 @@ import Testing
 @testable import ReachyConsole
 
 /// 协议样例由 pytest（tests/test_bridge_fixtures.py）生成，两端字段必须一致。
-private func fixture(_ name: String) throws -> Data {
+func fixture(_ name: String) throws -> Data {
     let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")
         ?? Bundle.module.url(forResource: name, withExtension: "json")
     return try Data(contentsOf: #require(url))

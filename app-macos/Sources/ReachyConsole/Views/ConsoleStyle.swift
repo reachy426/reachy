@@ -6,26 +6,35 @@ enum ConsoleAssets {
         .flatMap(Bundle.init(url:)) ?? .module
 }
 
-/// The bundled CN cut includes Latin, so one font shapes mixed-language runs.
 enum ConsoleType {
-    private static let faces = ["SourceHanSansCN-Regular", "SourceHanSansCN-Medium"]
-    private static let registered: Bool = {
-        for face in faces {
-            guard let url = ConsoleAssets.bundle.url(forResource: face, withExtension: "otf",
-                                              subdirectory: "Fonts") else { return false }
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    private static let latin = ["LibreCaslonText-Regular", "LibreCaslonText-Bold"]
+    private static let chinese = ["LXGWWenKai-Regular", "LXGWWenKai-Medium"]
+
+    static let bundled: Bool = {
+        for (faces, ext) in [(latin, "otf"), (chinese, "ttf")] {
+            for face in faces {
+                guard let url = ConsoleAssets.bundle.url(forResource: face, withExtension: ext,
+                                                         subdirectory: "Fonts") else { return false }
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
         }
-        return faces.allSatisfy { name in
+        return (latin + chinese).allSatisfy { name in
             CTFontCopyPostScriptName(CTFontCreateWithName(name as CFString, 14, nil)) as String == name
         }
     }()
 
-    static var bundled: Bool { registered }
+    private static let descriptors: [CTFontDescriptor] = zip(latin, chinese).map { latin, chinese in
+        // Core Text shapes mixed-language runs and falls back to the system for emoji.
+        let kai = CTFontDescriptorCreateWithNameAndSize(chinese as CFString, 0)
+        return CTFontDescriptorCreateWithAttributes([
+            kCTFontNameAttribute: latin,
+            kCTFontCascadeListAttribute: [kai],
+        ] as CFDictionary)
+    }
 
-    static func font(_ size: CGFloat, medium: Bool = false,
-                     relativeTo style: Font.TextStyle = .body) -> Font {
-        if registered { return .custom(faces[medium ? 1 : 0], size: size, relativeTo: style) }
-        return .system(size: size, weight: medium ? .medium : .regular)
+    static func face(_ size: CGFloat, medium: Bool) -> CTFont? {
+        guard bundled else { return nil }
+        return CTFontCreateWithFontDescriptor(descriptors[medium ? 1 : 0], size, nil)
     }
 }
 
@@ -35,6 +44,7 @@ enum ConsolePalette {
     static let muted = Color(hex: 0xD6CFC1)
     static let accent = Color(hex: 0xEAC988)
     static let panel = Color.white.opacity(0.07)
+    static let rule = Color.white.opacity(0.13)
 }
 
 extension Color {
@@ -47,6 +57,21 @@ extension Color {
 extension View {
     func consoleFont(_ size: CGFloat, medium: Bool = false,
                      relativeTo style: Font.TextStyle = .body) -> some View {
-        font(ConsoleType.font(size, medium: medium, relativeTo: style))
+        modifier(ConsoleTypography(size: size, medium: medium, style: style))
+    }
+}
+
+private struct ConsoleTypography: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let medium: Bool
+
+    init(size: CGFloat, medium: Bool, style: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+        self.medium = medium
+    }
+
+    func body(content: Content) -> some View {
+        let font = ConsoleType.face(size, medium: medium).map { Font($0) }
+        content.font(font ?? .system(size: size, weight: medium ? .medium : .regular))
     }
 }

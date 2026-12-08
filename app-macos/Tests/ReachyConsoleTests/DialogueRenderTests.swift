@@ -40,19 +40,26 @@ struct DialogueRenderTests {
         }
     }
 
-    enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, speaking, settings }
+    enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }
 
     @Test(arguments: Screen.allCases) @MainActor
     func consoleRendersWithReachyPalette(screen: Screen) throws {
         let speaking = screen == .speaking
-        let fullScreen = screen == .fullScreen || speaking
+        let listening = screen == .listening
+        let settings = screen == .settings || screen == .voiceSettings
+        let fullScreen = screen == .fullScreen || speaking || listening
         let model = AppModel()
         model.stage = "connected"
         model.connected = true
-        model.session.active = speaking
-        model.session.mode = speaking ? "voice" : nil
+        if screen == .voiceSettings {
+            model.settings = try JSONDecoder().decode(SettingsCatalog.self, from: fixture("settings"))
+        }
+        model.session.active = speaking || listening
+        model.session.mode = model.session.active ? "voice" : nil
         if speaking {
             model.dialogue.apply("caption", text: "你好，我是小瑞。We can talk in English too.", level: 0.08)
+        } else if listening {
+            model.dialogue.apply("listening", level: 0.08)
         }
         let width: CGFloat = fullScreen ? 1280 : 880
         let height: CGFloat = fullScreen ? 956 : 640
@@ -64,8 +71,9 @@ struct DialogueRenderTests {
                         .position(x: width / 2, y: height * 0.43)
                 }
             } else {
-                ConsoleSurface(showSettings: .constant(screen == .settings),
-                               selection: .constant(.overview), fullScreen: fullScreen, reduceTransparency: true)
+                ConsoleSurface(showSettings: .constant(settings),
+                               selection: .constant(screen == .voiceSettings ? .voice : .overview),
+                               fullScreen: fullScreen, reduceTransparency: true)
             }
         }
         .environment(model)
@@ -77,10 +85,16 @@ struct DialogueRenderTests {
         let rendered = NSBitmapImageRep(cgImage: image)
         let corner = try #require(rendered.colorAt(x: Int(width) - 24, y: Int(height) - 24)?.usingColorSpace(.sRGB))
         #expect(corner.alphaComponent == 1 && corner.redComponent < 0.20 && corner.blueComponent < 0.20)
+        if fullScreen {
+            let sample = try #require(rendered.colorAt(x: Int(width * 0.55), y: Int(height * 0.556))?.usingColorSpace(.sRGB))
+            if listening { #expect(sample.blueComponent - sample.redComponent > 0.02) }
+            else if speaking { #expect(sample.redComponent - sample.blueComponent > 0.02) }
+            else { #expect(max(sample.redComponent, sample.blueComponent) < 0.18) }
+        }
         if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
             let url = URL(fileURLWithPath: directory).appendingPathComponent("console-\(screen.rawValue).png")
             // ImageRenderer substitutes placeholders for AppKit-backed lists and scroll views.
-            let bitmap = screen == .settings ? hostedBitmap(for: view, width: width, height: height) ?? rendered : rendered
+            let bitmap = settings ? hostedBitmap(for: view, width: width, height: height) ?? rendered : rendered
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
             try png.write(to: url)
         }

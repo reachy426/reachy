@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DialogueStageView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var transcriptTime = Date.now
     let startupAt: Date?
 
@@ -18,6 +19,10 @@ struct DialogueStageView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
+                voiceGlow
+                    .frame(width: min(proxy.size.width * 0.46, proxy.size.height * 0.63),
+                           height: proxy.size.height * 0.20)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height * 0.53)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt)
                     .frame(width: proxy.size.width * 0.70, height: proxy.size.height * 0.38)
                     .position(x: proxy.size.width / 2, y: proxy.size.height * 0.43)
@@ -34,6 +39,25 @@ struct DialogueStageView: View {
                 transcriptTime = .now
             }
         }
+    }
+
+    private var voiceGlow: some View {
+        let intensity = reduceMotion ? 0.75 : 0.58 + state.level * 0.36
+        return ZStack {
+            glow(.listening, tint: Color(hex: 0x91B5CD), opacity: intensity)
+            glow(.speaking, tint: ConsolePalette.accent, opacity: intensity)
+        }
+        .blur(radius: 18)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func glow(_ phase: DialogueStageState.Phase, tint: Color, opacity: Double) -> some View {
+        Ellipse().fill(EllipticalGradient(colors: [tint.opacity(0.48), tint.opacity(0.15), .clear],
+                                          endRadiusFraction: 0.5))
+            .opacity(state.phase == phase ? opacity : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: state.phase)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: opacity)
     }
 
     private var subtitles: some View {
