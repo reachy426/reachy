@@ -40,6 +40,22 @@ struct DialogueRenderTests {
         }
     }
 
+    @Test func haloOrbitsAndBreathesIndependently() {
+        let bottom = VoiceHaloPose(seconds: 0, radius: 60)
+        let right = VoiceHaloPose(seconds: 2, radius: 60)
+        let top = VoiceHaloPose(seconds: 4, radius: 60)
+        let left = VoiceHaloPose(seconds: 6, radius: 60)
+        let fullOrbit = VoiceHaloPose(seconds: 8, radius: 60)
+        #expect(bottom.offset.height > 40 && top.offset.height < -40)
+        #expect(right.offset.width > 50 && left.offset.width < -50)
+        #expect(abs(fullOrbit.offset.height - bottom.offset.height) < 0.001)
+        #expect(abs(fullOrbit.offset.width - bottom.offset.width) < 0.001)
+
+        let dim = VoiceHaloPose(seconds: 2.3, radius: 60)
+        #expect(dim.opacity > 0.25 && dim.opacity < 0.35)
+        #expect(dim.scale < bottom.scale && top.opacity > dim.opacity)
+    }
+
     enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }
 
     @Test(arguments: Screen.allCases) @MainActor
