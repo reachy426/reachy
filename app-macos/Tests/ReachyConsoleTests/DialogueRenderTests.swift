@@ -87,9 +87,9 @@ struct DialogueRenderTests {
     }
 
     @Test @MainActor func effectsAreSeparateAndReducedMotionSuppressesTears() throws {
-        func render(_ glitch: Bool, _ crt: Bool) throws -> Data {
+        func render(_ glitch: Bool, _ stripe: Bool) throws -> Data {
             let view = StageGlyph(preset: .prism, radius: 52, level: 0.75)
-                .modifier(StageEffects(radius: 52, time: 1.27, signal: 0.8, glitch: glitch, crt: crt, reduced: false))
+                .modifier(StageEffects(radius: 52, time: 1.27, signal: 0.8, glitch: glitch, stripe: stripe, reduced: false))
                 .frame(width: 142, height: 142)
             let image = try #require(ImageRenderer(content: view).cgImage)
             return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
@@ -108,7 +108,7 @@ struct DialogueRenderTests {
         let listening = screen == .listening
         let settings = screen == .settings || screen == .voiceSettings
         let fullScreen = screen == .fullScreen || speaking || listening
-        let model = AppModel()
+        let model = AppModel(preferences: .init())
         model.stage = "connected"
         model.connected = true
         if screen == .voiceSettings {

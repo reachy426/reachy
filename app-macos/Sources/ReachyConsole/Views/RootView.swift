@@ -56,12 +56,27 @@ struct ConsoleSurface: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            ConsoleGlass(reduceTransparency: reduceTransparency)
             if showSettings {
+                ConsoleGlass(reduceTransparency: reduceTransparency)
                 ConsoleSettings(selection: $selection) { showSettings = false }
                     .onExitCommand { showSettings = false }
             } else {
-                DialogueStageView(startupAt: startupAt)
+                let black = fullScreen && model.preferences.oledBlack
+                let crt = model.preferences.crt
+                ZStack {
+                    if black { Color.black }
+                    else { ConsoleGlass(reduceTransparency: reduceTransparency) }
+                    if black && crt {
+                        stage(crt: true)
+                            .overlay { CRTStageSurface(oledBlack: true).blendMode(.sourceAtop) }
+                            .compositingGroup()
+                    } else {
+                        stage(crt: crt)
+                    }
+                }
+                .overlay {
+                    if crt && !black { CRTStageSurface(oledBlack: false) }
+                }
             }
             if showSettings || !fullScreen {
                 let locale = model.preferences.language.locale
@@ -89,6 +104,10 @@ struct ConsoleSurface: View {
         .consoleFont(14)
         .foregroundStyle(ConsolePalette.ink)
         .tint(ConsolePalette.accent)
+    }
+
+    private func stage(crt: Bool) -> some View {
+        DialogueStageView(startupAt: startupAt).modifier(CRTPhosphor(enabled: crt))
     }
 }
 

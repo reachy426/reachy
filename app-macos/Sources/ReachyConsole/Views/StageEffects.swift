@@ -5,13 +5,13 @@ struct StageEffects: ViewModifier {
     let time: Double
     let signal: Double
     let glitch: Bool
-    let crt: Bool
+    let stripe: Bool
     let reduced: Bool
 
     func body(content: Content) -> some View {
         content
             .background {
-                if crt, !reduced {
+                if stripe, !reduced {
                     content.colorMultiply(Color(hex: 0x88F0CF))
                         .blur(radius: min(3, radius * 0.039))
                         .offset(x: 1.5).opacity(0.44)
@@ -32,7 +32,7 @@ struct StageEffects: ViewModifier {
                 }
             }
             .overlay {
-                if crt {
+                if stripe {
                     Canvas { context, size in
                         var lines = Path()
                         for i in stride(from: 0, to: Int(size.height), by: 4) {

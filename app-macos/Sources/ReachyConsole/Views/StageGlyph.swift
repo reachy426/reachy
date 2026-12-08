@@ -18,25 +18,14 @@ struct StageGlyph: View {
             let energy = level
             let tone = pitch * energy
             let pi = Double.pi
-            func point(_ x: Double, _ y: Double) -> CGPoint {
-                CGPoint(x: center.x + x * r, y: center.y + y * r)
-            }
-            func line(_ points: [CGPoint], closed: Bool = false) -> Path {
-                Path { p in
-                    p.addLines(points)
-                    if closed { p.closeSubpath() }
-                }
-            }
+            let pen = GlyphBrush(context: context, center: center, radius: r, width: width, ink: ink, cool: cool)
+            let point = pen.point
+            let ellipse = pen.ellipse
             func trace(_ n: Int = 60, _ f: (Double) -> CGPoint) -> Path {
-                line((0...n).map { f(Double($0) / Double(n)) })
-            }
-            func ellipse(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double) -> Path {
-                let p = point(x - rx, y - ry)
-                return Path(ellipseIn: CGRect(origin: p, size: CGSize(width: rx * 2 * r, height: ry * 2 * r)))
+                pen.line((0...n).map { f(Double($0) / Double(n)) })
             }
             func stroke(_ path: Path, _ value: Color? = nil, _ multiplier: Double = 1) {
-                context.stroke(path, with: .color(value ?? ink),
-                               style: StrokeStyle(lineWidth: width * multiplier, lineCap: .round, lineJoin: .round))
+                pen.stroke(path, value, multiplier)
             }
             switch preset {
             case .circle:
@@ -112,9 +101,9 @@ struct StageGlyph: View {
                     let a = Double(i) * pi / 3 - pi / 2 + tone * 0.38
                     return point(cos(a) * (0.70 + energy * 0.28), sin(a) * (0.77 + accent * 0.19))
                 }
-                stroke(line(vertices, closed: true))
+                stroke(pen.line(vertices, closed: true))
                 let core = point(tone * 0.30, (energy - 0.5) * 0.40)
-                for v in vertices { stroke(line([core, v]), cool.opacity(0.60), 0.68) }
+                for v in vertices { stroke(pen.line([core, v]), cool.opacity(0.60), 0.68) }
             case .lattice:
                 for i in -3...3 {
                     let k = Double(i)
@@ -124,6 +113,8 @@ struct StageGlyph: View {
                         return point(x * (0.78 + 0.13 * cos(k / 2)), y + x * tone * 0.32)
                     }, i == 0 ? ink : cool.opacity(0.56 - abs(k) * 0.07), i == 0 ? 1 : 0.7)
                 }
+            case .spectrum, .telegraph, .needle, .shutter, .helix, .arcTree, .magnetic, .shuttle, .bellows, .parallax:
+                InstrumentGlyphs(pen: pen, energy: energy, tone: tone, accent: accent, time: time).draw(preset)
             }
         }
     }

@@ -41,7 +41,9 @@ struct AppearanceView: View {
                             .monospacedDigit()
                     }
                     Toggle(locale.ui("Glitch 撕裂效果"), isOn: $model.preferences.glitch).toggleStyle(.switch)
-                    Toggle(locale.ui("CRT 显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
+                    Toggle(locale.ui("Stripe 图形条纹"), isOn: $model.preferences.stripe).toggleStyle(.switch)
+                    Toggle(locale.ui("CRT 舞台显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
+                    Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
                     ReachyMark(phase: .speaking, level: 0.6, startupAt: nil)
                         .frame(height: 108)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
@@ -114,6 +116,16 @@ extension ConsolePreferences.Mark {
         case .orbit: "光轨"
         case .prism: "折面"
         case .lattice: "干涉格"
+        case .spectrum: "频谱柱"
+        case .telegraph: "电报码"
+        case .needle: "机械表针"
+        case .shutter: "六叶快门"
+        case .helix: "双螺旋"
+        case .arcTree: "电弧树"
+        case .magnetic: "磁砂"
+        case .shuttle: "导轨梭"
+        case .bellows: "手风琴折页"
+        case .parallax: "视差窗"
         }
     }
 }

@@ -63,7 +63,7 @@ struct ReachyMark: View {
         let body = StageGlyph(preset: appearance.mark, radius: radius, level: energy,
                               time: clock, pitch: tone, accent: attack)
         return body.modifier(StageEffects(radius: radius, time: clock, signal: attack,
-                                         glitch: appearance.glitch, crt: appearance.crt, reduced: reduceMotion))
+                                         glitch: appearance.glitch, stripe: appearance.stripe, reduced: reduceMotion))
         .scaleEffect(x: motion.xScale, y: motion.yScale)
         .rotationEffect(.degrees(motion.degrees))
         .offset(x: radius * motion.x, y: radius * motion.y)

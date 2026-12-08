@@ -21,6 +21,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
 
     enum Mark: String, Codable, CaseIterable, Identifiable {
         case fractured, circle, echo, wave, dots, ribbon, ink, orbit, prism, lattice
+        case spectrum, telegraph, needle, shutter, helix, arcTree, magnetic, shuttle, bellows, parallax
         var id: Self { self }
     }
 
@@ -36,14 +37,18 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var markSpeed: Double?
     var markMotion: MarkMotion?
     var markGlitch: Bool?
-    var markCRT: Bool?
+    var markCRT: Bool? // Legacy key: the glyph-only Stripe effect.
+    var stageCRT: Bool?
+    var stageOLED: Bool?
 
     var blur: Double { get { glassBlur ?? 0.55 } set { glassBlur = newValue } }
     var capture: Bool { get { glassCaptureEnabled ?? false } set { glassCaptureEnabled = newValue } }
     var speed: Double { get { markSpeed ?? 1 } set { markSpeed = newValue } }
     var motion: MarkMotion { get { markMotion ?? .voice } set { markMotion = newValue } }
     var glitch: Bool { get { markGlitch ?? false } set { markGlitch = newValue } }
-    var crt: Bool { get { markCRT ?? false } set { markCRT = newValue } }
+    var stripe: Bool { get { markCRT ?? false } set { markCRT = newValue } }
+    var crt: Bool { get { stageCRT ?? false } set { stageCRT = newValue } }
+    var oledBlack: Bool { get { stageOLED ?? false } set { stageOLED = newValue } }
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: "consoleAppearance"),

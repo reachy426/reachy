@@ -26,6 +26,16 @@
 "光轨" = "Light orbit";
 "折面" = "Prism";
 "干涉格" = "Interference grid";
+"频谱柱" = "Spectrum columns";
+"电报码" = "Telegraph";
+"机械表针" = "Analog needle";
+"六叶快门" = "Six-blade shutter";
+"双螺旋" = "Double helix";
+"电弧树" = "Arc tree";
+"磁砂" = "Magnetic filings";
+"导轨梭" = "Rail shuttle";
+"手风琴折页" = "Bellows";
+"视差窗" = "Parallax panes";
 "极简圆" = "Minimal circle";
 "双环回声" = "Echo rings";
 "水平声线" = "Wave line";
@@ -387,4 +397,6 @@
 "随机形变" = "Random morphing";
 "动画速度" = "Motion speed";
 "Glitch 撕裂效果" = "Glitch effect";
-"CRT 显像管" = "CRT display";
+"Stripe 图形条纹" = "Stripe · glyph lines";
+"CRT 舞台显像管" = "CRT · stage display";
+"全屏 OLED 纯黑背景" = "Full-screen OLED black";
