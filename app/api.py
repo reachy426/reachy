@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app import catalog, monitor, versions
 from app.actions import ActionError, apply_pose, sanitize_pose, validate_move
+from app.session_launch import SessionStartError
 from app.settings_store import patch
 from app.state import VERSION
 
@@ -36,6 +37,7 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
     guard = [Depends(auth)]
     app.add_api_route("/api/monitor", monitor.sample, methods=["GET"], dependencies=guard)
     @app.exception_handler(ApiError)
+    @app.exception_handler(SessionStartError)
     async def _api_error(_request, exc: ApiError) -> JSONResponse:
         return JSONResponse(status_code=exc.status,
                             content={"code": exc.code, "message": exc.message})
@@ -98,11 +100,9 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
         if payload.get("persist", True):
             result["written"] = patch({k: v for k, v in values.items()
                                       if k not in catalog.SECRET_ENVS})
-        if payload.get("restart") and result["needsRestart"]:
-            session = runtime.session
-            mode = (session.mode if session is not None else None) or "voice"
-            await runtime.stop_session(home=False)
-            await runtime.start_session(mode)
+        session = runtime.session
+        if payload.get("restart") and result["needsRestart"] and session is not None and session.active:
+            await runtime.start_session(session.mode or "voice", session.fx.preset if session.fx else "eve_cute")
             result["restarted"] = True
         return result
 

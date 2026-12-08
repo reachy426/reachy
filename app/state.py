@@ -16,6 +16,7 @@ from app.actions import limits
 from app.daemon_supervisor import DaemonError, DaemonSupervisor
 from app.events import EventBus
 from app.session import RobotSession
+from app.session_launch import SessionLaunch, SessionStartError
 from config import config
 
 VERSION = "1.0.0"
@@ -37,6 +38,11 @@ class BridgeRuntime:
         self.offline = os.environ.get("REACHY_OFFLINE", "") == "1"
         self._telemetry: asyncio.Task | None = None
         self._connecting = asyncio.Lock()
+        self._session_launch = SessionLaunch(self._report_start_error)
+
+    def _report_start_error(self, message: str) -> None:
+        self.error = message
+        self.bus.emit("error", where="session", message=message)
 
     # ---- 阶段 ----
 
@@ -91,23 +97,23 @@ class BridgeRuntime:
         if self.session is None:
             await self.connect()
         if self.session is None:
-            raise DaemonError(self.error or "未连接")
-        if self.session.active:
-            await self.session.stop()
-        asyncio.create_task(self.session.start(mode=mode, fx=fx))
+            raise SessionStartError(self.error or "未连接", "not_connected", 409)
+        self._session_launch.start(self.session, mode, fx)
+        self.error = ""
         return {"mode": mode, "starting": True}
 
     async def stop_session(self, *, home: bool = True) -> dict[str, Any]:
         if self.session is None:
             return {"stopped": True}
-        await self.session.stop()
+        await self._session_launch.cancel_pending()
         if home and self.mini is not None:
             await self.session.panic()
+        else:
+            await self.session.stop()
         return {"stopped": True}
 
     async def panic(self) -> dict[str, Any]:
-        if self.session is not None:
-            await self.session.panic()
+        await self.stop_session()
         return {"ok": True}
 
     async def shutdown(self) -> None:

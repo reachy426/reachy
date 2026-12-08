@@ -12,7 +12,7 @@ from app.session import RobotSession
 from brain.chat_api import make_chat
 from brain.runtime import SPEAK_HANGOVER, SPEAK_START_FRAMES, ReachyFSM
 from brain.stt import STT
-from brain.tts import make_tts
+from brain.tts import TTSConfigurationError, make_tts, preflight_tts
 from brain.vad import VAD
 from robot.audio import DuplexAudio
 from robot.connection import ReachyConnection
@@ -51,6 +51,12 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
+    if args.mode == "voice":
+        try:
+            preflight_tts()
+        except TTSConfigurationError as exc:
+            print(f"[main] 未启动互动：{exc}", flush=True)
+            raise SystemExit(2) from None
     print(f"[MODE] {args.mode}（fx={args.fx}）", flush=True)
     conn = ReachyConnection()
     loop, stop_event = asyncio.new_event_loop(), asyncio.Event()

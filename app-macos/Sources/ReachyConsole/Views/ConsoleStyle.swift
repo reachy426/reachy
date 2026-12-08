@@ -30,6 +30,21 @@ extension View {
     }
 }
 
+extension Binding where Value == Double {
+    /// Keep AppKit's slider continuous; snap values without allocating a native tick for each step.
+    func quantized(in range: ClosedRange<Double>, step: Double) -> Self {
+        Self(get: { Swift.min(range.upperBound, Swift.max(range.lowerBound, wrappedValue)) },
+             set: { wrappedValue = Self.snap($0, in: range, step: step) })
+    }
+
+    static func snap(_ value: Double, in range: ClosedRange<Double>, step: Double) -> Double {
+        if value <= range.lowerBound { return range.lowerBound }
+        if value >= range.upperBound { return range.upperBound }
+        let rounded = range.lowerBound + ((value - range.lowerBound) / step).rounded() * step
+        return Swift.min(range.upperBound, Swift.max(range.lowerBound, rounded))
+    }
+}
+
 private struct SelectionBubble: ViewModifier {
     let selected: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency

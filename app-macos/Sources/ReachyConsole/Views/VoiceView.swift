@@ -54,10 +54,11 @@ struct VoiceView: View {
                         HStack {
                             Text(key).consoleFont(12)
                             Spacer()
+                            let limits = range(for: key)
                             Slider(value: Binding(
                                 get: { fxParams[key] ?? 0 },
                                 set: { fxParams[key] = $0 }
-                            ), in: range(for: key), step: 0.01, onEditingChanged: { editing in
+                            ).quantized(in: limits, step: 0.01), in: limits, onEditingChanged: { editing in
                                 if !editing { Task { await model.setFXParams(fxParams) } }
                             })
                             .frame(width: 170)

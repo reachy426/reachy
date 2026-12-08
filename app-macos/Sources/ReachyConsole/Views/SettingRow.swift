@@ -62,9 +62,9 @@ struct SettingRow: View {
             HStack(spacing: 8) {
                 if let range = item.sliderRange {
                     Slider(value: Binding(
-                        get: { min(range.upperBound, max(range.lowerBound, Double(value) ?? range.lowerBound)) },
+                        get: { Double(value) ?? range.lowerBound },
                         set: { draft[item.env] = format($0) }
-                    ), in: range, step: item.sliderStep) {
+                    ).quantized(in: range, step: item.sliderStep), in: range) {
                         Text(label)
                     }.labelsHidden()
                 }
@@ -87,7 +87,7 @@ struct SettingRow: View {
     }
 
     private func format(_ value: Double) -> String {
-        item.type == "int" ? String(Int(value.rounded())) : String(format: "%.2f", value)
+        item.type == "int" ? String(Int(value.rounded())) : String(format: "%.10g", value)
     }
 }
 

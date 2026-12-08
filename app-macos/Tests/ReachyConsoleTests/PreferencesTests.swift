@@ -68,6 +68,12 @@ struct PreferencesTests {
         #expect(captures.count == 5)
     }
 
+    @Test @MainActor func continuousSliderBindingSnapsAndKeepsEndpoints() {
+        #expect(abs(Binding<Double>.snap(0.0064, in: 0...0.1, step: 0.001) - 0.006) < 1e-9)
+        #expect(abs(Binding<Double>.snap(0.874, in: 0.25...2.5, step: 0.05) - 0.85) < 1e-9)
+        #expect(Binding<Double>.snap(1, in: 0...1, step: 0.01) == 1)
+    }
+
     @Test func portRangesDoNotCreateThousandsOfAppKitTickMarks() throws {
         let catalog = try JSONDecoder().decode(SettingsCatalog.self, from: fixture("settings"))
         let musicPort = try #require(catalog.items.first { $0.env == "DRUM_DEBUG_PORT" })

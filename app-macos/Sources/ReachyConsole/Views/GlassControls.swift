@@ -42,7 +42,7 @@ struct GlassControls: View {
 
     private func slider(_ label: String, _ value: Binding<Double>) -> some View {
         HStack(spacing: 12) {
-            Slider(value: value, in: 0...1, step: 0.01) { Text(locale.ui(label)) }
+            Slider(value: value.quantized(in: 0...1, step: 0.01), in: 0...1) { Text(locale.ui(label)) }
             Text(value.wrappedValue.formatted(.percent.locale(locale)))
                 .monospacedDigit().frame(width: 46, alignment: .trailing)
                 .accessibilityHidden(true)

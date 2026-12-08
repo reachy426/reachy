@@ -34,7 +34,7 @@ struct AppearanceView: View {
                     }
                     .pickerStyle(.segmented)
                     HStack(spacing: 12) {
-                        Slider(value: $model.preferences.speed, in: 0.25...2.5, step: 0.05) {
+                        Slider(value: $model.preferences.speed.quantized(in: 0.25...2.5, step: 0.05), in: 0.25...2.5) {
                             Text(locale.ui("动画速度"))
                         }
                         Text(model.preferences.speed.formatted(.number.precision(.fractionLength(2)).locale(locale)) + "×")

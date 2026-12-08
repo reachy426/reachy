@@ -1,8 +1,4 @@
-"""app/session.py — 会话编排：连接后启动 voice/walle 循环。
-
-从 `main.py` 抽出（CLI 与 GUI 共用同一实现），行为与打印保持等价；
-控制面（动作/试听/声线/听歌/急停）在 `app/session_control.py`。
-"""
+"""CLI 与 GUI 共用的会话编排；动作、试听和急停由 SessionControl 提供。"""
 
 from __future__ import annotations
 
@@ -15,7 +11,7 @@ from brain import vision_tool
 from brain.chat_api import make_chat
 from brain.runtime import ReachyFSM, State
 from brain.stt import STT
-from brain.tts import make_tts
+from brain.tts import make_tts, preflight_tts
 from brain.vad import VAD
 from config import config
 from robot.audio import DuplexAudio
@@ -44,8 +40,6 @@ class RobotSession(SessionControl):
         self._stop = asyncio.Event()
         self._watcher: asyncio.Task | None = None
 
-    # ---- 生命周期 ----
-
     @property
     def active(self) -> bool:
         return bool(self._tasks) and not self._stop.is_set()
@@ -54,9 +48,15 @@ class RobotSession(SessionControl):
         if self.bus is not None:
             self.bus.emit(kind_, **data)
 
+    def preflight(self, mode: str) -> None:
+        if mode == "voice" and self._factory["tts"] is make_tts:
+            preflight_tts()
+
     async def start(self, mode: str = "voice", fx: str = "eve_cute",
                     fx_params: str = "fx_params.json", *, stop_event=None, duplex=None,
                     vad_listen=None, vad_speak=None, stt=None, tts=None, llm=None) -> None:
+        if tts is None:
+            self.preflight(mode)
         if self.active:
             await self.stop()
         self._emit("stage", stage="session_start", mode=mode)
@@ -178,6 +178,7 @@ class RobotSession(SessionControl):
         self._tasks = []
         if self.vision is not None:
             self.vision.release()
+            self.vision = None
         capture = getattr(fsm, "capture", None) if fsm is not None else None
         if capture is not None and hasattr(capture, "stop"):
             capture.stop()
@@ -196,5 +197,4 @@ class RobotSession(SessionControl):
         self.fsm = self.duplex = None
         self.mode = None
         self._emit("stage", stage="session_stopped")
-
 __all__ = ["RobotSession", "State"]

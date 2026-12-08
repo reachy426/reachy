@@ -74,11 +74,16 @@ def _tts_model_dir() -> str:
     return os.path.expanduser(f"~/reachy-mini-cli/models/Qwen3-TTS-12Hz-{label}-CustomVoice-8bit")
 
 
+def tts_model_path() -> str:
+    """Resolve the model the next worker will load, including in-process settings changes."""
+    return os.path.expanduser(_env("TTS_MODEL_DIR", _tts_model_dir()))
+
+
 @dataclass(frozen=True)
 class Settings:
     # --- 模型与运行环境（原硬编码） ---
     tts_model_size: str = _choice("TTS_MODEL_SIZE", "0.6b", {"0.6b", "1.7b"})
-    tts_model_dir: str = _env("TTS_MODEL_DIR", _tts_model_dir())
+    tts_model_dir: str = tts_model_path()
     tts_voice_mode: str = _choice("TTS_VOICE_MODE", "preset", {"preset", "clone"})
     tts_ref_audio: str = _env("TTS_REF_AUDIO", "")
     tts_ref_text: str = _env("TTS_REF_TEXT", "")
