@@ -15,11 +15,13 @@ extension EnvironmentValues {
 struct StageFrameDriver: NSViewRepresentable {
     let clock: StageFrameClock
     let active: Bool
+    let maxRefresh: Bool
 
     func makeNSView(context: Context) -> Driver { Driver() }
     func updateNSView(_ view: Driver, context: Context) {
         view.clock = clock
         view.active = active
+        view.maxRefresh = maxRefresh
         view.updateLink()
     }
     static func dismantleNSView(_ view: Driver, coordinator: ()) { view.stop() }
@@ -27,7 +29,9 @@ struct StageFrameDriver: NSViewRepresentable {
     final class Driver: NSView {
         weak var clock: StageFrameClock?
         var active = false
+        var maxRefresh = false
         private var link: CADisplayLink?
+        private var lastRateRequest = ""
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -46,20 +50,26 @@ struct StageFrameDriver: NSViewRepresentable {
         @objc private func screenChanged() { stop(); updateLink() }
 
         func updateLink() {
-            guard active, let window, let screen = window.screen, window.occlusionState.contains(.visible) else {
+            guard active, let window, let screen = window.screen,
+                  window.occlusionState.contains(.visible) else {
                 stop()
                 return
             }
-            guard link == nil else { return }
-            let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
             let maximum = Float(screen.maximumFramesPerSecond)
-            if maximum >= 30 {
-                // 舞台是整屏渐变 + 光晕，120Hz 只是把同一帧重绘两次；
-                // 60Hz 视觉无差，WindowServer 负担直接减半。
-                let preferred = min(60, maximum)
-                display.preferredFrameRateRange = CAFrameRateRange(
-                    minimum: min(30, preferred), maximum: preferred, preferred: preferred)
+            let range = Self.frameRate(maximum: maximum, fullScreen: maxRefresh)
+            let preferred = range.preferred ?? range.maximum
+            let target = preferred > 0 ? "\(Int(preferred))Hz" : "system"
+            let request = "requested=\(target) fullScreen=\(maxRefresh)"
+            if request != lastRateRequest {
+                lastRateRequest = request
+                UserDefaults.standard.set(request, forKey: "lastStageRate")
             }
+            if let link {
+                if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
+                return
+            }
+            let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
+            display.preferredFrameRateRange = range
             display.add(to: .main, forMode: .common)
             link = display
         }
@@ -69,6 +79,17 @@ struct StageFrameDriver: NSViewRepresentable {
         @objc private func tick(_ link: CADisplayLink) {
             clock?.date = Date.now.addingTimeInterval(max(0, link.targetTimestamp - CACurrentMediaTime()))
         }
+    }
+}
+
+extension StageFrameDriver.Driver {
+    /// Requests the panel maximum in fullscreen and caps the windowed request at 60 Hz.
+    nonisolated static func frameRate(maximum: Float,
+                                     fullScreen: Bool) -> CAFrameRateRange {
+        guard maximum >= 30 else { return CAFrameRateRange.default }
+        let preferred = fullScreen ? maximum : min(60, maximum)
+        let floor = fullScreen ? min(60, preferred) : min(30, preferred)
+        return CAFrameRateRange(minimum: floor, maximum: preferred, preferred: preferred)
     }
 }
 

@@ -44,13 +44,11 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var stageAutoHide: Bool?
     var transcriptMotion: String?
     var glyphAccent: UInt32?
-    var stageShortcut: QuickStageControl?
     var transcriptHanTypeface: HanTypeface?
     var transcriptLatinTypeface: LatinTypeface?
 
     static let defaultGlyphAccent: UInt32 = 0x83CCD9
     var accentRGB: UInt32 { get { glyphAccent ?? Self.defaultGlyphAccent } set { glyphAccent = newValue } }
-    var quickControl: QuickStageControl { get { stageShortcut ?? .crt } set { stageShortcut = newValue } }
     var hanTypeface: HanTypeface { get { transcriptHanTypeface ?? .system } set { transcriptHanTypeface = newValue } }
     var latinTypeface: LatinTypeface { get { transcriptLatinTypeface ?? .system } set { transcriptLatinTypeface = newValue } }
 
@@ -79,6 +77,8 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
 
 extension EnvironmentValues {
     @Entry var stageAppearance = ConsolePreferences()
+    /// 全屏态：关掉所有模糊，并允许用满屏幕高刷。
+    @Entry var stageFullScreen = false
 }
 
 extension Color {

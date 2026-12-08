@@ -11,8 +11,24 @@ STAGING=$(mktemp -d "$OUT/.stage.XXXXXX")
 trap 'rm -rf "$STAGING"' EXIT
 BUNDLE="$STAGING/ReachyConsole.app"
 
+# iCloud 冲突副本会让整个 target 重名而编译失败，进而一直跑旧二进制。
+DUP=$(find Sources Tests -name "* [0-9].*" 2>/dev/null | head -5)
+if [ -n "$DUP" ]; then
+    echo "发现同步冲突副本，请先删除（工程会编译失败）：" >&2
+    echo "$DUP" >&2
+    exit 3
+fi
+
 swift build -c release
-BIN_DIR=$(swift build -c release --show-bin-path)
+BIN_DIR=$(# iCloud 冲突副本会让整个 target 重名而编译失败，进而一直跑旧二进制。
+DUP=$(find Sources Tests -name "* [0-9].*" 2>/dev/null | head -5)
+if [ -n "$DUP" ]; then
+    echo "发现同步冲突副本，请先删除（工程会编译失败）：" >&2
+    echo "$DUP" >&2
+    exit 3
+fi
+
+swift build -c release --show-bin-path)
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp -X "$BIN_DIR/ReachyConsole" "$BUNDLE/Contents/MacOS/ReachyConsole"
 cp -RX "$BIN_DIR/ReachyConsole_ReachyConsole.bundle" "$BUNDLE/Contents/Resources/"

@@ -4,6 +4,7 @@ struct DialogueStageView: View {
     @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stageFullScreen) private var fullScreen
     @State private var transcriptTime = Date.now
     @State private var clock = StageFrameClock()
     @State private var introActive = true
@@ -49,9 +50,12 @@ struct DialogueStageView: View {
             }
         }
         .environment(\.stageClock, clock)
-        .background(StageFrameDriver(clock: clock, active: !reduceMotion && (showGlow ||
-            state.phase == .listening || state.phase == .speaking || model.preferences.glitch ||
-            model.preferences.motion != .voice || (startupAt != nil && introActive))).frame(width: 0, height: 0))
+        .background(StageFrameDriver(
+            clock: clock,
+            active: !reduceMotion && (showGlow || state.phase == .listening
+                || state.phase == .speaking || model.preferences.glitch
+                || model.preferences.motion != .voice || (startupAt != nil && introActive)),
+            maxRefresh: fullScreen).frame(width: 0, height: 0))
         .task(id: startupAt) {
             guard let startupAt else { introActive = false; return }
             do { try await Task.sleep(for: .seconds(max(0, StartupRibbon.duration + startupAt.timeIntervalSinceNow))) }

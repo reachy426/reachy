@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum StageCorner: String, CaseIterable {
-    case lights, quick, settings
+    case lights, pin, settings
 
     /// AppKit bounds are bottom-left based; each zone covers the button and its approach.
     func zone(in bounds: CGRect) -> CGRect {

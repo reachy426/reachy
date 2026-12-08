@@ -20,7 +20,7 @@ struct GlassControls: View {
                 Toggle(locale.ui("实时透底模糊"), isOn: Binding(get: { model.preferences.capture }, set: setCapture))
                     .toggleStyle(.switch)
                 if model.preferences.capture && authorized {
-                    Text(locale.ui("只处理窗后画面，不保存、不上传。"))
+                    Text(locale.ui("全屏舞台暂停实时模糊；画面不保存、不上传。"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text(locale.ui("未启用时，两条滑杆调节系统模糊的混合量和窗体染色透明度。实时模糊需要屏幕录制权限。"))

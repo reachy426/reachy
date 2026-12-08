@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct StageEffects: ViewModifier {
+    @Environment(\.stageFullScreen) private var fullScreen
     let radius: CGFloat
     let time: Double
     let signal: Double
@@ -13,8 +14,9 @@ struct StageEffects: ViewModifier {
         content
             .background {
                 if stripe, !reduced {
+                    // 全屏零模糊：只留偏移的色偏副本
                     content.colorMultiply(Color(hex: 0x88F0CF))
-                        .blur(radius: min(3, radius * 0.039))
+                        .modifier(StripeBlur(radius: min(3, radius * 0.039), enabled: !fullScreen))
                         .offset(x: 1.5).opacity(0.44)
                 }
             }
@@ -43,6 +45,16 @@ struct StageEffects: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
+    }
+
+    /// 全屏时不加高斯，其它情况保持原来的 3px 软边。
+    private struct StripeBlur: ViewModifier {
+        let radius: CGFloat
+        let enabled: Bool
+
+        func body(content: Content) -> some View {
+            if enabled { content.blur(radius: radius) } else { content }
+        }
     }
 
     /// 4 行一条：黑 46% 不透明，其余透明。

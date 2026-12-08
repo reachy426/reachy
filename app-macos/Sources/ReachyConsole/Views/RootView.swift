@@ -35,9 +35,11 @@ enum Panel: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     let startupAt: Date
+    @Binding var launchFullScreen: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showSettings = false
     @State private var fullScreen = false
+    @State private var pinned = false
     @State private var visibleCorners: Set<StageCorner> = []
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
@@ -46,11 +48,13 @@ struct RootView: View {
     var body: some View {
         ConsoleSurface(showSettings: $showSettings, selection: $selection,
                        fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt,
-                       visibleCorners: visibleCorners)
+                       visibleCorners: visibleCorners, pinned: $pinned)
             .background(WindowControlHover(enabled: model.preferences.hideControls && !accessibilityEnabled && !showSettings,
                                            visible: $visibleCorners))
-            .background(FullScreenObserver(fullScreen: $fullScreen).frame(width: 0, height: 0))
+            .background(FullScreenObserver(fullScreen: $fullScreen, launchFullScreen: $launchFullScreen,
+                                           pinned: pinned).frame(width: 0, height: 0))
             .focusedSceneValue(\.consoleSettings, $showSettings)
+            .focusedSceneValue(\.consolePinned, $pinned)
     }
 }
 
@@ -63,6 +67,7 @@ struct ConsoleSurface: View {
     let reduceTransparency: Bool
     var startupAt: Date? = nil
     var visibleCorners: Set<StageCorner> = []
+    var pinned = Binding.constant(false)
 
     private func reveals(_ corner: StageCorner) -> Bool {
         !model.preferences.hideControls || accessibilityEnabled || visibleCorners.contains(corner)
@@ -97,16 +102,15 @@ struct ConsoleSurface: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            let control = model.preferences.quickControl
-            if !showSettings, control != .none, reveals(.quick) {
+            if reveals(.pin) {
                 let locale = model.preferences.language.locale
-                let on = model.quickControlIsOn
-                Button { model.toggleQuickStageControl() } label: { cornerIcon(control.icon(on: on)) }
+                let on = pinned.wrappedValue
+                Button { pinned.wrappedValue.toggle() } label: { cornerIcon(on ? "pin.fill" : "pin") }
                     .buttonStyle(CornerButtonStyle())
                     .foregroundStyle(on ? ConsolePalette.accent : ConsolePalette.muted)
-                    .accessibilityLabel(locale.ui(control.title))
+                    .accessibilityLabel(locale.ui("窗口置顶"))
                     .accessibilityValue(locale.ui(on ? "已开启" : "已关闭"))
-                    .help(locale.ui(control.title) + " (⌥⌘T)")
+                    .help(locale.ui(on ? "取消置顶" : "窗口置顶") + " (⌥⌘T)")
                     .padding([.trailing, .top], 12)
             }
         }
@@ -114,6 +118,7 @@ struct ConsoleSurface: View {
         .environment(\.colorScheme, .dark)
         .environment(\.locale, model.preferences.language.locale)
         .environment(\.stageAppearance, model.preferences)
+        .environment(\.stageFullScreen, fullScreen)
         .consoleFont(14)
         .foregroundStyle(ConsolePalette.ink)
         .tint(ConsolePalette.accent)

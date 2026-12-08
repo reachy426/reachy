@@ -17,10 +17,7 @@ struct AppearanceView: View {
                     .pickerStyle(.segmented)
                 }
                 GlassControls()
-                Card(title: locale.ui("舞台控件"), subtitle: locale.ui("移到右上角打开快捷开关，右下角打开设置。")) {
-                    Picker(locale.ui("右上角快捷开关"), selection: $model.preferences.quickControl) {
-                        ForEach(QuickStageControl.allCases) { option in Text(locale.ui(option.title)).tag(option) }
-                    }
+                Card(title: locale.ui("舞台控件"), subtitle: locale.ui("右上角切换窗口置顶，右下角打开设置。")) {
                     Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
                 }
                 Card(title: locale.ui("我的转录")) {

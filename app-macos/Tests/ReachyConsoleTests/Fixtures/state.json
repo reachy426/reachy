@@ -26,7 +26,6 @@
     "music": false,
     "moveParts": [
       "antennas",
-      "body",
       "head"
     ],
     "fx": "eve_cute",

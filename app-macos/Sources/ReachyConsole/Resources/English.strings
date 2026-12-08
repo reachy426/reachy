@@ -19,9 +19,9 @@
 "我的转录动画" = "My transcript animation";
 "舞台" = "Stage";
 "舞台控件" = "Stage controls";
-"移到右上角打开快捷开关，右下角打开设置。" = "Move to the top right for the quick toggle or the bottom right for settings.";
-"右上角快捷开关" = "Top-right quick toggle";
-"不显示" = "Off";
+"右上角切换窗口置顶，右下角打开设置。" = "Toggle Keep on Top at the top right. Open settings at the bottom right.";
+"窗口置顶" = "Keep Window on Top";
+"取消置顶" = "Stop Keeping on Top";
 "已开启" = "On";
 "已关闭" = "Off";
 "我的转录" = "My transcript";
@@ -432,7 +432,7 @@
 "玻璃" = "Glass";
 "100% 透明时移除窗体颜色和模糊，保留前景。" = "At 100% transparency, the foreground remains while tint and blur disappear.";
 "实时透底模糊" = "Live desktop blur";
-"只处理窗后画面，不保存、不上传。" = "Processes what is behind the window locally. Nothing is saved or uploaded.";
+"全屏舞台暂停实时模糊；画面不保存、不上传。" = "Live Blur pauses on the fullscreen stage. Nothing is saved or uploaded.";
 "实时模糊需要屏幕录制权限。不启用时用系统模糊，模糊强度不会连续变化。" = "Live blur needs Screen Recording permission. Without it, system blur does not track the slider continuously.";
 "打开屏幕录制设置" = "Open Screen Recording settings";
 "玻璃颜色" = "Glass tint";

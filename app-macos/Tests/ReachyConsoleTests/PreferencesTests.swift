@@ -60,7 +60,6 @@ struct PreferencesTests {
         preferences.mark = .dots
         preferences.listenTint = 0xFF8833
         preferences.accentRGB = 0xF05654
-        preferences.quickControl = .stripe
         preferences.hanTypeface = .song
         preferences.latinTypeface = .menlo
         preferences.save(defaults)
@@ -109,5 +108,25 @@ struct PreferencesTests {
             let path = URL(fileURLWithPath: folder).appendingPathComponent("console-en-\(key).png")
             try #require(bitmap.representation(using: .png, properties: [:])).write(to: path)
         }
+    }
+}
+
+@testable import ReachyConsole
+import CoreGraphics
+import Testing
+
+struct StageFrameRateTests {
+    @Test(arguments: [(120.0, true, 120.0), (120.0, false, 60.0), (60.0, true, 60.0),
+                      (60.0, false, 60.0), (30.0, true, 30.0)])
+    func refreshFollowsFullScreen(maximum: Double, fullScreen: Bool, expected: Double) {
+        let range = StageFrameDriver.Driver.frameRate(maximum: Float(maximum),
+                                                      fullScreen: fullScreen)
+        #expect((range.preferred ?? range.maximum) == Float(expected))
+        #expect(range.maximum == Float(expected))
+    }
+
+    @Test func slowPanelFallsBackToDefault() {
+        let range = StageFrameDriver.Driver.frameRate(maximum: 24, fullScreen: true)
+        #expect((range.preferred ?? range.maximum) == CAFrameRateRange.default.maximum)
     }
 }

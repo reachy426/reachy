@@ -7,6 +7,7 @@ struct ReachyMark: View {
     var pitch: Double = 0
     var accent: Double = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stageFullScreen) private var fullScreen
     @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
     @State private var anchor = Date.now
@@ -47,7 +48,9 @@ struct ReachyMark: View {
             accumulated += max(0, now.timeIntervalSince(anchor)) * previous
             anchor = now
         }
-        .shadow(color: .black.opacity(0.32), radius: 7, x: 0, y: 4)
+        // 全屏零模糊/零阴影：阴影也是一次整层高斯，画面几乎看不出差别
+        .shadow(color: .black.opacity(fullScreen ? 0 : 0.32),
+                radius: fullScreen ? 0 : 7, x: 0, y: fullScreen ? 0 : 4)
         .accessibilityHidden(true)
     }
 

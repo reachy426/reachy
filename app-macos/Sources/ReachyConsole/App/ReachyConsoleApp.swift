@@ -5,12 +5,13 @@ import SwiftUI
 struct ReachyConsoleApp: App {
     @State private var model = AppModel()
     @State private var startupAt = Date.now
+    @State private var launchFullScreen = CommandLine.arguments.contains("--fullscreen")
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         let locale = model.preferences.language.locale
         WindowGroup(locale.ui("Reachy 控制台")) {
-            RootView(startupAt: startupAt)
+            RootView(startupAt: startupAt, launchFullScreen: $launchFullScreen)
                 .environment(model)
                 .frame(minWidth: 880, minHeight: 640)
                 .onAppear {
@@ -23,14 +24,6 @@ struct ReachyConsoleApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .commands {
             ConsoleSettingsCommand(locale: locale)
-            CommandMenu(locale.ui("舞台")) {
-                Toggle(locale.ui(model.preferences.quickControl.title), isOn: Binding(
-                    get: { model.quickControlIsOn },
-                    set: { on in if on != model.quickControlIsOn { model.toggleQuickStageControl() } }
-                ))
-                .keyboardShortcut("t", modifiers: [.command, .option])
-                .disabled(model.preferences.quickControl == .none)
-            }
             CommandGroup(replacing: .appTermination) {
                 Button(locale.ui("退出 Reachy 控制台")) { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
@@ -51,12 +44,18 @@ struct ReachyConsoleApp: App {
 private struct ConsoleSettingsCommand: Commands {
     let locale: Locale
     @FocusedValue(\.consoleSettings) private var showSettings
+    @FocusedValue(\.consolePinned) private var pinned
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button(locale.ui("设置…")) { showSettings?.wrappedValue.toggle() }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(showSettings == nil)
+        }
+        CommandGroup(after: .windowArrangement) {
+            Toggle(locale.ui("窗口置顶"), isOn: pinned ?? .constant(false))
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(pinned == nil)
         }
     }
 }

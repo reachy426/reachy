@@ -9,9 +9,9 @@ struct StageCustomizationTests {
     @Test func cornerZonesAreSeparateAndMatchButtonPlacement() {
         let window = CGRect(x: 0, y: 0, width: 880, height: 640)
         #expect(StageCorner.lights.zone(in: window).contains(CGPoint(x: 28, y: 621)))
-        #expect(StageCorner.quick.zone(in: window).contains(CGPoint(x: 846, y: 606)))
+        #expect(StageCorner.pin.zone(in: window).contains(CGPoint(x: 846, y: 606)))
         #expect(StageCorner.settings.zone(in: window).contains(CGPoint(x: 846, y: 34)))
-        #expect(!StageCorner.quick.zone(in: window).intersects(StageCorner.settings.zone(in: window)))
+        #expect(!StageCorner.pin.zone(in: window).intersects(StageCorner.settings.zone(in: window)))
         #expect(!StageCorner.settings.zone(in: window).contains(CGPoint(x: 440, y: 34)))
     }
 
@@ -20,14 +20,14 @@ struct StageCustomizationTests {
         let hover = WindowControlHover.ZoneView()
         hover.delay = .milliseconds(30)
         hover.update(.lights, inside: true)
-        hover.update(.quick, inside: true)
+        hover.update(.pin, inside: true)
         let start = ContinuousClock.now
         let lights = try #require(hover.update(.lights, inside: false))
-        let quick = try #require(hover.update(.quick, inside: false))
-        #expect(hover.visible == [.lights, .quick])
+        let pin = try #require(hover.update(.pin, inside: false))
+        #expect(hover.visible == [.lights, .pin])
         hover.update(.lights, inside: true)
         await lights.value
-        await quick.value
+        await pin.value
         #expect(ContinuousClock.now - start >= hover.delay)
         #expect(hover.visible == [.lights])
         hover.stop()
@@ -39,7 +39,6 @@ struct StageCustomizationTests {
         #expect(runs.map(\.0) == ["你：", "Test café 12", "，𠮷", "👩🏽‍💻"])
         #expect(runs.map(\.1) == [.han, .latin, .han, .system])
         #expect(ConsolePreferences().hanTypeface == .system && ConsolePreferences().latinTypeface == .system)
-        #expect(ConsolePreferences().quickControl == .crt)
     }
 
     @Test(arguments: ConsolePreferences.Mark.allCases) @MainActor

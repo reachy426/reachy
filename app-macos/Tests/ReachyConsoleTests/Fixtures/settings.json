@@ -415,9 +415,9 @@
         "gpt-6.1-terra",
         "gpt-6-luna"
       ],
-      "value": "",
+      "value": "gpt-6.1-terra",
       "secret": false,
-      "file_value": null
+      "file_value": "gpt-6.1-terra"
     },
     {
       "env": "OPENAI_API_KEY",
@@ -924,9 +924,9 @@
         "head,antennas,body",
         "none"
       ],
-      "value": "head,antennas,body",
+      "value": "head,antennas",
       "secret": false,
-      "file_value": "head,antennas,body"
+      "file_value": "head,antennas"
     },
     {
       "env": "MUSIC_BPM_SWAY",
