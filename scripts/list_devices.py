@@ -5,6 +5,14 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+from typing import Any, Protocol, cast
+
+
+class _VideoFramework(Protocol):
+    AVCaptureDevice: Any
+    AVMediaTypeVideo: str
+
 
 def _audio() -> None:
     import sounddevice as sd
@@ -15,7 +23,8 @@ def _audio() -> None:
 
 def _video() -> None:
     try:
-        import AVFoundation as AV
+        # PyObjC resolves these Objective-C symbols dynamically.
+        AV = cast(_VideoFramework, import_module("AVFoundation"))
     except Exception as exc:  # noqa: BLE001
         print(f"== 相机（AVFoundation） ==\n  pyobjc 不可用：{exc}")
         return

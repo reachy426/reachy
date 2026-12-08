@@ -249,7 +249,7 @@ class DebugBusTest(unittest.TestCase):
                 engine.feed(np.zeros(480, dtype=np.float32), now)
                 now += 0.03
             frame = debug.bus.latest()
-            self.assertIsNotNone(frame)
+            assert frame is not None
             self.assertEqual(len(frame.flux), 2)          # O_kick / O_snare 双带轴
             self.assertEqual(len(frame.floor), 2)
             self.assertEqual(len(frame.diag), 10)         # 7 门控因子 + 两条 ARM + w_dom

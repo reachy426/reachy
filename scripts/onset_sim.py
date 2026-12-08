@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -119,10 +120,9 @@ def _dump(events, csv_path: Path | None, json_path: Path | None) -> None:
 
 def _plot(detector, events, seconds: float, path: Path) -> None:
     try:
-        import matplotlib
-
+        matplotlib = import_module("matplotlib")
         matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
+        plt = import_module("matplotlib.pyplot")
     except ImportError:
         print("未安装 matplotlib，跳过出图")
         return

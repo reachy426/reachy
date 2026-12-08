@@ -10,7 +10,7 @@ import base64
 import binascii
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -145,7 +145,7 @@ class LiveSession:
             "audio": base64.b64encode(pcm).decode("ascii"),
         })
 
-    async def events(self) -> AsyncIterator[dict]:
+    async def events(self) -> AsyncGenerator[dict, None]:
         """逐条产出服务端事件，session.closed 后结束。"""
         assert self.ws is not None, "先 open()"
         async for raw in self.ws:

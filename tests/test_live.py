@@ -10,7 +10,7 @@ from unittest import mock
 import numpy as np
 
 try:
-    from websockets.asyncio.server import serve
+    from websockets.asyncio.server import Server, serve
 except ImportError as exc:
     raise unittest.SkipTest("Install requirements-live.txt to test Live") from exc
 
@@ -32,12 +32,13 @@ REPLY = np.full(OUT_RATE // 10, 1000, dtype="<i2").tobytes()   # 100 ms 非静�
 class FakeServer:
     """最小服务端：created → updated → 用户字幕/两段下行音频 → 关会话。"""
 
+    server: Server
+
     def __init__(self):
         self.seen: list[dict] = []
         self.headers: dict = {}
         self.url = ""
         self.appends = 0
-        self.server = None
 
     async def handler(self, ws):
         self.headers = dict(ws.request.headers)
@@ -82,7 +83,7 @@ class FakeServer:
 
     async def __aenter__(self):
         self.server = await serve(self.handler, "127.0.0.1", 0)
-        port = self.server.sockets[0].getsockname()[1]
+        port = next(iter(self.server.sockets)).getsockname()[1]
         self.url = f"ws://127.0.0.1:{port}/api-ws/v1/live?model={ENTRY}"
         return self
 
@@ -154,7 +155,7 @@ class LiveProtocolTest(unittest.TestCase):
                     return
 
             server = await serve(handler, "127.0.0.1", 0)
-            port = server.sockets[0].getsockname()[1]
+            port = next(iter(server.sockets)).getsockname()[1]
             try:
                 session = LiveSession(LiveConfig(
                     api_key="sk-test", url=f"ws://127.0.0.1:{port}/x?model={ENTRY}"))

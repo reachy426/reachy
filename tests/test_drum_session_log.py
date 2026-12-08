@@ -24,8 +24,13 @@ class DecisionLogTest(unittest.TestCase):
         self.tmp.cleanup()
         debug.bus.reset()
 
+    def _path(self) -> Path:
+        path = self.log.path
+        assert path is not None
+        return path
+
     def _rows(self) -> list[dict]:
-        with self.log.path.open(encoding="utf-8") as handle:
+        with self._path().open(encoding="utf-8") as handle:
             return list(csv.DictReader(handle))
 
     def test_one_file_per_track_with_header(self) -> None:
@@ -39,11 +44,11 @@ class DecisionLogTest(unittest.TestCase):
         self.assertEqual(rows[0]["raw_score"], "3.5")
         self.assertEqual(rows[0]["threshold"], "1.3")
         self.assertEqual(rows[0]["track"], "Song")
-        self.assertTrue(self.log.path.name.endswith("-Song-Artist.csv"))
+        self.assertTrue(self._path().name.endswith("-Song-Artist.csv"))
 
     def test_track_change_starts_new_file(self) -> None:
         self.log.ingest([_event(100.5)])
-        first = self.log.path
+        first = self._path()
         debug.bus.meta = debug.Meta(name="Next", artist="Band", key="Next|Band",
                                    anchor=200.0, anchor_ms=0, rate=1.0)
         self.log.roll(debug.bus.meta)
@@ -61,7 +66,7 @@ class DecisionLogTest(unittest.TestCase):
                     "artist": "Artist"}
 
         self.log.ingest([event(100.5)])
-        first = self.log.path
+        first = self._path()
         debug.bus.meta = debug.Meta(name="Next", artist="Band", key="Next|Band",
                                    anchor=200.0, anchor_ms=0, rate=1.0)
         self.log.ingest([event(101.0)])
@@ -90,8 +95,7 @@ class DecisionLogTest(unittest.TestCase):
                            "position_ms": 2000, "note": "",
                            "meta": {"name": "Song", "artist": "Artist", "preset": "edm"}})
         self.log.ingest([_event(100.5), _event(101.0, "snare")])
-        with self.log.path.open(encoding="utf-8") as handle:
-            rows = list(csv.DictReader(handle))
+        rows = self._rows()
         self.assertEqual([int(r["position_ms"]) for r in rows], sorted(
             int(r["position_ms"]) for r in rows))
         self.assertEqual(len(rows), 3)
