@@ -8,6 +8,8 @@
     <string>Reachy 控制台</string>
     <key>CFBundleExecutable</key>
     <string>ReachyConsole</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>console.reachy.mini</string>
     <key>CFBundlePackageType</key>

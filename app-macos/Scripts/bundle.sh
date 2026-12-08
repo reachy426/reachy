@@ -17,6 +17,9 @@ mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp -X "$BIN_DIR/ReachyConsole" "$BUNDLE/Contents/MacOS/ReachyConsole"
 cp -RX "$BIN_DIR/ReachyConsole_ReachyConsole.bundle" "$BUNDLE/Contents/Resources/"
 cp -X "$ROOT/Resources/Info.plist" "$BUNDLE/Contents/Info.plist"
+mkdir "$STAGING/AppIcon.iconset"
+swift "$ROOT/Scripts/app-icon.swift" "$STAGING/AppIcon.iconset"
+iconutil -c icns "$STAGING/AppIcon.iconset" -o "$BUNDLE/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$BUNDLE/Contents/PkgInfo"
 
 # Sign outside Documents, where File Provider can put Finder metadata back during signing.
