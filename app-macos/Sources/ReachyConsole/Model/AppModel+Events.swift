@@ -17,12 +17,16 @@ extension AppModel {
         guard event.seq > 0 else {
             if event.data["state"]?.string == "disconnected" {
                 dialogue = .init()
+                conversationLatency = .init()
                 stage = "reconnecting"
             }
             return
         }
         guard event.seq > lastSeq else { return }
-        if lastSeq > 0 && event.seq != lastSeq + 1 { dialogue = .init() }
+        if lastSeq > 0 && event.seq != lastSeq + 1 {
+            dialogue = .init()
+            conversationLatency = .init()
+        }
         lastSeq = event.seq
         record(event)
     }
@@ -50,6 +54,7 @@ extension AppModel {
                phase != "transcript" || showMyTranscript {
                 dialogue.apply(phase, text: event.data["text"]?.string,
                                level: event.data["level"]?.double ?? 0)
+                if state?.fake == false { conversationLatency.apply(phase, at: event.t) }
             }
         case "transcript":
             if let text = event.data["text"]?.string, !text.isEmpty {

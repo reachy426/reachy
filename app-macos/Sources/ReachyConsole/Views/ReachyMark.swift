@@ -5,6 +5,7 @@ struct ReachyMark: View {
     let level: Double
     let startupAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
 
     var body: some View {
@@ -23,8 +24,10 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
-                        FracturedRing(radius: radius, time: reduceMotion ? 0 : tick.date.timeIntervalSinceReferenceDate)
+                    let animate = !reduceMotion && appearance.mark == .fractured
+                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animate)) { tick in
+                        StageGlyph(preset: appearance.mark, radius: radius, level: reduceMotion ? 0 : level,
+                                   time: animate ? tick.date.timeIntervalSinceReferenceDate : 0)
                     }
                         .frame(width: 2.35 * radius, height: 2.35 * radius)
                         .scaleEffect(x: phase == .thinking && !reduceMotion ? 0.95 : 1,

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MusicView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     private var accent: Color { ConsolePalette.accent }
     @State private var draft: [String: String?] = [:]
@@ -21,35 +22,35 @@ struct MusicView: View {
     }
 
     private var statusCard: some View {
-        Card(title: "听歌模式", subtitle: model.musicLine.isEmpty
-             ? "播放音乐时按元数据自动进入；也可手动开启" : model.musicLine) {
+        Card(title: locale.ui("听歌模式"), subtitle: model.musicLine.isEmpty
+             ? locale.ui("播放音乐时按元数据自动进入；也可手动开启") : model.musicLine) {
             HStack(spacing: 12) {
-                Toggle("听歌模式", isOn: Binding(
+                Toggle(locale.ui("听歌模式"), isOn: Binding(
                     get: { model.session.music },
                     set: { enabled in Task { await model.setMusic(enabled: enabled) } }
                 )).toggleStyle(.switch)
-                Text("律动部位：\(model.session.moveParts.joined(separator: "、") )")
+                Text(locale.message("律动部位：\(model.session.moveParts.joined(separator: "、") )"))
                     .font(.caption).foregroundStyle(.secondary)
                 if let preset = lockedPreset {
-                    Text("手动锁定曲风：\(preset)").consoleFont(12, medium: true).foregroundStyle(accent)
-                    Button("恢复自动") {
+                    Text(locale.message("手动锁定曲风：\(preset)")).consoleFont(12, medium: true).foregroundStyle(accent)
+                    Button(locale.ui("恢复自动")) {
                         lockedPreset = nil
                         Task { await model.setMusic(enabled: model.session.music) }
                     }.buttonStyle(.link)
                 }
                 Spacer()
-                Button("打开鼓点调试台") {
+                Button(locale.ui("打开鼓点调试台")) {
                     if let url = URL(string: "http://127.0.0.1:8765") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .help("需要 DRUM_DEBUG_UI=1（设置里打开后重启后端）")
+                .help(locale.ui("需要 DRUM_DEBUG_UI=1（设置里打开后重启后端）"))
             }
         }
     }
 
     private var presetsCard: some View {
-        Card(title: "曲风预设", subtitle: "点击锁定该曲风；切歌也保持，直到点「恢复自动」") {
+        Card(title: locale.ui("曲风预设"), subtitle: locale.ui("点击锁定该曲风；切歌也保持，直到点「恢复自动」")) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 8)],
                       alignment: .leading, spacing: 8) {
                 ForEach((model.library?.music.keys.sorted() ?? []), id: \.self) { name in

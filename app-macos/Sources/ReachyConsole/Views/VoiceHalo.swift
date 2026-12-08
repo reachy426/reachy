@@ -5,6 +5,7 @@ struct VoiceHalo: View {
     let level: Double
     let radius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stageAppearance) private var appearance
     @State private var startedAt: Date?
     @State private var elapsed: TimeInterval = 0
     @State private var motion: HaloMotion?
@@ -35,7 +36,8 @@ struct VoiceHalo: View {
     }
 
     private func glow(_ activePhase: DialogueStageState.Phase, intensity: Double, frame: HaloFlowFrame) -> some View {
-        HaloLight(frame: frame, radius: radius, warm: activePhase == .speaking)
+        HaloLight(frame: frame, radius: radius, warm: activePhase == .speaking,
+                  tintRGB: activePhase == .speaking ? appearance.speakTint : appearance.listenTint)
             .opacity(phase == activePhase ? intensity : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: phase)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
@@ -46,12 +48,19 @@ struct HaloLight: View {
     let frame: HaloFlowFrame
     let radius: CGFloat
     let warm: Bool
+    var tintRGB: UInt32? = nil
 
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let hue = warm ? 0.091 + frame.tint * 0.04 : 0.55 + frame.tint * 0.044
-            let tint = Color(hue: hue, saturation: 0.63, brightness: 1)
+            let tint: Color
+            if let tintRGB {
+                let chosen = Color(hex: tintRGB)
+                tint = chosen.mix(with: frame.tint >= 0 ? .white : .black, by: abs(frame.tint) * 0.14)
+            } else {
+                let hue = warm ? 0.091 + frame.tint * 0.04 : 0.55 + frame.tint * 0.044
+                tint = Color(hue: hue, saturation: 0.63, brightness: 1)
+            }
 
             func fog(at point: CGPoint, extent: CGFloat, opacity: Double) {
                 let bounds = CGRect(x: point.x - extent, y: point.y - extent,

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @State private var draft: [String: String?] = [:]
     @State private var secrets: [String: String] = [:]
@@ -14,15 +15,17 @@ struct SettingsView: View {
                     runtimeCard
                     secretsCard
                     if let patch = model.lastPatch, !patch.diff.isEmpty {
-                        Card(title: "上次写入", subtitle: "只显示真正变化的键；写入前会保留注释") {
+                        Card(title: locale.ui("上次写入"), subtitle: locale.ui("只显示真正变化的键；写入前会保留注释")) {
                             VStack(alignment: .leading, spacing: 3) {
                                 ForEach(patch.diff, id: \.key) { row in
-                                    Text("\(row.key): \(row.before ?? "(空)") → \(row.after ?? "(注释掉)")")
+                                    let before = row.before ?? locale.ui("空")
+                                    let after = row.after ?? locale.ui("注释掉")
+                                    Text("\(row.key): \(before) → \(after)")
                                         .consoleFont(12).monospacedDigit()
                                         .textSelection(.enabled)
                                 }
                                 if let restarted = patch.restarted, restarted {
-                                    Text("相关子系统已重启").consoleFont(12)
+                                    Text(locale.ui("相关子系统已重启")).consoleFont(12)
                                 }
                             }
                         }
@@ -41,38 +44,38 @@ struct SettingsView: View {
     }
 
     private var runtimeCard: some View {
-        Card(title: "本机运行位置", subtitle: "改动后在「重启后端」生效；握手令牌只写在 0600 临时文件") {
+        Card(title: locale.ui("本机运行位置"), subtitle: locale.ui("改动后在「重启后端」生效；握手令牌只写在 0600 临时文件")) {
             VStack(spacing: 8) {
-                field("Python 解释器（含 reachy_mini）", text: Binding(
+                field(locale.ui("Python 解释器（含 reachy_mini）"), text: Binding(
                     get: { model.pythonPath },
                     set: { model.pythonPath = $0 }
                 ))
-                field("仓库根目录", text: Binding(
+                field(locale.ui("仓库根目录"), text: Binding(
                     get: { model.repoPath },
                     set: { model.repoPath = $0 }
                 ))
                 HStack(spacing: 8) {
-                    Text("Lite 串口").consoleFont(12).frame(width: 210, alignment: .leading)
+                    Text(locale.ui("Lite 串口")).consoleFont(12).frame(width: 210, alignment: .leading)
                     TextField("auto", text: Binding(
                         get: { model.serial },
                         set: { model.serial = $0 }
                     )).textFieldStyle(.roundedBorder).frame(width: 160)
-                    Toggle("演示替身（不连真机）", isOn: Binding(
+                    Toggle(locale.ui("演示替身（不连真机）"), isOn: Binding(
                         get: { model.demoMode },
                         set: { model.demoMode = $0 }
                     )).toggleStyle(.checkbox).font(.caption)
                     Spacer()
-                    Button("重启后端") { Task { await model.restartBridge() } }
+                    Button(locale.ui("重启后端")) { Task { await model.restartBridge() } }
                 }
                 HStack {
-                    Text("二进制检查").consoleFont(12).frame(width: 210, alignment: .leading)
+                    Text(locale.ui("二进制检查")).consoleFont(12).frame(width: 210, alignment: .leading)
                     Text(FileManager.default.isExecutableFile(atPath: model.pythonPath)
-                         ? "解释器可执行" : "解释器不存在")
+                         ? locale.ui("解释器可执行") : locale.ui("解释器不存在"))
                         .font(.caption)
                         .foregroundStyle(FileManager.default.isExecutableFile(atPath: model.pythonPath)
                                          ? .teal : .red)
                     Text(FileManager.default.fileExists(atPath: model.repoPath + "/app/bridge.py")
-                         ? "· 仓库含 app/bridge.py" : "· 仓库路径可疑")
+                         ? locale.ui("· 仓库含 app/bridge.py") : locale.ui("· 仓库路径可疑"))
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -81,13 +84,13 @@ struct SettingsView: View {
     }
 
     private var secretsCard: some View {
-        Card(title: "密钥（macOS 钥匙串）",
-             subtitle: "只作为子进程环境变量注入，不写入 .env、日志或事件流；改动后重启后端") {
+        Card(title: locale.ui("密钥（macOS 钥匙串）"),
+             subtitle: locale.ui("只作为子进程环境变量注入，不写入 .env、日志或事件流；改动后重启后端")) {
             VStack(spacing: 6) {
                 ForEach(Keychain.keys, id: \.self) { key in
                     HStack(spacing: 8) {
                         Text(key).consoleFont(12).frame(width: 180, alignment: .leading)
-                        SecureField("留空表示不设置", text: Binding(
+                        SecureField(locale.ui("留空表示不设置"), text: Binding(
                             get: { secrets[key] ?? "" },
                             set: { secrets[key] = $0 }
                         )).textFieldStyle(.roundedBorder)
@@ -95,8 +98,8 @@ struct SettingsView: View {
                 }
                 HStack {
                     Spacer()
-                    if saved { Text("已保存到钥匙串").consoleFont(12) }
-                    Button("保存密钥") {
+                    if saved { Text(locale.ui("已保存到钥匙串")).consoleFont(12) }
+                    Button(locale.ui("保存密钥")) {
                         model.saveSecrets(secrets.filter { !$0.value.isEmpty })
                         saved = true
                     }

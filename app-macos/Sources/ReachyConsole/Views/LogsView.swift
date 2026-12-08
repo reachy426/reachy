@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LogsView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @State private var level = "all"
     @State private var query = ""
@@ -10,17 +11,17 @@ struct LogsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Picker("", selection: $level) {
-                    Text("全部").tag("all")
-                    Text("信息").tag("info")
-                    Text("警告").tag("warn")
-                    Text("错误").tag("error")
+                    Text(locale.ui("全部")).tag("all")
+                    Text(locale.ui("信息")).tag("info")
+                    Text(locale.ui("警告")).tag("warn")
+                    Text(locale.ui("错误")).tag("error")
                 }
                 .pickerStyle(.segmented).frame(width: 260)
-                TextField("搜索日志", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
-                Toggle("跟随最新", isOn: $follow).toggleStyle(.checkbox)
-                Text("\(rows.count) 条").consoleFont(12).foregroundStyle(.secondary)
+                TextField(locale.ui("搜索日志"), text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+                Toggle(locale.ui("跟随最新"), isOn: $follow).toggleStyle(.checkbox)
+                Text(locale.message("\(rows.count) 条")).consoleFont(12).foregroundStyle(.secondary)
                 Spacer()
-                Button("复制全部") {
+                Button(locale.ui("复制全部")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(rows.map(render).joined(separator: "\n"),
                                                    forType: .string)

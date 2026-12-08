@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DialogueStageView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var transcriptTime = Date.now
@@ -10,12 +11,12 @@ struct DialogueStageView: View {
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
     private var status: String {
-        if model.demo.running { return "本机演示 · \(state.phase.label)" }
-        if model.launchWithoutRobot || model.state?.fake == true { return "演示待机" }
-        if model.busy { return "正在连接" }
-        if !model.connected { return "未连接机器人" }
-        if !model.session.active { return "已连接 · 待机" }
-        return model.session.mode == "walle" ? "桌面宠物模式" : state.phase.label
+        if model.demo.running { return locale.message("本机演示 · \(locale.ui(state.phase.label))") }
+        if model.launchWithoutRobot || model.state?.fake == true { return locale.ui("演示待机") }
+        if model.busy { return locale.ui("正在连接") }
+        if !model.connected { return locale.ui("未连接机器人") }
+        if !model.session.active { return locale.ui("已连接 · 待机") }
+        return model.session.mode == "walle" ? locale.ui("桌面宠物模式") : locale.ui(state.phase.label)
     }
 
     var body: some View {
@@ -45,7 +46,7 @@ struct DialogueStageView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("对话舞台 · \(status)")
+        .accessibilityLabel(locale.message("对话舞台 · \(status)"))
         .task(id: state.heardUntil) {
             transcriptTime = .now
             if let expiry = state.heardUntil {
@@ -67,7 +68,7 @@ struct DialogueStageView: View {
         VStack(spacing: 8) {
             ZStack {
                 if let heard {
-                    Text("你：\(heard)").consoleFont(10.5).foregroundStyle(ConsolePalette.muted).lineLimit(2)
+                    Text(locale.message("你：\(heard)")).consoleFont(10.5).foregroundStyle(ConsolePalette.muted).lineLimit(2)
                         .id(heard)
                         .transition(subtitleTransition)
                 }
@@ -76,7 +77,7 @@ struct DialogueStageView: View {
             ZStack {
                 if let caption = state.caption {
                     Text(caption).consoleFont(20.3, medium: true, relativeTo: .title)
-                        .accessibilityLabel("小瑞说：\(caption)")
+                        .accessibilityLabel(locale.message("小瑞说：\(caption)"))
                         .lineLimit(3).minimumScaleFactor(0.74)
                         .id(caption)
                         .transition(subtitleTransition)
@@ -92,6 +93,7 @@ struct DialogueStageView: View {
 }
 
 struct TranscriptLamp: View {
+    @Environment(\.stageAppearance) private var appearance
     let reduceMotion: Bool
     let start: Date?
 
@@ -99,13 +101,14 @@ struct TranscriptLamp: View {
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
             let seconds = start.map { max(0, tick.date.timeIntervalSince($0)) } ?? 0
             let strength = reduceMotion ? 0.67 : Self.intensity(at: seconds)
+            let tint = Color(hex: appearance.transcriptTint)
             LinearGradient(stops: [
                 .init(color: .clear, location: 0),
-                .init(color: Color(hex: 0x478A91).opacity(0.08), location: 0.42),
-                .init(color: Color(hex: 0x65B6BF).opacity(0.23), location: 1),
+                .init(color: tint.opacity(0.08), location: 0.42),
+                .init(color: tint.opacity(0.23), location: 1),
             ], startPoint: .top, endPoint: .bottom)
             .overlay {
-                EllipticalGradient(colors: [Color(hex: 0x93D5D9).opacity(0.20), .clear],
+                EllipticalGradient(colors: [tint.opacity(0.20), .clear],
                                    center: .bottom, endRadiusFraction: 0.64)
             }
             .opacity(strength)

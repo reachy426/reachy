@@ -23,6 +23,7 @@ extension AppModel {
     func stopSession() async {
         stageSpeechSuppressed = true
         dialogue = .init()
+        conversationLatency = .init()
         await call { try await $0.stop() }
     }
 
@@ -30,6 +31,7 @@ extension AppModel {
         if demo.running { demo.stop() }
         stageSpeechSuppressed = true
         dialogue = .init()
+        conversationLatency = .init()
         guard !launchWithoutRobot, client != nil else { return }
         await call { try await $0.panic() }
     }

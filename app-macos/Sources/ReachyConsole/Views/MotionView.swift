@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MotionView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var looping = false
@@ -10,20 +11,20 @@ struct MotionView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    TextField("搜索表情 / 舞蹈 / 描述", text: $query)
+                    TextField(locale.ui("搜索表情 / 舞蹈 / 描述"), text: $query)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 320)
-                    Toggle("循环播放", isOn: $looping).toggleStyle(.checkbox)
+                    Toggle(locale.ui("循环播放"), isOn: $looping).toggleStyle(.checkbox)
                     if let name = lastPlayed.nonEmpty {
-                        Text("最近：\(name)").font(.caption).foregroundStyle(.secondary)
+                        Text(locale.message("最近：\(name)")).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if !model.session.active {
-                        Text("开始互动后可播放").font(.caption).foregroundStyle(.orange)
+                        Text(locale.ui("开始互动后可播放")).font(.caption).foregroundStyle(.orange)
                     }
                 }
-                libraryCard("表情库", moves: model.library?.emotions ?? [], kind: "emotion")
-                libraryCard("舞蹈库", moves: model.library?.dances ?? [], kind: "dance")
+                libraryCard(locale.ui("表情库"), moves: model.library?.emotions ?? [], kind: "emotion")
+                libraryCard(locale.ui("舞蹈库"), moves: model.library?.dances ?? [], kind: "dance")
                 walleCard
             }
             .padding(16)
@@ -35,9 +36,9 @@ struct MotionView: View {
             query.isEmpty || row.name.localizedCaseInsensitiveContains(query)
                 || row.description.localizedCaseInsensitiveContains(query)
         }
-        return Card(title: title, subtitle: "\(moves.count) 条 · 点击播放，播完自动交还 mixer") {
+        return Card(title: title, subtitle: locale.message("\(moves.count) 条 · 点击播放，播完自动交还 mixer")) {
             if filtered.isEmpty {
-                Text("没有匹配条目").consoleFont(14).foregroundStyle(.secondary)
+                Text(locale.ui("没有匹配条目")).consoleFont(14).foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 8)],
                           alignment: .leading, spacing: 8) {
@@ -53,7 +54,7 @@ struct MotionView: View {
                                     if move.cached == false {
                                         Image(systemName: "arrow.down.circle")
                                             .font(.caption2).foregroundStyle(.secondary)
-                                            .help("尚未缓存，播放时需联网下载一次")
+                                            .help(locale.ui("尚未缓存，播放时需联网下载一次"))
                                     }
                                 }
                                 Text(move.description)
@@ -80,7 +81,7 @@ struct MotionView: View {
     }
 
     private var walleCard: some View {
-        Card(title: "WALL·E 拟声动作", subtitle: "程序化合成：机械起势音 + 姿态跟随，无需素材") {
+        Card(title: locale.ui("WALL·E 拟声动作"), subtitle: locale.ui("程序化合成：机械起势音 + 姿态跟随，无需素材")) {
             HStack(spacing: 8) {
                 ForEach(model.library?.walle ?? [], id: \.self) { name in
                     Button(name) {

@@ -2,16 +2,18 @@ import SwiftUI
 
 /// 设置行：按类型给开关 / 滑杆 / 选择器 / 文本框。
 struct SettingRow: View {
+    @Environment(\.locale) private var locale
     let item: SettingItem
     @Binding var draft: [String: String?]
     @Environment(AppModel.self) private var model
 
+    private var label: String { locale.ui(item.label) }
     private var value: String { (draft[item.env] ?? nil) ?? item.value.display }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.label).consoleFont(14)
+                Text(label).consoleFont(14)
                 HStack(spacing: 6) {
                     Text(item.env).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                     if item.restart != "hot" {
@@ -27,12 +29,12 @@ struct SettingRow: View {
 
     private var restartLabel: String {
         switch item.restart {
-        case "tts": "重启 TTS"
-        case "stt": "重启 STT"
-        case "llm": "重启 LLM"
-        case "vlm": "重启 VLM"
-        case "session": "重开会话"
-        default: "下次启动"
+        case "tts": locale.ui("重启 TTS")
+        case "stt": locale.ui("重启 STT")
+        case "llm": locale.ui("重启 LLM")
+        case "vlm": locale.ui("重启 VLM")
+        case "session": locale.ui("重开会话")
+        default: locale.ui("下次启动")
         }
     }
 
@@ -41,16 +43,16 @@ struct SettingRow: View {
             HStack(spacing: 6) {
                 Image(systemName: model.secrets[item.env] == nil ? "lock.open" : "lock.fill")
                     .foregroundStyle(model.secrets[item.env] == nil ? Color.secondary : Color.teal)
-                Text(model.secrets[item.env] == nil ? "未设置（钥匙串）" : "已存入钥匙串")
+                Text(model.secrets[item.env] == nil ? locale.ui("未设置（钥匙串）") : locale.ui("已存入钥匙串"))
                     .consoleFont(12)
             }
         } else if item.type == "bool" {
-            Toggle(item.label, isOn: Binding(
+            Toggle(label, isOn: Binding(
                 get: { value == "1" || value.lowercased() == "true" },
                 set: { draft[item.env] = $0 ? "1" : "0" }
             )).labelsHidden()
         } else if let choices = item.choices {
-            Picker(item.label, selection: Binding(
+            Picker(label, selection: Binding(
                 get: { value },
                 set: { draft[item.env] = $0 }
             )) {
@@ -64,7 +66,7 @@ struct SettingRow: View {
                         set: { draft[item.env] = format($0) }
                     ), in: min...max, step: item.step ?? (item.type == "int" ? 1 : 0.01))
                 }
-                TextField(item.label, text: Binding(
+                TextField(label, text: Binding(
                     get: { value },
                     set: { draft[item.env] = $0 }
                 )).labelsHidden()
@@ -73,7 +75,7 @@ struct SettingRow: View {
                 .consoleFont(12).monospacedDigit()
             }
         } else {
-            TextField(item.label, text: Binding(
+            TextField(label, text: Binding(
                 get: { value },
                 set: { draft[item.env] = $0 }
             )).labelsHidden()
@@ -89,6 +91,7 @@ struct SettingRow: View {
 
 /// 按分组渲染设置项；`draft` 由使用者持有以便统一 PATCH。
 struct SettingsSection: View {
+    @Environment(\.locale) private var locale
     let groups: [String]
     @Binding var draft: [String: String?]
 
@@ -116,15 +119,15 @@ struct SettingsSection: View {
 
     private func groupTitle(_ group: String) -> String {
         switch group {
-        case "conn": "连接与设备"
-        case "voice": "声线与 TTS"
-        case "stt": "识别与 VAD"
-        case "brain": "对话脑"
-        case "vlm": "视觉模型（VLM）"
-        case "vision": "相机与注视"
-        case "music": "音乐与律动"
-        case "drums": "鼓点引擎"
-        case "presence": "情绪与存在感"
+        case "conn": locale.ui("连接与设备")
+        case "voice": locale.ui("声线与 TTS")
+        case "stt": locale.ui("识别与 VAD")
+        case "brain": locale.ui("对话脑")
+        case "vlm": locale.ui("视觉模型（VLM）")
+        case "vision": locale.ui("相机与注视")
+        case "music": locale.ui("音乐与律动")
+        case "drums": locale.ui("鼓点引擎")
+        case "presence": locale.ui("情绪与存在感")
         default: group
         }
     }

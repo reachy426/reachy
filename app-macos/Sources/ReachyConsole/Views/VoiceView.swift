@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct VoiceView: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @State private var draft: [String: String?] = [:]
     @State private var fxParams: [String: Double] = [:]
-    @State private var sayText = "你好，我是小瑞。"
+    @State private var sayText = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,7 +27,7 @@ struct VoiceView: View {
     }
 
     private var fxCard: some View {
-        Card(title: "声线预设", subtitle: "热切换，无需重启会话；参数改动写回 fx_params.json") {
+        Card(title: locale.ui("声线预设"), subtitle: locale.ui("热切换，无需重启会话；参数改动写回 fx_params.json")) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)],
                       alignment: .leading, spacing: 8) {
                 ForEach((model.library?.fx.keys.sorted() ?? []), id: \.self) { name in
@@ -35,7 +36,7 @@ struct VoiceView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name).consoleFont(14, medium: true)
-                            Text(model.session.fx == name ? "当前" : "选择声线")
+                            Text(model.session.fx == name ? locale.ui("当前") : locale.ui("选择声线"))
                                 .consoleFont(12).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,22 +72,22 @@ struct VoiceView: View {
     }
 
     private var sayCard: some View {
-        Card(title: "试听", subtitle: "直接走 TTS 与声线 FX，不经过对话脑") {
+        Card(title: locale.ui("试听"), subtitle: locale.ui("直接走 TTS 与声线 FX，不经过对话脑")) {
             HStack(spacing: 8) {
-                TextField("要说的话", text: $sayText).textFieldStyle(.roundedBorder)
-                Button("说一句") { Task { await model.say(sayText) } }
+                TextField(locale.ui("要说的话"), text: $sayText).textFieldStyle(.roundedBorder)
+                Button(locale.ui("说一句")) { Task { await model.say(sayText.nonEmpty ?? locale.ui("你好，我是小瑞。")) } }
                     .disabled(!model.session.active || sayText.isEmpty)
                 if !model.session.active {
-                    Text("需要先开始互动").consoleFont(12).foregroundStyle(.secondary)
+                    Text(locale.ui("需要先开始互动")).consoleFont(12).foregroundStyle(.secondary)
                 }
             }
         }
     }
 
     private var transcriptCard: some View {
-        Card(title: "实时转写与回复") {
+        Card(title: locale.ui("实时转写与回复")) {
             if model.transcript.isEmpty {
-                Text("还没有转写内容。").consoleFont(14).foregroundStyle(.secondary)
+                Text(locale.ui("还没有转写内容。")).consoleFont(14).foregroundStyle(.secondary)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {

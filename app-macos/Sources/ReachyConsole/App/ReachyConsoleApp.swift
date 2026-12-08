@@ -8,7 +8,8 @@ struct ReachyConsoleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup("Reachy 控制台") {
+        let locale = model.preferences.language.locale
+        WindowGroup(locale.ui("Reachy 控制台")) {
             RootView(startupAt: startupAt)
                 .environment(model)
                 .frame(minWidth: 880, minHeight: 640)
@@ -21,18 +22,18 @@ struct ReachyConsoleApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
         .commands {
-            ConsoleSettingsCommand()
+            ConsoleSettingsCommand(locale: locale)
             CommandGroup(replacing: .appTermination) {
-                Button("退出 Reachy 控制台") { NSApplication.shared.terminate(nil) }
+                Button(locale.ui("退出 Reachy 控制台")) { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
             }
-            CommandMenu("机器人") {
-                Button("开始互动") { Task { await model.startSession() } }
+            CommandMenu(locale.ui("机器人")) {
+                Button(locale.ui("开始互动")) { Task { await model.startSession() } }
                     .keyboardShortcut("r", modifiers: [.command])
-                Button("停止并归位") { Task { await model.stopSession() } }
+                Button(locale.ui("停止并归位")) { Task { await model.stopSession() } }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
-                Button("急停并归位") { Task { await model.panic() } }
+                Button(locale.ui("急停并归位")) { Task { await model.panic() } }
                     .keyboardShortcut(".", modifiers: [.command])
             }
         }
@@ -40,11 +41,12 @@ struct ReachyConsoleApp: App {
 }
 
 private struct ConsoleSettingsCommand: Commands {
+    let locale: Locale
     @FocusedValue(\.consoleSettings) private var showSettings
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("设置…") { showSettings?.wrappedValue.toggle() }
+            Button(locale.ui("设置…")) { showSettings?.wrappedValue.toggle() }
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(showSettings == nil)
         }

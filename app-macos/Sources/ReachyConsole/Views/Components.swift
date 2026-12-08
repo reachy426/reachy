@@ -2,36 +2,37 @@ import SwiftUI
 
 /// 工作面板仅保留连接与急停；高频遥测放进设备概览。
 struct StatusBar: View {
+    @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     private var localDemo: Bool { model.launchWithoutRobot || model.demo.running }
 
     var body: some View {
         HStack(spacing: 12) {
             stateDots
-            Text(localDemo ? "本机演示 · 不使用麦克风" :
-                 model.state?.fake == true ? "演示替身" : model.connected ? "Lite 已连接" : "Lite 未连接")
+            Text(localDemo ? locale.ui("本机演示 · 不使用麦克风") :
+                 model.state?.fake == true ? locale.ui("演示替身") : model.connected ? locale.ui("Lite 已连接") : locale.ui("Lite 未连接"))
                 .consoleFont(13)
             if let mode = model.session.mode {
-                Text(mode == "voice" ? "语音对话" : "桌面宠物")
+                Text(mode == "voice" ? locale.ui("语音对话") : locale.ui("桌面宠物"))
                     .consoleFont(12).foregroundStyle(.secondary)
             }
             if model.offline {
-                Label("离线", systemImage: "wifi.slash").consoleFont(12)
+                Label(locale.ui("离线"), systemImage: "wifi.slash").consoleFont(12)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.orange.opacity(0.16), in: Capsule())
             }
             Spacer()
             if model.session.music {
-                Label("听歌", systemImage: "music.note").consoleFont(12).foregroundStyle(ConsolePalette.muted)
+                Label(locale.ui("听歌"), systemImage: "music.note").consoleFont(12).foregroundStyle(ConsolePalette.muted)
             }
             Button {
                 Task { await model.panic() }
             } label: {
-                Label("急停", systemImage: "hand.raised.fill")
+                Label(locale.ui("急停"), systemImage: "hand.raised.fill")
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
-            .help("取消动作、静音并回中立位（⌘.）")
+            .help(locale.ui("取消动作、静音并回中立位（⌘.）"))
         }
     }
 
@@ -70,15 +71,16 @@ struct Card<Content: View>: View {
 }
 
 struct ErrorBanner: View {
+    @Environment(\.locale) private var locale
     let message: String
     let dismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(message).consoleFont(14).textSelection(.enabled)
+            Text(locale.ui(message)).consoleFont(14).textSelection(.enabled)
             Spacer()
-            Button("关闭", action: dismiss).buttonStyle(.link)
+            Button(locale.ui("关闭"), action: dismiss).buttonStyle(.link)
         }
         .padding(12)
         .background(.orange.opacity(0.12))

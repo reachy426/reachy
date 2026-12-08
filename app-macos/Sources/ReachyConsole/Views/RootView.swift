@@ -10,6 +10,8 @@ enum Panel: String, CaseIterable, Identifiable {
     case lab = "实验室"
     case logs = "日志"
     case settings = "高级设置"
+    case monitor = "监控"
+    case appearance = "外观"
 
     var id: String { rawValue }
     var icon: String {
@@ -23,6 +25,8 @@ enum Panel: String, CaseIterable, Identifiable {
         case .lab: "flask"
         case .logs: "text.alignleft"
         case .settings: "gearshape"
+        case .monitor: "gauge.with.dots.needle.50percent"
+        case .appearance: "paintbrush.pointed"
         }
     }
 }
@@ -43,6 +47,7 @@ struct RootView: View {
 }
 
 struct ConsoleSurface: View {
+    @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
     @Binding var selection: Panel
     let fullScreen: Bool
@@ -59,6 +64,7 @@ struct ConsoleSurface: View {
                 DialogueStageView(startupAt: startupAt)
             }
             if showSettings || !fullScreen {
+                let locale = model.preferences.language.locale
                 Button {
                     showSettings.toggle()
                 } label: {
@@ -69,8 +75,8 @@ struct ConsoleSurface: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showSettings ? "返回对话舞台" : "展开设置")
-                .help(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）")
+                .accessibilityLabel(locale.ui(showSettings ? "返回对话舞台" : "展开设置"))
+                .help(locale.ui(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）"))
                 .padding(.top, 8)
                 .padding(.trailing, 16)
             }
@@ -78,111 +84,11 @@ struct ConsoleSurface: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .environment(\.locale, model.preferences.language.locale)
+        .environment(\.stageAppearance, model.preferences)
         .consoleFont(14)
         .foregroundStyle(ConsolePalette.ink)
         .tint(ConsolePalette.accent)
-    }
-}
-
-private struct ConsoleSettings: View {
-    @Environment(AppModel.self) private var model
-    @Binding var selection: Panel
-    @FocusState private var focusedPanel: Panel?
-    let close: () -> Void
-
-    private let groups: [(title: String, panels: [Panel])] = [
-        ("设备", [.overview, .vision]),
-        ("互动", [.voice, .motion, .music, .models]),
-        ("工具", [.lab, .logs, .settings]),
-    ]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            rail
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(selection.rawValue)
-                        .consoleFont(32, medium: true, relativeTo: .title)
-                        .accessibilityAddTraits(.isHeader)
-                    StatusBar()
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 20)
-                if let error = model.errorText.nonEmpty {
-                    ErrorBanner(message: error) { model.errorText = "" }
-                }
-                content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(.horizontal, 12)
-        }
-        .padding(.top, 56)
-        .padding(.horizontal, 12)
-        .tint(ConsolePalette.ink)
-    }
-
-    private var rail: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("设置")
-                .consoleFont(26, medium: true, relativeTo: .title2)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.leading, 12)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    ForEach(groups.indices, id: \.self) { index in
-                        section(groups[index].title, panels: groups[index].panels)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-            }
-            .accessibilityLabel("设置分类")
-            .onMoveCommand { direction in
-                guard direction == .up || direction == .down, let focusedPanel else { return }
-                let ordered = groups.flatMap { $0.panels }
-                guard let index = ordered.firstIndex(of: focusedPanel) else { return }
-                let next = index + (direction == .up ? -1 : 1)
-                guard ordered.indices.contains(next) else { return }
-                selection = ordered[next]
-                self.focusedPanel = selection
-            }
-        }
-        .frame(width: 160)
-        .padding(.trailing, 8)
-    }
-
-    private func section(_ title: String, panels: [Panel]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).consoleFont(12).foregroundStyle(ConsolePalette.muted)
-                .padding(.leading, 8)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(panels) { panel in
-                Button { selection = panel } label: {
-                    Label(panel.rawValue, systemImage: panel.icon)
-                        .consoleFont(14, medium: selection == panel)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: 31, alignment: .leading)
-                        .contentShape(Capsule())
-                        .selectionBubble(selection == panel)
-                }
-                .buttonStyle(.plain)
-                .focused($focusedPanel, equals: panel)
-                .accessibilityAddTraits(selection == panel ? .isSelected : [])
-            }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch selection {
-        case .overview: OverviewView(openStage: close)
-        case .voice: VoiceView()
-        case .motion: MotionView()
-        case .music: MusicView()
-        case .models: ModelsView()
-        case .vision: VisionView()
-        case .lab: LabView()
-        case .logs: LogsView()
-        case .settings: SettingsView()
-        }
     }
 }
 

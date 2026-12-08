@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import Body, Depends, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import catalog, versions
+from app import catalog, monitor, versions
 from app.actions import ActionError, apply_pose, sanitize_pose, validate_move
 from app.settings_store import patch
 from app.state import VERSION
@@ -34,7 +34,7 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
             raise HTTPException(status_code=401, detail="bad token")
 
     guard = [Depends(auth)]
-
+    app.add_api_route("/api/monitor", monitor.sample, methods=["GET"], dependencies=guard)
     @app.exception_handler(ApiError)
     async def _api_error(_request, exc: ApiError) -> JSONResponse:
         return JSONResponse(status_code=exc.status,

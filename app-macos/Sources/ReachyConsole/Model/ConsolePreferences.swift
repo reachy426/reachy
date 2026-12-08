@@ -1,0 +1,57 @@
+import AppKit
+import SwiftUI
+
+nonisolated struct ConsolePreferences: Codable, Equatable {
+    enum Language: String, Codable, CaseIterable, Identifiable {
+        case system, zh, en
+        var id: Self { self }
+        var locale: Locale {
+            switch self {
+            case .system: Locale(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)
+            case .zh: Locale(identifier: "zh-Hans")
+            case .en: Locale(identifier: "en")
+            }
+        }
+    }
+
+    enum Glass: String, Codable, CaseIterable, Identifiable {
+        case clear, standard, frosted
+        var id: Self { self }
+    }
+
+    enum Mark: String, Codable, CaseIterable, Identifiable {
+        case fractured, circle, echo, wave, dots
+        var id: Self { self }
+    }
+
+    var language = Language.system
+    var glass = Glass.standard
+    var transparency = 0.57
+    var windowTint: UInt32 = 0xEAC988
+    var listenTint: UInt32 = 0x60CFFF
+    var speakTint: UInt32 = 0xFFC263
+    var transcriptTint: UInt32 = 0x65B6BF
+    var mark = Mark.fractured
+
+    static func load(_ defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: "consoleAppearance"),
+              let saved = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
+        return saved
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: "consoleAppearance") }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var stageAppearance = ConsolePreferences()
+}
+
+extension Color {
+    var consoleRGB: UInt32? {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return nil }
+        func channel(_ value: CGFloat) -> UInt32 { UInt32((255 * min(1, max(0, value))).rounded()) }
+        return (channel(rgb.redComponent) << 16) | (channel(rgb.greenComponent) << 8) | channel(rgb.blueComponent)
+    }
+}

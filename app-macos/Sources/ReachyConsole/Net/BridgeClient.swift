@@ -10,8 +10,8 @@ nonisolated struct BridgeClient: Sendable {
         self.token = token
     }
 
-    func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T {
-        try await send(path: path, method: "GET", body: nil)
+    func get<T: Decodable>(_ path: String, as type: T.Type = T.self, timeout: TimeInterval = 120) async throws -> T {
+        try await send(path: path, method: "GET", body: nil, timeout: timeout)
     }
 
     func post<T: Decodable>(_ path: String, body: [String: Any]? = nil,
@@ -25,12 +25,12 @@ nonisolated struct BridgeClient: Sendable {
     }
 
     private func send<T: Decodable>(path: String, method: String,
-                                    body: [String: Any]?) async throws -> T {
+                                    body: [String: Any]?, timeout: TimeInterval = 120) async throws -> T {
         guard let url = URL(string: path, relativeTo: base) else { throw BridgeFailure(message: "非法路径 \(path)") }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeout
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)

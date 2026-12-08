@@ -4,6 +4,8 @@ import Observation
 /// 全部界面状态：一个实例，由 App 注入到视图树。
 @Observable @MainActor
 final class AppModel {
+    var preferences: ConsolePreferences { didSet { preferences.save() } }
+
     // 本机设置（UserDefaults）
     var pythonPath: String { didSet { store("pythonPath", pythonPath) } }
     var repoPath: String { didSet { store("repoPath", repoPath) } }
@@ -29,6 +31,7 @@ final class AppModel {
     var lastPatch: SettingsPatchResult?
     var connected = false
     var dialogue = DialogueStageState()
+    var conversationLatency = ConversationLatency()
     var stageSpeechSuppressed = false
     let demo = DialogueDemo()
     let launchWithoutRobot = ProcessInfo.processInfo.arguments.contains("--demo")
@@ -53,7 +56,8 @@ final class AppModel {
     private var pollTask: Task<Void, Never>?
     var lastSeq = 0
 
-    init() {
+    init(preferences: ConsolePreferences = .load()) {
+        self.preferences = preferences
         let defaults = UserDefaults.standard
         pythonPath = defaults.string(forKey: "pythonPath") ?? BridgeProcess.defaultPython
         repoPath = defaults.string(forKey: "repoPath") ?? BridgeProcess.defaultRepo
@@ -67,6 +71,7 @@ final class AppModel {
     func bootstrap() async {
         guard !launchWithoutRobot, process == nil else { return }
         lastSeq = 0
+        conversationLatency = .init()
         stageSpeechSuppressed = false
         dialogue = .init()
         busy = true
@@ -102,6 +107,7 @@ final class AppModel {
         process?.terminate()
         process = nil
         client = nil
+        conversationLatency = .init()
         dialogue = .init()
         connected = false
     }
