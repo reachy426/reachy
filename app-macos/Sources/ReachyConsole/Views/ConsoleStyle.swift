@@ -30,35 +30,11 @@ enum ConsoleType {
 }
 
 enum ConsolePalette {
-    static let ink = Color(hex: 0x32250F)
-    static let muted = Color(hex: 0x65491E)
-    static let accent = Color(hex: 0x755010)
-    static let panel = Color(hex: 0xFFF8E2).opacity(0.74)
-}
-
-struct ConsoleGlass: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                LinearGradient(colors: [Color(hex: 0xFFE99F), Color(hex: 0xF7BE47), Color(hex: 0xEAB148)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Color(hex: 0xE6A22B), .clear],
-                               center: UnitPoint(x: 0.52, y: 0.40), startRadius: 16,
-                               endRadius: proxy.size.width * 0.48)
-                RadialGradient(colors: [Color(hex: 0xFFF6D1), .clear],
-                               center: .topTrailing, startRadius: 16, endRadius: proxy.size.width * 0.61)
-                if !reduceTransparency {
-                    if #available(macOS 26, *) {
-                        Rectangle().fill(.clear).glassEffect(.regular, in: Rectangle())
-                    } else {
-                        Rectangle().fill(.ultraThinMaterial).opacity(0.35)
-                    }
-                }
-            }
-        }
-    }
+    static let smoke = Color(hex: 0x15161A)
+    static let ink = Color(hex: 0xF7F4EE)
+    static let muted = Color(hex: 0xD6CFC1)
+    static let accent = Color(hex: 0xEAC988)
+    static let panel = Color.white.opacity(0.07)
 }
 
 extension Color {

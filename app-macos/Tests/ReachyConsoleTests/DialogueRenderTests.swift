@@ -17,7 +17,30 @@ struct DialogueRenderTests {
         }
     }
 
-    enum Screen: String, CaseIterable, Sendable { case window, fullScreen, speaking, settings }
+    @Test @MainActor func windowUsesFullSizeNativeGlassAndDesktopBlur() throws {
+        let frame = CGRect(x: 0, y: 0, width: 880, height: 640)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        let backdrop = WindowBackdrop.makeBackdrop()
+        window.contentView = backdrop
+        let observer = FullScreenObserver.ObserverView()
+        backdrop.addSubview(observer)
+        #expect(!window.isOpaque)
+        #expect(window.backgroundColor?.alphaComponent == 0)
+        #expect(window.standardWindowButton(.closeButton) != nil)
+        #expect(backdrop.blendingMode == .behindWindow)
+        #expect(backdrop.material == .hudWindow)
+        #expect(backdrop.state == .active)
+        if #available(macOS 26, *) {
+            let glass = try #require(backdrop.subviews.first as? NSGlassEffectView)
+            #expect(glass.style == .clear)
+            #expect(glass.frame == backdrop.bounds)
+            backdrop.setFrameSize(CGSize(width: 1280, height: 900))
+            #expect(glass.frame == backdrop.bounds)
+        }
+    }
+
+    enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, speaking, settings }
 
     @Test(arguments: Screen.allCases) @MainActor
     func consoleRendersWithReachyPalette(screen: Screen) throws {
@@ -33,18 +56,27 @@ struct DialogueRenderTests {
         }
         let width: CGFloat = fullScreen ? 1280 : 880
         let height: CGFloat = fullScreen ? 956 : 640
-        let view = ConsoleSurface(showSettings: .constant(screen == .settings),
-                                  selection: .constant(.overview), fullScreen: fullScreen)
-            .environment(model)
-            .environment(\.colorScheme, .dark)
-            .frame(width: width, height: height)
+        let view = Group {
+            if screen == .startup {
+                ZStack {
+                    ConsoleGlass(reduceTransparency: true)
+                    StartupRibbon(progress: 0.42).frame(width: width * 0.70, height: height * 0.38)
+                        .position(x: width / 2, y: height * 0.43)
+                }
+            } else {
+                ConsoleSurface(showSettings: .constant(screen == .settings),
+                               selection: .constant(.overview), fullScreen: fullScreen, reduceTransparency: true)
+            }
+        }
+        .environment(model)
+        .frame(width: width, height: height)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
         let image = try #require(renderer.cgImage)
         #expect(image.width == Int(width) && image.height == Int(height))
         let rendered = NSBitmapImageRep(cgImage: image)
         let corner = try #require(rendered.colorAt(x: Int(width) - 24, y: Int(height) - 24)?.usingColorSpace(.sRGB))
-        #expect(corner.redComponent > corner.greenComponent && corner.greenComponent > corner.blueComponent)
+        #expect(corner.alphaComponent == 1 && corner.redComponent < 0.20 && corner.blueComponent < 0.20)
         if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
             let url = URL(fileURLWithPath: directory).appendingPathComponent("console-\(screen.rawValue).png")
             // ImageRenderer substitutes placeholders for AppKit-backed lists and scroll views.

@@ -3,6 +3,7 @@ import SwiftUI
 struct DialogueStageView: View {
     @Environment(AppModel.self) private var model
     @State private var transcriptTime = Date.now
+    let startupAt: Date?
 
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
     private var status: String {
@@ -16,15 +17,10 @@ struct DialogueStageView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let width = min(proxy.size.width * 0.62, proxy.size.height * 3)
-            let center = proxy.size.width / 2
             ZStack(alignment: .top) {
-                ReachyMark(phase: state.phase, level: state.level)
-                    .frame(width: width, height: width * 0.22)
-                    .position(x: center, y: proxy.size.height * 0.42)
-                ReachyMark(phase: .ready, level: 0, shadow: true)
-                    .frame(width: width * 0.94, height: width * 0.038)
-                    .position(x: center, y: proxy.size.height * 0.79)
+                ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt)
+                    .frame(width: proxy.size.width * 0.70, height: proxy.size.height * 0.38)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height * 0.43)
                 subtitles.padding(.top, proxy.size.height * 0.60)
             }
         }

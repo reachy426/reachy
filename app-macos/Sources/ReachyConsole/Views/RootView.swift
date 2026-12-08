@@ -28,12 +28,15 @@ enum Panel: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
+    let startupAt: Date
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showSettings = false
     @State private var fullScreen = false
     @State private var selection: Panel = .overview
 
     var body: some View {
-        ConsoleSurface(showSettings: $showSettings, selection: $selection, fullScreen: fullScreen)
+        ConsoleSurface(showSettings: $showSettings, selection: $selection,
+                       fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt)
             .background(FullScreenObserver(fullScreen: $fullScreen))
             .focusedSceneValue(\.consoleSettings, $showSettings)
     }
@@ -43,17 +46,17 @@ struct ConsoleSurface: View {
     @Binding var showSettings: Bool
     @Binding var selection: Panel
     let fullScreen: Bool
+    let reduceTransparency: Bool
+    var startupAt: Date? = nil
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            ConsoleGlass()
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
+            ConsoleGlass(reduceTransparency: reduceTransparency)
             if showSettings {
                 ConsoleSettings(selection: $selection) { showSettings = false }
                     .onExitCommand { showSettings = false }
             } else {
-                DialogueStageView()
+                DialogueStageView(startupAt: startupAt)
             }
             if showSettings || !fullScreen {
                 Button {
@@ -62,7 +65,7 @@ struct ConsoleSurface: View {
                     Image(systemName: showSettings ? "xmark" : "gearshape")
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.45), in: Circle())
+                        .background(.white.opacity(0.11), in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -74,7 +77,7 @@ struct ConsoleSurface: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
         .font(ConsoleType.font(14))
         .foregroundStyle(ConsolePalette.ink)
         .tint(ConsolePalette.accent)

@@ -4,11 +4,12 @@ import SwiftUI
 @main
 struct ReachyConsoleApp: App {
     @State private var model = AppModel()
+    @State private var startupAt = Date.now
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         WindowGroup("Reachy 控制台") {
-            RootView()
+            RootView(startupAt: startupAt)
                 .environment(model)
                 .frame(minWidth: 880, minHeight: 640)
                 .task {

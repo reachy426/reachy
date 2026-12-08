@@ -18,6 +18,7 @@ struct FullScreenObserver: NSViewRepresentable {
             let center = NotificationCenter.default
             center.removeObserver(self)
             guard let window else { return }
+            applyClearBackground(to: window)
             center.addObserver(self, selector: #selector(entered),
                                name: NSWindow.didEnterFullScreenNotification, object: window)
             center.addObserver(self, selector: #selector(exited),
@@ -29,8 +30,20 @@ struct FullScreenObserver: NSViewRepresentable {
             }
         }
 
-        @objc private func entered() { onChange?(true) }
-        @objc private func exited() { onChange?(false) }
+        private func applyClearBackground(to window: NSWindow) {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
+
+        @objc private func entered() {
+            if let window { applyClearBackground(to: window) }
+            onChange?(true)
+        }
+
+        @objc private func exited() {
+            if let window { applyClearBackground(to: window) }
+            onChange?(false)
+        }
     }
 }
 
