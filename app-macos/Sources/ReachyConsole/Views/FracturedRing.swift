@@ -3,6 +3,7 @@ import SwiftUI
 struct FracturedRing: View {
     let radius: CGFloat
     let time: TimeInterval
+    var glitch = false
 
     // An asymmetric loop; only the affected arc slips, rather than shaking the whole ring.
     static let duration: TimeInterval = 8.4
@@ -20,12 +21,12 @@ struct FracturedRing: View {
             for index in Self.cues.indices {
                 let delta = abs(loop - Self.cues[index])
                 let slip = max(0, 1 - min(delta, 1 - delta) / 0.094)
-                let tear = slip * slip * (3 - 2 * slip)
+                let tear = glitch ? slip * slip * (3 - 2 * slip) : 0
                 let start = Self.seams[index] + 0.035 + tear * 0.078
                 let end = Self.seams[index + 1] - 0.033 - tear * 0.039
                 let sign: CGFloat = index.isMultiple(of: 2) ? 1 : -1
-                let offset = sign * radius * tear * 0.062
-                let drift = CGFloat(sin(2 * .pi * loop + Double(index))) * radius * 0.012
+                let offset = sign * radius * tear * 0.10
+                let drift = glitch ? CGFloat(sin(2 * .pi * loop + Double(index))) * radius * 0.018 : 0
                 let origin = CGPoint(x: center.x + offset, y: center.y + drift)
 
                 func arc(center: CGPoint, from: Double, to: Double) -> Path {
@@ -40,10 +41,12 @@ struct FracturedRing: View {
                 let hot = CGPoint(x: origin.x + fringe, y: origin.y + fringe * 0.28)
                 let main = arc(center: origin, from: start, to: end)
                 context.stroke(main, with: .color(ConsolePalette.ink.opacity(0.14)), lineWidth: width * 3.6)
-                context.stroke(arc(center: cool, from: start + 0.05, to: end),
-                               with: .color(cyan.opacity(0.33 + 0.38 * tear)), lineWidth: width * 1.24)
-                context.stroke(arc(center: hot, from: start, to: end - 0.045),
-                               with: .color(violet.opacity(0.38 + 0.34 * tear)), lineWidth: width * 1.18)
+                if glitch {
+                    context.stroke(arc(center: cool, from: start + 0.05, to: end),
+                                   with: .color(cyan.opacity(0.21 + 0.45 * tear)), lineWidth: width * 1.24)
+                    context.stroke(arc(center: hot, from: start, to: end - 0.045),
+                                   with: .color(violet.opacity(0.25 + 0.42 * tear)), lineWidth: width * 1.18)
+                }
                 context.stroke(main, with: .color(ConsolePalette.ink.opacity(0.57 - 0.20 * tear)),
                                style: StrokeStyle(lineWidth: width, lineCap: .round))
                 if tear > 0.03 {

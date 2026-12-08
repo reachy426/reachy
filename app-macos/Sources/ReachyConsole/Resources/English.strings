@@ -369,3 +369,16 @@
 "空" = "empty";
 "注释掉" = "commented out";
 "后端未就绪" = "The bridge is not ready";
+"玻璃" = "Glass";
+"100% 透明时移除窗体颜色和模糊，保留前景。" = "At 100% transparency, the foreground remains while tint and blur disappear.";
+"实时透底模糊" = "Live desktop blur";
+"只处理窗后画面，不保存、不上传。" = "Processes what is behind the window locally. Nothing is saved or uploaded.";
+"实时模糊需要屏幕录制权限。不启用时用系统模糊，模糊强度不会连续变化。" = "Live blur needs Screen Recording permission. Without it, system blur does not track the slider continuously.";
+"打开屏幕录制设置" = "Open Screen Recording settings";
+"玻璃颜色" = "Glass tint";
+"变化逻辑" = "Motion style";
+"随声音" = "Voice reactive";
+"自由呼吸" = "Free breathing";
+"随机形变" = "Random morphing";
+"动画速度" = "Motion speed";
+"Glitch 撕裂效果" = "Glitch effect";

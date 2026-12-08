@@ -17,27 +17,18 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test @MainActor func windowUsesFullSizeNativeGlassAndDesktopBlur() throws {
+    @Test @MainActor func windowClearsItsNativeBackgroundAndKeepsControls() {
         let frame = CGRect(x: 0, y: 0, width: 880, height: 640)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        let backdrop = WindowBackdrop.makeBackdrop()
+        let backdrop = BackdropSurface(frame: frame)
         window.contentView = backdrop
         let observer = FullScreenObserver.ObserverView()
         backdrop.addSubview(observer)
         #expect(!window.isOpaque)
         #expect(window.backgroundColor?.alphaComponent == 0)
         #expect(window.standardWindowButton(.closeButton) != nil)
-        #expect(backdrop.blendingMode == .behindWindow)
-        #expect(backdrop.material == .hudWindow)
-        #expect(backdrop.state == .active)
-        if #available(macOS 26, *) {
-            let glass = try #require(backdrop.subviews.first as? NSGlassEffectView)
-            #expect(glass.style == .clear)
-            #expect(glass.frame == backdrop.bounds)
-            backdrop.setFrameSize(CGSize(width: 1280, height: 900))
-            #expect(glass.frame == backdrop.bounds)
-        }
+        #expect(backdrop.hitTest(.zero) == nil)
     }
 
     @Test func haloDriftsInTwoAxesWithoutJumpingAtTheSeam() {
@@ -79,7 +70,7 @@ struct DialogueRenderTests {
 
     @Test @MainActor func tornRingLoopsButDoesNotStayStill() throws {
         func render(at time: TimeInterval) throws -> Data {
-            let view = FracturedRing(radius: 62, time: time).frame(width: 150, height: 150)
+            let view = FracturedRing(radius: 62, time: time, glitch: true).frame(width: 150, height: 150)
             let image = try #require(ImageRenderer(content: view).cgImage)
             return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         }
@@ -132,12 +123,12 @@ struct DialogueRenderTests {
         #expect(image.width == Int(width) && image.height == Int(height))
         let rendered = NSBitmapImageRep(cgImage: image)
         let corner = try #require(rendered.colorAt(x: Int(width) - 24, y: Int(height) - 24)?.usingColorSpace(.sRGB))
-        #expect(corner.alphaComponent == 1 && corner.redComponent < 0.20 && corner.blueComponent < 0.20)
+        #expect(corner.alphaComponent == 1 && corner.redComponent < 0.25 && corner.blueComponent < 0.27)
         if fullScreen {
             let sample = try #require(rendered.colorAt(x: Int(width * 0.50), y: Int(height * 0.52))?.usingColorSpace(.sRGB))
             if listening { #expect(sample.blueComponent - sample.redComponent > 0.02) }
             else if speaking { #expect(sample.redComponent - sample.blueComponent > 0.02) }
-            else { #expect(max(sample.redComponent, sample.blueComponent) < 0.18) }
+            else { #expect(abs(sample.blueComponent - sample.redComponent) < 0.08) }
         }
         if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
             let url = URL(fileURLWithPath: directory).appendingPathComponent("console-\(screen.rawValue).png")

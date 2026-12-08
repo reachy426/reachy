@@ -5,10 +5,11 @@ struct StageGlyph: View {
     let radius: CGFloat
     var level: Double = 0
     var time: TimeInterval = 0
+    var glitch = false
 
     var body: some View {
         if preset == .fractured {
-            FracturedRing(radius: radius, time: time)
+            FracturedRing(radius: radius, time: time, glitch: glitch)
         } else {
             Canvas { context, size in
                 let c = CGPoint(x: size.width / 2, y: size.height / 2)

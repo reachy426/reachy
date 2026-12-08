@@ -7,6 +7,8 @@ struct ReachyMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
+    @State private var anchor = Date.now
+    @State private var accumulated = 0.0
 
     var body: some View {
         Group {
@@ -24,31 +26,46 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    let animate = !reduceMotion && appearance.mark == .fractured
-                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animate)) { tick in
-                        StageGlyph(preset: appearance.mark, radius: radius, level: reduceMotion ? 0 : level,
-                                   time: animate ? tick.date.timeIntervalSinceReferenceDate : 0)
+                    let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0)
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tick in
+                        let time = accumulated + max(0, tick.date.timeIntervalSince(anchor)) * appearance.speed
+                        animatedGlyph(radius: radius, time: time)
                     }
-                        .frame(width: 2.35 * radius, height: 2.35 * radius)
-                        .scaleEffect(x: phase == .thinking && !reduceMotion ? 0.95 : 1,
-                                     y: responseScale)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: responseScale)
+                    .frame(width: 2.54 * radius, height: 2.54 * radius)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: phase)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: level)
                 }
             }
+        }
+        .onChange(of: appearance.speed) { previous, _ in
+            let now = Date.now
+            accumulated += max(0, now.timeIntervalSince(anchor)) * previous
+            anchor = now
         }
         .shadow(color: .black.opacity(0.32), radius: 7, x: 0, y: 4)
         .accessibilityHidden(true)
     }
 
-    private var responseScale: Double {
-        if reduceMotion { return 1 }
-        switch phase {
-        case .listening: return 1 + level * 0.055
-        case .speaking: return 1 + level * 0.12
-        case .thinking: return 0.95
-        case .ready, .recognizing: return 1
+    private func animatedGlyph(radius: CGFloat, time: Double) -> some View {
+        let glitch = appearance.glitch && !reduceMotion
+        let motion = reduceMotion ? MarkPose(mode: .voice, phase: .ready, level: 0, time: 0)
+            : MarkPose(mode: appearance.motion, phase: phase, level: level, time: time)
+        let glyph = StageGlyph(preset: appearance.mark, radius: radius, level: reduceMotion ? 0 : level,
+                               time: time, glitch: glitch)
+        let tear = MarkPose.glitch(at: time)
+        return glyph.overlay {
+            if glitch, appearance.mark != .fractured, tear.amount > 0 {
+                glyph
+                    .colorMultiply(Color(hex: 0x86CFF6))
+                    .offset(x: radius * 0.15 * tear.amount)
+                    .mask { Rectangle().frame(height: radius * 0.13).offset(y: radius * tear.position) }
+                    .opacity(tear.amount * 0.62)
+            }
         }
+        .scaleEffect(x: motion.xScale, y: motion.yScale)
+        .rotationEffect(.degrees(motion.degrees))
+        .offset(x: radius * motion.x, y: radius * motion.y)
     }
 }
 

@@ -3,7 +3,6 @@ import SwiftUI
 struct AppearanceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         @Bindable var model = model
@@ -17,32 +16,33 @@ struct AppearanceView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Card(title: locale.ui("液态玻璃"), subtitle: locale.ui("模糊为原生材质分档，透明度控制烟灰底色。")) {
-                    Picker(locale.ui("模糊程度"), selection: $model.preferences.glass) {
-                        Text(locale.ui("清透")).tag(ConsolePreferences.Glass.clear)
-                        Text(locale.ui("标准")).tag(ConsolePreferences.Glass.standard)
-                        Text(locale.ui("磨砂")).tag(ConsolePreferences.Glass.frosted)
-                    }
-                    .pickerStyle(.segmented)
-                    Slider(value: $model.preferences.transparency, in: 0...0.78, step: 0.01) {
-                        Text(locale.ui("透明度"))
-                    }
-                    .accessibilityValue(model.preferences.transparency.formatted(.percent.locale(locale)))
-                    if reduceTransparency {
-                        Text(locale.ui("macOS 已启用减少透明度，暂用实色。"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                GlassControls()
                 Card(title: locale.ui("颜色")) {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                        swatch("窗体色调", $model.preferences.windowTint)
+                        swatch("玻璃颜色", $model.preferences.windowTint)
                         swatch("我的光晕", $model.preferences.listenTint)
                         swatch("小瑞的光晕", $model.preferences.speakTint)
                         swatch("转录底光", $model.preferences.transcriptTint)
                     }
                     preview
                 }
-                Card(title: locale.ui("舞台图形"), subtitle: locale.ui("内置矢量预设，跟随说话音量。")) {
+                Card(title: locale.ui("舞台图形")) {
+                    Picker(locale.ui("变化逻辑"), selection: $model.preferences.motion) {
+                        Text(locale.ui("随声音")).tag(ConsolePreferences.MarkMotion.voice)
+                        Text(locale.ui("自由呼吸")).tag(ConsolePreferences.MarkMotion.breathe)
+                        Text(locale.ui("随机形变")).tag(ConsolePreferences.MarkMotion.drift)
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 12) {
+                        Slider(value: $model.preferences.speed, in: 0.25...2.5, step: 0.05) {
+                            Text(locale.ui("动画速度"))
+                        }
+                        Text(model.preferences.speed.formatted(.number.precision(.fractionLength(2)).locale(locale)) + "×")
+                            .monospacedDigit()
+                    }
+                    Toggle(locale.ui("Glitch 撕裂效果"), isOn: $model.preferences.glitch).toggleStyle(.switch)
+                    ReachyMark(phase: .speaking, level: 0.6, startupAt: nil)
+                        .frame(height: 108)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
                         ForEach(ConsolePreferences.Mark.allCases) { preset in
                             let selected = model.preferences.mark == preset

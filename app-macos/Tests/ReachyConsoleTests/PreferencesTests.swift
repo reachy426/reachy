@@ -49,7 +49,10 @@ struct PreferencesTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         var preferences = ConsolePreferences()
         preferences.language = .en
-        preferences.glass = .frosted
+        preferences.blur = 0.84
+        preferences.speed = 1.4
+        preferences.motion = .drift
+        preferences.glitch = true
         preferences.transparency = 0.75
         preferences.mark = .dots
         preferences.listenTint = 0xFF8833
