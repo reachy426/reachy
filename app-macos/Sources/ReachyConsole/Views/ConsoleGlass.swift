@@ -5,13 +5,13 @@ struct ConsoleGlass: View {
     @Environment(\.stageAppearance) private var appearance
 
     var body: some View {
-        Group {
-            if reduceTransparency {
-                Color(hex: appearance.windowTint)
-            } else {
-                WindowBackdrop(optics: GlassOptics(blur: appearance.blur, transparency: appearance.transparency,
-                    tint: appearance.windowTint, captureEnabled: appearance.capture, reduceTransparency: false))
+        let optics = GlassOptics(blur: appearance.blur, transparency: appearance.transparency,
+                                 reduceTransparency: reduceTransparency)
+        ZStack {
+            if optics.materialOpacity > 0 {
+                WindowBackdrop(opacity: optics.materialOpacity)
             }
+            Color(hex: appearance.windowTint).opacity(optics.tintOpacity)
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

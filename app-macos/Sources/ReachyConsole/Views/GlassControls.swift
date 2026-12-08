@@ -1,43 +1,21 @@
-import AppKit
 import SwiftUI
 
 struct GlassControls: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var authorized = CGPreflightScreenCaptureAccess()
-    @State private var asked = false
 
     var body: some View {
         @Bindable var model = model
-        Card(title: locale.ui("玻璃"), subtitle: locale.ui("100% 透明时移除窗体颜色和模糊，保留前景。")) {
-            slider("模糊程度", $model.preferences.blur)
+        Card(title: locale.ui("玻璃"), subtitle: locale.ui("滑杆调节系统毛玻璃的显露程度，不改变模糊半径。")) {
+            slider("磨砂显露程度", $model.preferences.blur)
             slider("透明度", $model.preferences.transparency)
             if reduceTransparency {
                 Text(locale.ui("macOS 已启用减少透明度，暂用实色。"))
                     .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Toggle(locale.ui("实时透底模糊"), isOn: Binding(get: { model.preferences.capture }, set: setCapture))
-                    .toggleStyle(.switch)
-                if model.preferences.capture && authorized {
-                    Text(locale.ui("只处理窗后画面，不保存、不上传。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(locale.ui("实时模糊需要屏幕录制权限。不启用时用系统模糊，模糊强度不会连续变化。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if asked && !authorized {
-                        Button(locale.ui("打开屏幕录制设置")) {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
-                }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            authorized = CGPreflightScreenCaptureAccess()
-        }
+        .disabled(reduceTransparency)
     }
 
     private func slider(_ label: String, _ value: Binding<Double>) -> some View {
@@ -47,13 +25,5 @@ struct GlassControls: View {
                 .monospacedDigit().frame(width: 46, alignment: .trailing)
                 .accessibilityHidden(true)
         }
-    }
-
-    private func setCapture(_ enabled: Bool) {
-        if enabled && !authorized {
-            asked = true
-            authorized = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-        }
-        model.preferences.capture = enabled
     }
 }

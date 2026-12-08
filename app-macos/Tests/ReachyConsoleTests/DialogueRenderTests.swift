@@ -21,14 +21,15 @@ struct DialogueRenderTests {
         let frame = CGRect(x: 0, y: 0, width: 880, height: 640)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        let backdrop = BackdropSurface(frame: frame)
+        let backdrop = WindowBackdrop.makeBackdrop()
         window.contentView = backdrop
         let observer = FullScreenObserver.ObserverView()
         backdrop.addSubview(observer)
         #expect(!window.isOpaque)
         #expect(window.backgroundColor?.alphaComponent == 0)
         #expect(window.standardWindowButton(.closeButton) != nil)
-        #expect(backdrop.hitTest(.zero) == nil)
+        #expect(backdrop.material == .underWindowBackground)
+        #expect(backdrop.blendingMode == .behindWindow)
     }
 
     @Test func haloDriftsInTwoAxesWithoutJumpingAtTheSeam() {

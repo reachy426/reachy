@@ -68,14 +68,39 @@ struct PreferencesTests {
         #expect(captures.count == 5)
     }
 
-    @Test(arguments: [Panel.appearance, Panel.monitor, Panel.settings]) @MainActor
+    @Test @MainActor func nativeBackdropSurvivesRepeatedMusicPanelSwitches() throws {
+        let model = AppModel(preferences: ConsolePreferences(language: .en))
+        model.library = try JSONDecoder().decode(Library.self, from: fixture("library"))
+        model.settings = try JSONDecoder().decode(SettingsCatalog.self, from: fixture("settings"))
+        #expect((model.library?.music.count ?? 0) >= 12)
+        let frame = CGRect(x: 0, y: 0, width: 880, height: 640)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        func page(_ panel: Panel) -> some View {
+            ConsoleSurface(showSettings: .constant(true), selection: .constant(panel),
+                           fullScreen: false, reduceTransparency: false)
+                .environment(model).frame(width: frame.width, height: frame.height)
+        }
+        let view = NSHostingView(rootView: page(.overview))
+        window.contentView = view
+        for _ in 0..<12 {
+            for panel in [Panel.music, .overview] {
+                view.rootView = page(panel)
+                view.layoutSubtreeIfNeeded()
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+            }
+        }
+    }
+
+    @Test(arguments: [Panel.appearance, Panel.monitor, Panel.settings, Panel.music]) @MainActor
     func englishPanelsRender(panel: Panel) throws {
         let model = AppModel(preferences: ConsolePreferences(language: .en))
         model.settings = try JSONDecoder().decode(SettingsCatalog.self, from: fixture("settings"))
+        model.library = try JSONDecoder().decode(Library.self, from: fixture("library"))
         let frame = CGRect(x: 0, y: 0, width: 880, height: 640)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         let view = NSHostingView(rootView: ConsoleSurface(showSettings: .constant(true),
-            selection: .constant(panel), fullScreen: false, reduceTransparency: true)
+            selection: .constant(panel), fullScreen: false, reduceTransparency: false)
             .environment(model).frame(width: frame.width, height: frame.height))
         window.contentView = view
         view.layoutSubtreeIfNeeded()

@@ -28,7 +28,6 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var transparency = 0.57
     var windowTint: UInt32 = 0x282B34
     var glassBlur: Double?
-    var glassCaptureEnabled: Bool?
     var listenTint: UInt32 = 0x60CFFF
     var speakTint: UInt32 = 0xFFC263
     var transcriptTint: UInt32 = 0x65B6BF
@@ -38,7 +37,6 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var markGlitch: Bool?
 
     var blur: Double { get { glassBlur ?? 0.55 } set { glassBlur = newValue } }
-    var capture: Bool { get { glassCaptureEnabled ?? false } set { glassCaptureEnabled = newValue } }
     var speed: Double { get { markSpeed ?? 1 } set { markSpeed = newValue } }
     var motion: MarkMotion { get { markMotion ?? .voice } set { markMotion = newValue } }
     var glitch: Bool { get { markGlitch ?? false } set { markGlitch = newValue } }
