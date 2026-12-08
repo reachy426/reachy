@@ -1,0 +1,76 @@
+import SwiftUI
+
+struct LogsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var level = "all"
+    @State private var query = ""
+    @State private var follow = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Picker("", selection: $level) {
+                    Text("全部").tag("all")
+                    Text("信息").tag("info")
+                    Text("警告").tag("warn")
+                    Text("错误").tag("error")
+                }
+                .pickerStyle(.segmented).frame(width: 260)
+                TextField("搜索日志", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+                Toggle("跟随最新", isOn: $follow).toggleStyle(.checkbox)
+                Text("\(rows.count) 条").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("复制全部") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(rows.map(render).joined(separator: "\n"),
+                                                   forType: .string)
+                }
+            }
+            .padding(12)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(rows) { event in
+                            Text(render(event))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(color(event))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(event.seq)
+                        }
+                    }
+                    .padding(10)
+                }
+                .onChange(of: model.logs.count) { _, _ in
+                    if follow, let last = rows.last { proxy.scrollTo(last.seq, anchor: .bottom) }
+                }
+            }
+        }
+    }
+
+    private var rows: [ServerEvent] { model.filteredLogs(level: level, query: query) }
+
+    private func render(_ event: ServerEvent) -> String {
+        switch event.type {
+        case "log": return event.data["line"]?.string ?? ""
+        case "lab":
+            let id = event.data["id"]?.string ?? ""
+            let detail = event.data["line"]?.string ?? event.data["event"]?.string ?? ""
+            return "[LAB \(id)] \(detail)"
+        default:
+            let body = event.data.sorted { $0.key < $1.key }
+                .map { "\($0.key)=\($0.value.display)" }
+                .joined(separator: " ")
+            return "[\(event.type)] \(body)"
+        }
+    }
+
+    private func color(_ event: ServerEvent) -> Color {
+        switch event.data["level"]?.string {
+        case "error": .red
+        case "warn": .orange
+        default: .primary
+        }
+    }
+}

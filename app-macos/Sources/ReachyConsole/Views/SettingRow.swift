@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// 设置行：按类型给开关 / 滑杆 / 选择器 / 文本框。
+struct SettingRow: View {
+    let item: SettingItem
+    @Binding var draft: [String: String?]
+    @Environment(AppModel.self) private var model
+
+    private var value: String { (draft[item.env] ?? nil) ?? item.value.display }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.label).font(.callout)
+                HStack(spacing: 6) {
+                    Text(item.env).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    if item.restart != "hot" {
+                        Text(restartLabel).font(.caption2)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.secondary.opacity(0.16), in: Capsule())
+                    }
+                }
+            }
+            Spacer(minLength: 12)
+            control.frame(maxWidth: 260, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var restartLabel: String {
+        switch item.restart {
+        case "tts": "重启 TTS"
+        case "stt": "重启 STT"
+        case "llm": "重启 LLM"
+        case "vlm": "重启 VLM"
+        case "session": "重开会话"
+        default: "下次启动"
+        }
+    }
+
+    @ViewBuilder private var control: some View {
+        if item.secret {
+            HStack(spacing: 6) {
+                Image(systemName: model.secrets[item.env] == nil ? "lock.open" : "lock.fill")
+                    .foregroundStyle(model.secrets[item.env] == nil ? Color.secondary : Color.teal)
+                Text(model.secrets[item.env] == nil ? "未设置（钥匙串）" : "已存入钥匙串")
+                    .font(.caption)
+            }
+        } else if item.type == "bool" {
+            Toggle("", isOn: Binding(
+                get: { value == "1" || value.lowercased() == "true" },
+                set: { draft[item.env] = $0 ? "1" : "0" }
+            )).labelsHidden()
+        } else if let choices = item.choices {
+            Picker("", selection: Binding(
+                get: { value },
+                set: { draft[item.env] = $0 }
+            )) {
+                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            }.labelsHidden()
+        } else if item.type == "int" || item.type == "float" {
+            HStack(spacing: 8) {
+                if let min = item.min, let max = item.max {
+                    Slider(value: Binding(
+                        get: { Double(value) ?? min },
+                        set: { draft[item.env] = format($0) }
+                    ), in: min...max, step: item.step ?? (item.type == "int" ? 1 : 0.01))
+                }
+                TextField("", text: Binding(
+                    get: { value },
+                    set: { draft[item.env] = $0 }
+                ))
+                .frame(width: 64)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption.monospacedDigit())
+            }
+        } else {
+            TextField("", text: Binding(
+                get: { value },
+                set: { draft[item.env] = $0 }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .font(.caption)
+        }
+    }
+
+    private func format(_ value: Double) -> String {
+        item.type == "int" ? String(Int(value.rounded())) : String(format: "%.2f", value)
+    }
+}
+
+/// 按分组渲染设置项；`draft` 由使用者持有以便统一 PATCH。
+struct SettingsSection: View {
+    let groups: [String]
+    @Binding var draft: [String: String?]
+
+    var body: some View {
+        let items = (modelSettings ?? []).filter { groups.contains($0.group) }
+        ForEach(orderedGroups(items), id: \.self) { group in
+            Card(title: groupTitle(group)) {
+                VStack(spacing: 4) {
+                    ForEach(items.filter { $0.group == group }) { item in
+                        SettingRow(item: item, draft: $draft)
+                    }
+                }
+            }
+        }
+    }
+
+    @Environment(AppModel.self) private var model
+    private var modelSettings: [SettingItem]? { model.settings?.items }
+
+    private func orderedGroups(_ items: [SettingItem]) -> [String] {
+        var seen: [String] = []
+        for item in items where !seen.contains(item.group) { seen.append(item.group) }
+        return seen
+    }
+
+    private func groupTitle(_ group: String) -> String {
+        switch group {
+        case "conn": "连接与设备"
+        case "voice": "声线与 TTS"
+        case "stt": "识别与 VAD"
+        case "brain": "对话脑"
+        case "vlm": "视觉模型（VLM）"
+        case "vision": "相机与注视"
+        case "music": "音乐与律动"
+        case "drums": "鼓点引擎"
+        case "presence": "情绪与存在感"
+        default: group
+        }
+    }
+}

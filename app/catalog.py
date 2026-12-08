@@ -114,7 +114,9 @@ def apply_values(values: dict[str, str | None]) -> dict[str, Any]:
             os.environ[env] = value
     restarts = sorted({BY_ENV[env]["restart"] for env in as_text
                        if BY_ENV[env]["restart"] in ("tts", "stt", "llm", "vlm", "session")})
-    return {"applied": sorted(as_text), "diff": diff(as_text), "needsRestart": restarts}
+    public = {k: v for k, v in as_text.items() if k not in SECRET_ENVS}
+    return {"applied": sorted(as_text), "diff": diff(public), "needsRestart": restarts,
+            "secretsAccepted": sorted(set(as_text) & SECRET_ENVS)}
 
 
 # ---- 库目录 ----

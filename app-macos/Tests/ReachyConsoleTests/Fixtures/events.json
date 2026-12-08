@@ -1,0 +1,107 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "t": 1796693183.0345259,
+      "type": "stage",
+      "data": {
+        "stage": "daemon_probe"
+      }
+    },
+    {
+      "seq": 2,
+      "t": 1796693183.034528,
+      "type": "stage",
+      "data": {
+        "stage": "daemon_ready",
+        "fake": true
+      }
+    },
+    {
+      "seq": 3,
+      "t": 1796693183.0345302,
+      "type": "stage",
+      "data": {
+        "stage": "motors_enabled"
+      }
+    },
+    {
+      "seq": 4,
+      "t": 1796693183.034531,
+      "type": "stage",
+      "data": {
+        "stage": "neutral_pose"
+      }
+    },
+    {
+      "seq": 5,
+      "t": 1796693183.03454,
+      "type": "stage",
+      "data": {
+        "stage": "connected",
+        "mode": null,
+        "fake": true
+      }
+    },
+    {
+      "seq": 6,
+      "t": 1796693183.034581,
+      "type": "telemetry",
+      "data": {
+        "mode": null,
+        "active": false,
+        "state": "OFF",
+        "rms": 0.0,
+        "music": false,
+        "moveParts": [
+          "antennas"
+        ],
+        "fx": null,
+        "fxParams": {},
+        "ttsReady": false,
+        "llmEngine": null,
+        "vision": false,
+        "error": "",
+        "t": 1796693183.034573,
+        "stage": "connected",
+        "offline": false,
+        "rssMb": 308
+      }
+    },
+    {
+      "seq": 7,
+      "t": 1796693183.0372322,
+      "type": "stage",
+      "data": {
+        "stage": "session_start",
+        "mode": "voice"
+      }
+    },
+    {
+      "seq": 8,
+      "t": 1796693183.0404742,
+      "type": "stage",
+      "data": {
+        "stage": "stt_load"
+      }
+    },
+    {
+      "seq": 9,
+      "t": 1796693183.040714,
+      "type": "stage",
+      "data": {
+        "stage": "tts_load"
+      }
+    },
+    {
+      "seq": 10,
+      "t": 1796693183.040885,
+      "type": "stage",
+      "data": {
+        "stage": "session_ready",
+        "mode": "voice"
+      }
+    }
+  ],
+  "last": 10
+}

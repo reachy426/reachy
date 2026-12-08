@@ -1,0 +1,119 @@
+import Foundation
+
+/// 事件流：补洞、去重、按类型分发。日志与转写各自有上限，避免长跑吃内存。
+extension AppModel {
+    func startStream(base: URL, token: String) {
+        streamTask?.cancel()
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await socket.events(base: base, token: token)
+            for await event in stream {
+                await MainActor.run { self.apply(event) }
+            }
+        }
+    }
+
+    func apply(_ event: ServerEvent) {
+        guard event.seq > 0 else {
+            if event.data["state"]?.string == "disconnected" { stage = "reconnecting" }
+            return
+        }
+        guard event.seq != lastSeq else { return }
+        if event.seq != lastSeq + 1 { Task { await backfill() } }
+        lastSeq = max(lastSeq, event.seq)
+        record(event)
+    }
+
+    private func record(_ event: ServerEvent) {
+        if event.type != "telemetry" {
+            logs.append(event)
+            if logs.count > 800 { logs.removeFirst(logs.count - 800) }
+        }
+        switch event.type {
+        case "stage":
+            if let value = event.data["stage"]?.string {
+                stage = value
+                stageTrail.append(value)
+                if stageTrail.count > 12 { stageTrail.removeFirst() }
+            }
+            if let message = event.data["message"]?.string { errorText = message }
+        case "telemetry":
+            applyTelemetry(event)
+        case "transcript":
+            if let text = event.data["text"]?.string, !text.isEmpty {
+                transcript.append((event.data["role"]?.string ?? "user", text))
+                if transcript.count > 200 { transcript.removeFirst(transcript.count - 200) }
+            }
+        case "music":
+            if let line = event.data["line"]?.string { musicLine = line }
+        case "lab":
+            applyLab(event)
+        case "error":
+            if let message = event.data["message"]?.string { errorText = message }
+        case "state":
+            if let value = event.data["offline"]?.bool { offline = value }
+        default:
+            break
+        }
+    }
+
+    private func applyTelemetry(_ event: ServerEvent) {
+        session = SessionSnapshot(
+            mode: event.data["mode"]?.string,
+            active: event.data["active"]?.bool ?? false,
+            state: event.data["state"]?.string ?? "OFF",
+            rms: event.data["rms"]?.double ?? 0,
+            music: event.data["music"]?.bool ?? false,
+            moveParts: event.data["moveParts"]?.items?.compactMap(\.string) ?? [],
+            fx: event.data["fx"]?.string,
+            fxParams: [:],
+            ttsReady: event.data["ttsReady"]?.bool ?? false,
+            llmEngine: event.data["llmEngine"]?.string,
+            vision: event.data["vision"]?.bool ?? false,
+            error: ""
+        )
+        if let value = event.data["offline"]?.bool { offline = value }
+        if let error = event.data["error"]?.string, !error.isEmpty { errorText = error }
+    }
+
+    private func applyLab(_ event: ServerEvent) {
+        guard let id = event.data["id"]?.string, let kind = event.data["event"]?.string else { return }
+        var lines = labLines[id] ?? []
+        switch kind {
+        case "start": lines = ["▶ 启动：\((event.data["argv"]?.items ?? []).map(\.display).joined(separator: " "))"]
+        case "line": if let line = event.data["line"]?.string { lines.append(line) }
+        case "exit":
+            let code = event.data["code"]?.double ?? -1
+            lines.append(code == 0 ? "✔ 结束（0）" : "✘ 结束（\(Int(code))）")
+        case "cancelled": lines.append("⏹ 已取消")
+        default: break
+        }
+        if lines.count > 400 { lines.removeFirst(lines.count - 400) }
+        labLines[id] = lines
+        Task { await refreshLabs() }
+    }
+
+    func backfill() async {
+        guard let client else { return }
+        guard let page = try? await client.get("/api/logs?since=\(max(0, lastSeq - 400))&limit=400",
+                                               as: LogsPage.self) else { return }
+        for event in page.events where event.seq > lastSeq {
+            apply(event)
+        }
+    }
+
+    /// 供界面筛选的日志子集。
+    func filteredLogs(level: String, query: String) -> [ServerEvent] {
+        logs.filter { event in
+            guard event.type == "log" else { return level == "all" && query.isEmpty }
+            let line = event.data["line"]?.string ?? ""
+            if !query.isEmpty && !line.localizedCaseInsensitiveContains(query) { return false }
+            switch level {
+            case "error": return event.data["level"]?.string == "error"
+            case "warn": return event.data["level"]?.string == "warn"
+            case "info": return event.data["level"]?.string == "info"
+            default: return true
+            }
+        }
+    }
+}

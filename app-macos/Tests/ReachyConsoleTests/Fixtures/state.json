@@ -1,0 +1,49 @@
+{
+  "version": "1.0.0",
+  "stage": "connected",
+  "error": "",
+  "fake": true,
+  "offline": false,
+  "serial": "auto",
+  "daemon": {
+    "host": "reachy-mini.local",
+    "port": 8000,
+    "reachable": true
+  },
+  "limits": {
+    "pitch": 20.0,
+    "roll": 15.0,
+    "yaw": 30.0,
+    "antenna": 120.0,
+    "bodyYaw": 30.0,
+    "rateDegS": 20.0
+  },
+  "session": {
+    "mode": "voice",
+    "active": true,
+    "state": "LISTENING",
+    "rms": 0.0,
+    "music": false,
+    "moveParts": [
+      "antennas"
+    ],
+    "fx": "eve_cute",
+    "fxParams": {
+      "ring_freq": 320.0,
+      "ring_depth": 0.18,
+      "comb_ms": 3.2,
+      "comb_feedback": 0.22,
+      "vibrato_rate": 5.5,
+      "vibrato_depth": 0.35,
+      "crush_step": 1,
+      "bp_low": 220.0,
+      "bp_high": 6500.0,
+      "drive": 1.15,
+      "mix": 0.75
+    },
+    "ttsReady": true,
+    "llmEngine": "fake",
+    "vision": false,
+    "error": ""
+  }
+}

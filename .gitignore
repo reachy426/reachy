@@ -27,3 +27,7 @@ logs/
 # uv（工具链锁，勿入库）
 uv.lock
 fx_params.json
+
+# Swift 构建产物
+app-macos/.build/
+app-macos/build/

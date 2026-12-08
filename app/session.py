@@ -1,42 +1,35 @@
-"""app/session.py — 会话编排：连接后启动 voice/walle 循环，并暴露控制接口。
+"""app/session.py — 会话编排：连接后启动 voice/walle 循环。
 
-从 `main.py` 抽出（CLI 与 GUI 共用同一实现），行为与打印保持等价：
-voice = Silero VAD → STT → LLM → Qwen3-TTS；walle = 拟声 + 50Hz 姿态。
+从 `main.py` 抽出（CLI 与 GUI 共用同一实现），行为与打印保持等价；
+控制面（动作/试听/声线/听歌/急停）在 `app/session_control.py`。
 """
 
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any
 
-import numpy as np
-
 from app.events import EventBus, TeeQueue
+from app.session_control import SessionControl
 from brain import vision_tool
 from brain.chat_api import make_chat
 from brain.runtime import ReachyFSM, State
 from brain.stt import STT
 from brain.tts import make_tts
 from brain.vad import VAD
-from config import config, move_parts
+from config import config
 from robot.audio import DuplexAudio
 from robot.vision import FaceTracker
 
-HOME_DURATION = 1.5
 
-
-class RobotSession:
+class RobotSession(SessionControl):
     """一个可启动/停止的互动会话；同一时刻只有一个。"""
 
-    def __init__(self, mini, bus: EventBus | None = None, *,
-                 factories: dict[str, Any] | None = None) -> None:
+    def __init__(self, mini, bus=None, *, factories=None) -> None:
         self.mini = mini
         self.bus = bus
-        self._factory: dict[str, Any] = {
-            "duplex": DuplexAudio, "chat": make_chat, "stt": STT,
-            "tts": make_tts, "vad": VAD, "vision": FaceTracker,
-        }
+        self._factory: dict[str, Any] = {"duplex": DuplexAudio, "chat": make_chat, "stt": STT,
+                                         "tts": make_tts, "vad": VAD, "vision": FaceTracker}
         self._factory.update(factories or {})
         self.mode: str | None = None
         self.fsm: ReachyFSM | None = None
@@ -47,7 +40,6 @@ class RobotSession:
         self.fx = None
         self.pet = None
         self.last_error = ""
-        self.started_at = 0.0
         self._tasks: list[asyncio.Task] = []
         self._stop = asyncio.Event()
         self._watcher: asyncio.Task | None = None
@@ -58,20 +50,18 @@ class RobotSession:
     def active(self) -> bool:
         return bool(self._tasks) and not self._stop.is_set()
 
-    def _emit(self, kind_: str, **data: Any) -> None:
+    def _emit(self, kind_: str, **data) -> None:
         if self.bus is not None:
             self.bus.emit(kind_, **data)
 
     async def start(self, mode: str = "voice", fx: str = "eve_cute",
-                    fx_params: str = "fx_params.json", *, stop_event: asyncio.Event | None = None,
-                    duplex=None, vad_listen=None, vad_speak=None, stt=None, tts=None,
-                    llm=None) -> None:
+                    fx_params: str = "fx_params.json", *, stop_event=None, duplex=None,
+                    vad_listen=None, vad_speak=None, stt=None, tts=None, llm=None) -> None:
         if self.active:
             await self.stop()
         self._emit("stage", stage="session_start", mode=mode)
         self._stop = stop_event if stop_event is not None else asyncio.Event()
         self.mode = mode
-        self.started_at = time.time()
         duplex = duplex if duplex is not None else self._factory["duplex"](gain=2.0)
         duplex.start()
         self.duplex = duplex
@@ -115,7 +105,7 @@ class RobotSession:
             self._tasks.append(serve())
         self._tasks.append(asyncio.create_task(self._stop.wait()))
 
-    async def _start_walle(self, fsm: ReachyFSM, duplex: DuplexAudio) -> None:
+    async def _start_walle(self, fsm, duplex) -> None:
         from brain.walle_mode import attach as attach_pet
         from brain.walle_mode import run_walle
 
@@ -127,8 +117,8 @@ class RobotSession:
         self._watcher = asyncio.create_task(self._supervise())
         self._emit("stage", stage="session_ready", mode="walle")
 
-    async def _start_voice(self, fsm: ReachyFSM, duplex: DuplexAudio, *, vad_listen=None,
-                           vad_speak=None, stt=None, tts=None, llm=None) -> None:
+    async def _start_voice(self, fsm, duplex, *, vad_listen=None, vad_speak=None,
+                           stt=None, tts=None, llm=None) -> None:
         fsm.pet_audio = self.pet
         vad_listen = vad_listen or self._factory["vad"](energy_threshold=0.013)
         vad_speak = vad_speak or self._factory["vad"](energy_threshold=0.048)
@@ -206,107 +196,5 @@ class RobotSession:
         self.mode = None
         self._emit("stage", stage="session_stopped")
 
-    # ---- 控制接口 ----
 
-    async def play(self, kind: str, name: str, replace: bool = True) -> bool:
-        fsm = self.fsm
-        if fsm is None or self.mode is None:
-            return False
-        if kind in ("emotion", "dance"):
-            from brain.music import music as music_mode
-
-            if music_mode.enabled:
-                self._emit("move", event="rejected", reason="听歌模式中")
-                return False
-            ok = fsm.moves.request("emotions" if kind == "emotion" else "dances", name,
-                                   replace=replace)
-            self._emit("move", event="request", kind=kind, name=name, ok=ok)
-            return ok
-        if kind == "walle":
-            target = fsm.pet_engine or fsm.pet_audio
-            ok = bool(target is not None and target.trigger(name))
-            self._emit("move", event="request", kind=kind, name=name, ok=ok)
-            return ok
-        return False
-
-    async def say(self, text: str) -> bool:
-        if self.tts is None or self.duplex is None or not text.strip():
-            return False
-        try:
-            async for pcm in self.tts.stream(text):
-                await self.duplex.write(pcm)
-            self.duplex.drain()
-        except Exception as exc:  # noqa: BLE001 — 试听失败只回报错误
-            self._emit("error", where="say", message=f"{type(exc).__name__}: {exc}")
-            return False
-        return True
-
-    def set_fx(self, preset: str) -> bool:
-        if self.fx is None:
-            return False
-        ok = self.fx.set_preset(preset)
-        self._emit("voice", event="fx", preset=preset, ok=ok)
-        return ok
-
-    def fx_params(self) -> dict[str, float]:
-        return self.fx.params() if self.fx is not None else {}
-
-    def set_fx_params(self, params: dict[str, float]) -> bool:
-        if self.fx is None:
-            return False
-        current = self.fx.params()
-        merged = {**current, **{k: float(v) for k, v in params.items() if k in current}}
-        self.fx._apply_params(merged)  # 参数面板直改同一份内部状态
-        self.fx._export()
-        return True
-
-    def music(self, enabled: bool, preset: str | None = None) -> dict[str, Any]:
-        from brain.music import music as music_mode
-        from music.director import director
-
-        if enabled:
-            music_mode.enter()
-        else:
-            music_mode.exit_by_user("GUI 关闭")
-        if preset:
-            director.lock(preset)
-        return {"enabled": music_mode.enabled, "preset": preset or "auto"}
-
-    async def panic(self) -> None:
-        await self.stop()
-        from reachy_mini.reachy_mini import (
-            INIT_ANTENNAS_JOINT_POSITIONS,
-            INIT_HEAD_POSE,
-        )
-
-        await asyncio.to_thread(self.mini.goto_target, INIT_HEAD_POSE,
-                                antennas=INIT_ANTENNAS_JOINT_POSITIONS, duration=HOME_DURATION)
-        self._emit("stage", stage="homed")
-
-    def snapshot(self) -> dict[str, Any]:
-        fsm = self.fsm
-        from brain.music import music as music_mode
-
-        state = fsm.state.name if fsm is not None else "OFF"
-        parts = sorted(move_parts())
-        return {
-            "mode": self.mode,
-            "active": self.active,
-            "state": state,
-            "rms": round(float(getattr(fsm, "current_rms", 0.0) or 0.0), 4) if fsm else 0.0,
-            "music": music_mode.enabled,
-            "moveParts": parts,
-            "fx": getattr(self.fx, "preset", None),
-            "fxParams": self.fx_params(),
-            "ttsReady": self.tts is not None,
-            "llmEngine": getattr(self.llm, "engine", None),
-            "vision": bool(self.vision is not None and self.vision.available),
-            "error": self.last_error,
-        }
-
-
-def rms_of(chunk: np.ndarray) -> float:
-    return float(np.sqrt(np.mean(np.square(chunk, dtype=np.float32)))) if chunk.size else 0.0
-
-
-__all__ = ["RobotSession", "State", "rms_of"]
+__all__ = ["RobotSession", "State"]

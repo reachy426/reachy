@@ -1,0 +1,116 @@
+import SwiftUI
+
+struct VoiceView: View {
+    @Environment(AppModel.self) private var model
+    @State private var draft: [String: String?] = [:]
+    @State private var fxParams: [String: Double] = [:]
+    @State private var sayText = "你好，我是小瑞。"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    fxCard
+                    sayCard
+                    transcriptCard
+                    SettingsSection(groups: ["voice", "stt"], draft: $draft)
+                }
+                .padding(16)
+            }
+            SettingsApplyBar(draft: $draft)
+        }
+        .onChange(of: model.session.fxParams) { _, new in
+            if fxParams.isEmpty { fxParams = new }
+        }
+        .onAppear { fxParams = model.session.fxParams }
+    }
+
+    private var fxCard: some View {
+        Card(title: "声线预设", subtitle: "热切换，无需重启会话；参数改动写回 fx_params.json") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)],
+                      alignment: .leading, spacing: 8) {
+                ForEach((model.library?.fx.keys.sorted() ?? []), id: \.self) { name in
+                    Button {
+                        Task { await model.setFX(name) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).font(.callout.weight(.medium))
+                            Text(model.session.fx == name ? "当前" : "点击试听")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(model.session.fx == name
+                                    ? AnyShapeStyle(.teal.opacity(0.18))
+                                    : AnyShapeStyle(.quaternary.opacity(0.35)),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if !fxParams.isEmpty {
+                Divider().padding(.vertical, 4)
+                VStack(spacing: 2) {
+                    ForEach(fxParams.keys.sorted(), id: \.self) { key in
+                        HStack {
+                            Text(key).font(.caption.monospaced())
+                            Spacer()
+                            Slider(value: Binding(
+                                get: { fxParams[key] ?? 0 },
+                                set: { fxParams[key] = $0 }
+                            ), in: range(for: key), step: 0.01, onEditingChanged: { editing in
+                                if !editing { Task { await model.setFXParams(fxParams) } }
+                            })
+                            .frame(width: 170)
+                            Text(String(format: "%.2f", fxParams[key] ?? 0))
+                                .font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var sayCard: some View {
+        Card(title: "试听", subtitle: "直接走 TTS 与声线 FX，不经过对话脑") {
+            HStack(spacing: 8) {
+                TextField("要说的话", text: $sayText).textFieldStyle(.roundedBorder)
+                Button("说一句") { Task { await model.say(sayText) } }
+                    .disabled(!model.session.active || sayText.isEmpty)
+                if !model.session.active {
+                    Text("需要先开始互动").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var transcriptCard: some View {
+        Card(title: "实时转写与回复") {
+            if model.transcript.isEmpty {
+                Text("还没有转写内容。").font(.callout).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(model.transcript.suffix(40).enumerated()), id: \.offset) { _, row in
+                            TranscriptLine(role: row.role, text: row.text)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 260)
+            }
+        }
+    }
+
+    private func range(for key: String) -> ClosedRange<Double> {
+        switch key {
+        case "ring_freq", "bp_low", "bp_high": 0...2000
+        case "ring_depth", "vibrato_depth", "mix", "comb_feedback": 0...1
+        case "comb_ms": 0...20
+        case "vibrato_rate": 0...12
+        case "crush_step": 1...8
+        case "drive": 1...3
+        default: 0...1
+        }
+    }
+}

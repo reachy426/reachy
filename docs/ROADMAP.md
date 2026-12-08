@@ -116,3 +116,17 @@ python scripts/selfcheck.py --full-stack-seconds 600
 3. **双脑**：上表 `bench_voice` 两条命令各跑一遍，记录 cloud/local 的 TTFT 与端到端首声 P50/P95，确认断网切换与恢复不重说。
 4. **稳态**：`selfcheck.py --full-stack-seconds 600`，确认无 Swap 持续增长、TTS 子进程 RSS 无爬升、视觉 FPS 与 CPU 达标。
 5. **声纹**：clone 需下载 `Qwen3-TTS-12Hz-*-Base-8bit` 并设 `TTS_MODEL_DIR`；用自录双语音频做 A/B 试听与授权确认。
+
+## Phase 8：GUI 控制台（SwiftUI + 本地 bridge）
+
+- **架构**：Swift 只做界面；`app/` bridge（FastAPI + WebSocket，同一运行时 venv）持有连接、会话、设置与实验。
+  `main.py` 与 bridge 共用 `app/session.py`（`RobotSession`），CLI 行为不变（529 项既有测试全绿）。
+- **连接链**：`daemon_probe → daemon_start(start-reachy-lite.fish) → daemon_ready → sdk_connect →
+  motors_enabled → neutral_pose → connected`，失败给结构化错误与日志尾部。
+- **设置面**：`app/catalog_settings.py` 声明覆盖全部 `config.Settings` 字段（测试断言无遗漏），
+  每条带重启语义：`hot` / `tts` / `stt` / `llm` / `vlm` / `session` / `process`；写 `.env` 保留注释与未知行。
+- **密钥**：只走 macOS 钥匙串 + 子进程环境变量，日志统一脱敏。
+- **库目录**：表情、舞蹈（含 `cached` 徽标）、5 套声线 FX + 参数滑杆、12 套曲风、WALL·E 拟声、4 种鼓件引擎。
+- **实验**：selfcheck（视觉/VAD/满栈）、`bench_voice`、`bench_stt`、`eval_drums`、`tts_ab`、`vlm_probe` 子进程化，
+  逐行流入界面、可取消；离线模式拦截外部请求类实验。
+- **验收**：`scripts/gui_smoke.py`（无硬件端到端）+ `app-macos` 11 项 Swift 测试 + 协议样例由 pytest 生成。

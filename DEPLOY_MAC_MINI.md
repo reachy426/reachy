@@ -161,3 +161,31 @@ DRUM_DEBUG_UI=1 ~/reachy-mini-cli/.venv/bin/python -u main.py
 legacy 引擎只有 6 个窄频段，映射到 12 谱带轴：kick→sub+kick_body、tom→low/mid/high_tom、snare_body、
 kick_click→kick_click、snare_snap→snare_snap、hihat→metallic；`drum_res`/`attack_mid`/`high_air` 恒 0
 （legacy 无此段），地板线也不显示。
+
+## 9. GUI 控制台（SwiftUI）
+
+原生单窗口 App，打开即拉起本地后端、确保 daemon 在线并连上 Lite；所有能力复用现有 Python 栈。
+
+```bash
+# 打包并运行（ad-hoc 签名，够本机双击；首次会申请相机/麦克风权限）
+cd app-macos && sh Scripts/bundle.sh && open build/ReachyConsole.app
+
+# 开发调试：先勾选「设置 > 演示替身」可无硬件跑界面
+cd app-macos && swift run ReachyConsole
+
+# 后端契约冒烟（不碰真机/音频，CI 用）
+python scripts/gui_smoke.py
+```
+
+- 后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json`，cwd 为仓库根；只绑 `127.0.0.1`，
+  端口随机，令牌写 0600 握手文件，App 读文件后带 `Authorization: Bearer` 连 HTTP/WS。
+- 默认解释器 `~/reachy-mini-cli/.venv/bin/python`（需含 `reachy_mini`/`sounddevice`；`fastapi`/`uvicorn`
+  已在运行时 venv 内）。daemon 由 `start-reachy-lite.fish <serial>` 拉起（Lite USB 直连、`--no-media`）。
+- 退出语义：关窗口只收起；⌘Q 停会话 → 平滑归位 → 停本次拉起的 daemon；⌘. 急停归位但保留 daemon。
+- 设置：`hot` 立即生效，`tts/stt/llm/vlm` 重建子系统，`session` 重开会话，`process` 下次生效；
+  写 `.env` 保留注释/未知行、0600、原子替换，保存前界面显示 diff。
+- 密钥只进 macOS 钥匙串，启动后端时以环境变量注入（不在 `.env`、日志、事件流里出现）。
+- 实验室可运行：视觉自检、VAD 自检、满栈浸泡、`bench_voice`（local/live）、`bench_stt`、鼓件评估、
+  `tts_ab`、VLM probe；输出逐行流入界面，可取消，产物仍在 `bench_out/`。
+- 已知边界：DashScope Live 仅 WAV 回放对照；未缓存的库动作首次播放需联网；单帧抓拍与常驻人脸跟随互斥。
+- 自查：`python scripts/check_file_size.py`（app/ 与 app-macos/ ≤200 行）、`cd app-macos && swift test`。

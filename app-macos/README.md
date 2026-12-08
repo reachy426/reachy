@@ -1,0 +1,71 @@
+# Reachy 控制台（macOS · SwiftUI）
+
+本仓库全部能力的单窗口控制台：打开即确保 daemon 在线并连上 USB 直连的 Reachy Mini Lite，
+然后在一个界面里玩声线、对话脑、动作/舞蹈库、音乐的律动、视觉与实验。
+机器人逻辑全在 Python（`app/` bridge），Swift 只做界面。
+
+## 快速开始
+
+```bash
+# 1. 无硬件联调（演示替身，不碰真机与音频）
+cd app-macos && swift run ReachyConsole      # 首次需在「设置」里勾选「演示替身」
+
+# 2. 打包成本机 App（ad-hoc 签名）
+cd app-macos && sh Scripts/bundle.sh
+open build/ReachyConsole.app
+
+# 3. 后端契约冒烟（CI 用，无需硬件）
+python scripts/gui_smoke.py
+```
+
+App 首次启动会拉起后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json`，
+cwd 为仓库根目录。默认解释器 `~/reachy-mini-cli/.venv/bin/python`，可在「设置」里改成任何
+装了 `reachy_mini` 与 `sounddevice` 的解释器；勾选「演示替身」则用 `--fake-mini`。
+
+## 架构
+
+```
+ReachyConsole.app (SwiftUI)
+   │ HTTP 命令 + WS 事件流（127.0.0.1，随机端口，Bearer 令牌，0600 握手文件）
+   ▼
+app.bridge (FastAPI/uvicorn，跑在运行时 venv)
+   ├─ daemon_supervisor → start-reachy-lite.fish（USB 直连，--no-media）
+   ├─ session.RobotSession → 现有 brain/ motion/ music/ robot/ 全部能力
+   ├─ catalog → 全部 Settings 字段 + 表情/舞蹈/声线/曲风/鼓件目录
+   ├─ labs → selfcheck / bench_voice / bench_stt / eval_drums / vlm_probe 子进程
+   └─ events → 1Hz 遥测 + 日志 + 转写 + 动作/音乐/实验事件（seq 单调，可补洞）
+```
+
+- **退出即停止**：⌘Q 会停会话 → 平滑归位 → 关闭本次 App 拉起的 daemon；关窗口只是收起来。
+- **⌘. 急停**：取消动作、清队列、静音、回中立位，不杀 daemon。
+- **设置**：`hot` 立即生效；`tts/stt/llm/vlm` 重建子系统；`session` 需重开会话；
+  `process` 下次启动生效。写 `.env` 时保留注释与未知行（0600、临时文件 + rename）。
+- **密钥**：只进 macOS 钥匙串，启动后端时作为环境变量注入，不落 `.env`、不进日志。
+- **限幅**：所有姿态经 `motion/safety.py` 限幅；手动姿态面板仅会话停止时可用，
+  值域由服务端二次夹紧（Stewart 联合包络 ≤24°、天线 ≤120°）。
+
+## 面板
+
+概览（阶段时间线/遥测/转写）· 声音（FX 预设+参数滑杆、TTS/STT、试听）·
+动作（表情库/舞蹈库搜索播放、WALL·E 拟声）· 音乐（律动部位、12 套曲风锁定、鼓件引擎）·
+模型（路由/离线开关/VLM）· 视觉（单帧抓拍、注视与手势）· 实验室（可运行、可取消）·
+日志（筛选/搜索/复制）· 设置（路径、串口、密钥、`.env` diff）。
+
+## 约定与检查
+
+```bash
+python scripts/check_file_size.py        # app/ 与 app-macos/ 单文件 ≤200 行
+swift test                               # 协议样例解码 + 事件归约（11 项）
+python -m pytest tests/test_catalog.py tests/test_settings_store.py \
+  tests/test_events.py tests/test_bridge_contract.py tests/test_session_lifecycle.py \
+  tests/test_labs.py tests/test_bridge_fixtures.py -q
+```
+
+`app-macos/Tests/ReachyConsoleTests/Fixtures/*.json` 由
+`tests/test_bridge_fixtures.py` 从真实 bridge 响应生成；字段漂移会立刻让 Swift 测试失败。
+
+## 已知边界
+
+- DashScope Live 只做既有 WAV 回放对照（`bench_voice --mode live`），实时麦克风双工未接。
+- 动作库条目首次播放需联网下载一次（HF dataset 缓存）；离线开关会禁用未缓存条目。
+- 单帧抓拍会短暂抢占同一台相机，与常驻人脸跟随互斥。

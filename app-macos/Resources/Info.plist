@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Reachy Console</string>
+    <key>CFBundleDisplayName</key>
+    <string>Reachy 控制台</string>
+    <key>CFBundleExecutable</key>
+    <string>ReachyConsole</string>
+    <key>CFBundleIdentifier</key>
+    <string>console.reachy.mini</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>NSCameraUsageDescription</key>
+    <string>用于 Reachy Mini 的人脸跟随、手势识别与单帧抓拍。</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>用于 Reachy Mini 的语音唤醒、转写与节拍捕捉。</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>用于读取与切换本机音乐播放器状态（Spotify / 音乐）。</string>
+</dict>
+</plist>
