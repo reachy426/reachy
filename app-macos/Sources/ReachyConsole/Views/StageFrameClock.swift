@@ -54,7 +54,11 @@ struct StageFrameDriver: NSViewRepresentable {
             let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
             let maximum = Float(screen.maximumFramesPerSecond)
             if maximum >= 30 {
-                display.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
+                // 舞台是整屏渐变 + 光晕，120Hz 只是把同一帧重绘两次；
+                // 60Hz 视觉无差，WindowServer 负担直接减半。
+                let preferred = min(60, maximum)
+                display.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: min(30, preferred), maximum: preferred, preferred: preferred)
             }
             display.add(to: .main, forMode: .common)
             link = display

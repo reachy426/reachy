@@ -78,6 +78,8 @@ struct HaloLight: View {
                     opacity: cloud.opacity * frame.brightness)
             }
         }
-        .blur(radius: max(14, radius * 0.26))
+        // 之前这里是 .blur(radius: 0.26 * radius)：全屏下等于对整层做 100+px 高斯，
+        // 每帧一次离屏重绘。渐变本身已经够软，模糊是纯开销。
+        .drawingGroup(opaque: false, colorMode: .linear)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct StageEffects: ViewModifier {
@@ -33,19 +34,26 @@ struct StageEffects: ViewModifier {
             }
             .overlay {
                 if stripe {
-                    Canvas { context, size in
-                        var lines = Path()
-                        for i in stride(from: 0, to: Int(size.height), by: 4) {
-                            lines.move(to: CGPoint(x: 0, y: i))
-                            lines.addLine(to: CGPoint(x: size.width, y: CGFloat(i)))
-                        }
-                        context.stroke(lines, with: .color(.black.opacity(0.46)), lineWidth: 1)
-                    }
-                    .mask { content }
-                    .allowsHitTesting(false)
+                    // 之前每帧重建一条 height/4 段 Path 再描边；换成 1×4 的静态贴图，
+                    // 扫描线只做一次纹理平铺。
+                    Image(decorative: Self.scanlines, scale: 1)
+                        .resizable(resizingMode: .tile)
+                        .interpolation(.none)
+                        .mask { content }
+                        .allowsHitTesting(false)
                 }
             }
     }
+
+    /// 4 行一条：黑 46% 不透明，其余透明。
+    private static let scanlines: CGImage = {
+        let bytes = Data([0, 0, 0, 117, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        return CGImage(width: 1, height: 4, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: CGDataProvider(data: bytes as CFData)!, decode: nil,
+                       shouldInterpolate: false, intent: .defaultIntent)!
+    }()
 
     nonisolated static func strength(at time: Double, signal: Double, reduced: Bool = false) -> Double {
         guard !reduced else { return 0 }

@@ -75,7 +75,7 @@ struct ConsoleSurface: View {
                 let crt = model.preferences.crt
                 ZStack {
                     if black { Color.black }
-                    else { ConsoleGlass(reduceTransparency: reduceTransparency) }
+                    else { ConsoleGlass(reduceTransparency: reduceTransparency, fullScreen: fullScreen) }
                     DialogueStageView(startupAt: startupAt)
                     if crt { CRTStageSurface(oledBlack: black) }
                 }
