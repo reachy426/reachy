@@ -15,11 +15,14 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from app.agent_api import register_agents
+from app.agents import AgentRunner
 from app.api import register
 from app.events import EventBus, StdoutTee
 from app.interaction_owner import InteractionBusy, interaction_owner
@@ -32,7 +35,8 @@ TOKEN = secrets.token_urlsafe(24)
 def create_app(*, fake: bool = False, serial: str = "auto",
                auto_connect: bool = True) -> FastAPI:
     bus = EventBus()
-    runtime = BridgeRuntime(bus, serial=serial, fake=fake)
+    agents = AgentRunner(fake=fake)
+    runtime = BridgeRuntime(bus, serial=serial, fake=fake, agents=agents)
     labs = LabRunner(bus)
 
     @contextlib.asynccontextmanager
@@ -50,6 +54,7 @@ def create_app(*, fake: bool = False, serial: str = "auto",
     app.state.bus, app.state.runtime, app.state.labs = bus, runtime, labs
 
     register(app, runtime, labs, bus, token=TOKEN, fake=fake)
+    register_agents(app, agents, TOKEN)
 
     @app.websocket("/api/events")
     async def events(ws: WebSocket, token: str = "") -> None:
@@ -102,6 +107,25 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _watch_parent(server) -> None:
+    """父进程退出后（被 launchd 收养成 ppid=1）自行收摊。
+
+    之前每次 Console 被杀都会留下一个已加载 TTS/STT 的孤儿 bridge，
+    实测单个 footprint 能到 15–29 GB，几台叠起来就把 24 GB 机器压进 50 GB swap。
+    """
+    parent = os.getppid()
+
+    def run() -> None:
+        while not server.should_exit:
+            time.sleep(3.0)
+            if os.getppid() != parent:
+                print("[BRIDGE] 父进程已退出，bridge 自行关闭", flush=True)
+                server.should_exit = True
+                return
+
+    threading.Thread(target=run, name="bridge-parent-watch", daemon=True).start()
+
+
 def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -118,6 +142,7 @@ def _serve(args: argparse.Namespace) -> int:
         os.chmod(path, 0o600)
     print(f"[BRIDGE] 127.0.0.1:{port} ready（fake={args.fake_mini}）", flush=True)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    _watch_parent(server)
     if args.watch_stdin:
         def quit_on_eof() -> None:
             sys.stdin.buffer.read()

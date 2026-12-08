@@ -189,3 +189,18 @@ python scripts/gui_smoke.py
   `tts_ab`、VLM probe；输出逐行流入界面，可取消，产物仍在 `bench_out/`。
 - 已知边界：DashScope Live 仅 WAV 回放对照；未缓存的库动作首次播放需联网；单帧抓拍与常驻人脸跟随互斥。
 - 自查：`python scripts/check_file_size.py`（app/ 与 app-macos/ ≤200 行）、`cd app-macos && swift test`。
+
+## 内存与残留进程（实测）
+
+24 GiB 机器曾出现 `vm.swapusage used ≈ 48 GiB`：原因是 Console 反复重启留下 **孤儿 bridge**。
+`ps` 的 RSS 只有百来 MB，但 `footprint` 实测单个 15–29 GB（unified memory 不进 RSS），
+两台孤儿加 3 GB 的 `mlx_lm.server` 就能把整机压进 swap。
+
+```sh
+sysctl vm.swapusage; ps -Ao pid,ppid,command | grep app.bridge | grep -v grep
+footprint <pid> | grep phys_footprint   # 真实占用，别看 RSS
+kill -TERM <ppid=1 的孤儿>; sudo purge  # 彻底归零要重启
+```
+
+避免复发：一次只跑一套（`main.py` 与 Console 都要 TTS + UAC 设备）；`app/bridge.py` 现带
+parent watchdog，父进程消失 3 s 内自退；不聊天时 `pkill -f mlx_lm.server` 可腾 3 GB。
