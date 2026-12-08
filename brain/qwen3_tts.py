@@ -1,4 +1,4 @@
-"""brain/qwen3_tts.py — Qwen3-TTS-0.6B-8bit：中英都用 Serena，句内流式。"""
+"""Qwen3-TTS 8bit：中英同一音色，句内流式。"""
 import asyncio
 import atexit
 import base64
@@ -58,8 +58,8 @@ class Qwen3TTS:
         ready = json.loads(self._read_line())
         if ready.get("type") != "ready":
             raise RuntimeError(f"TTS worker 初始化失败：{ready}")
-        print(f"[TTS] Qwen3-TTS-{ready.get('size', '0.6b')}-8bit 就绪"
-              f"(中英={'clone' if ready.get('voice') == 'clone' else 'Serena'})", flush=True)
+        print(f"[TTS] Qwen3-TTS-{ready['size']}-8bit 就绪"
+              f"(中英={ready['speaker'] or ready['voice']})", flush=True)
 
     def _send(self, obj: dict) -> None:
         self._stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")

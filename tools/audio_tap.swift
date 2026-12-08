@@ -1,4 +1,4 @@
-// audio_tap.swift — macOS 14.2+ Process Tap：抓取指定进程音频 → 16kHz mono float32 stdout。
+// audio_tap.swift — macOS 14.2+ Process Tap：抓取指定进程音频，原生 float32 PCM 写 stdout。
 // 编译：swiftc -O tools/audio_tap.swift -o ~/.reachy-mini/bin/audio_tap
 // 用法：audio_tap [bundle.id ...]（默认 com.spotify.client 与 com.apple.Music）
 import AppKit
@@ -8,7 +8,6 @@ import CoreAudio
 import Foundation
 
 let defaultBundles = ["com.spotify.client", "com.apple.Music"]
-let sampleRate: Double = 16_000
 
 func log(_ message: String) {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -112,12 +111,13 @@ final class TapEngine {
             return false
         }
         ioProcID = ioProc
+        log("[TAP] state=requesting")
         status = AudioDeviceStart(aggregateID, ioProc)
         guard status == noErr else {
             log("[TAP] AudioDeviceStart 失败：\(status)")
             return false
         }
-        log("[TAP] 已开始抓音：\(bundles.joined(separator: ", "))")
+        log("[TAP] 已启动抓音，等待有效 PCM：\(bundles.joined(separator: ", "))")
         return true
     }
 

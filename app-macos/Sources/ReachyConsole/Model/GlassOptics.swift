@@ -2,33 +2,21 @@ import CoreGraphics
 import Foundation
 
 nonisolated struct GlassOptics: Equatable, Sendable {
-    enum Mode: Equatable { case solid, clear, tinted, capture, system }
+    enum Backdrop: Equatable { case none, system, live }
 
-    let blur: Double
-    let transparency: Double
-    let tint: UInt32
-    let captureEnabled: Bool
+    let amount: Double
     let reduceTransparency: Bool
 
-    init(blur: Double, transparency: Double, tint: UInt32, captureEnabled: Bool, reduceTransparency: Bool) {
-        self.blur = min(1, max(0, blur))
-        self.transparency = min(1, max(0, transparency))
-        self.tint = tint
-        self.captureEnabled = captureEnabled
-        self.reduceTransparency = reduceTransparency
+    var paperOpacity: Double { reduceTransparency ? 1 : 1 - Self.percent(amount) }
+
+    func backdrop(fullScreen: Bool, live: Bool, authorized: Bool) -> Backdrop {
+        guard !fullScreen, paperOpacity < 1 else { return .none }
+        return live && authorized ? .live : .system
     }
 
-    func mode(authorized: Bool) -> Mode {
-        if reduceTransparency || transparency == 0 { return .solid }
-        if transparency == 1 { return .clear }
-        if blur == 0 { return .tinted }
-        return authorized && captureEnabled ? .capture : .system
-    }
-
-    var tintAmount: Double { reduceTransparency ? 1 : 1 - transparency }
-    var radiusInPoints: Double { blur * 80 * min(1, (1 - transparency) / 0.20) }
-    var channels: SIMD3<Double> {
-        SIMD3(Double(tint >> 16 & 255), Double(tint >> 8 & 255), Double(tint & 255)) / 255
+    static func percent(_ amount: Double) -> Double {
+        guard amount.isFinite else { return 0 }
+        return (min(1, max(0, amount)) * 100).rounded() / 100
     }
 }
 

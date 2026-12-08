@@ -9,22 +9,14 @@ struct LogsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Picker("", selection: $level) {
-                    Text(locale.ui("全部")).tag("all")
-                    Text(locale.ui("信息")).tag("info")
-                    Text(locale.ui("警告")).tag("warn")
-                    Text(locale.ui("错误")).tag("error")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    filters
+                    actions
                 }
-                .pickerStyle(.segmented).frame(width: 260)
-                TextField(locale.ui("搜索日志"), text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
-                Toggle(locale.ui("跟随最新"), isOn: $follow).toggleStyle(.checkbox)
-                Text(locale.message("\(rows.count) 条")).consoleFont(12).foregroundStyle(.secondary)
-                Spacer()
-                Button(locale.ui("复制全部")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(rows.map(render).joined(separator: "\n"),
-                                                   forType: .string)
+                VStack(alignment: .leading, spacing: 8) {
+                    filters
+                    actions
                 }
             }
             .padding(12)
@@ -45,6 +37,33 @@ struct LogsView: View {
                 .onChange(of: model.logs.count) { _, _ in
                     if follow, let last = rows.last { proxy.scrollTo(last.seq, anchor: .bottom) }
                 }
+            }
+        }
+    }
+
+    private var filters: some View {
+        HStack(spacing: 10) {
+            Picker("", selection: $level) {
+                Text(locale.ui("全部")).tag("all")
+                Text(locale.ui("信息")).tag("info")
+                Text(locale.ui("警告")).tag("warn")
+                Text(locale.ui("错误")).tag("error")
+            }
+            .pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+            TextField(locale.ui("搜索日志"), text: $query)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 200)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Toggle(locale.ui("跟随最新"), isOn: $follow).toggleStyle(.checkbox)
+            Text(locale.message("\(rows.count) 条")).consoleFont(12).foregroundStyle(.secondary)
+            Spacer()
+            Button(locale.ui("复制全部")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(rows.map(render).joined(separator: "\n"), forType: .string)
             }
         }
     }

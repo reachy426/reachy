@@ -63,7 +63,8 @@ struct ConsoleWindowTests {
 
     @Test(arguments: [false, true])
     func fullScreenGlassIsClearAt100PercentWithEitherBlurSetting(capture: Bool) throws {
-        var appearance = ConsolePreferences(transparency: 1, windowTint: 0x163A57)
+        var appearance = ConsolePreferences(windowTint: 0x163A57)
+        appearance.windowBlur = 1
         appearance.capture = capture
         func sample(_ reduce: Bool) throws -> NSColor {
             let view = ZStack {

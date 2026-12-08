@@ -6,3 +6,4 @@
 - 思考中一旦得出可执行结论（原因、取舍、下一步），立刻用一行提醒输出，然后继续当前工作，不为此停下来等待。
 - 路线与验收基线见 `docs/ROADMAP.md`；M4 部署、环境变量与自检命令见 `DEPLOY_MAC_MINI.md`；GUI 见 `app-macos/README.md`。
 - 新增代码自查：`python scripts/check_file_size.py`、`python scripts/gui_smoke.py`（无硬件端到端）。
+- 每次修改后先完成验证，再从仓库根目录运行 `REACHY_CONSOLE_OUT=/Applications sh app-macos/Scripts/bundle.sh`，重新生成并安装 `/Applications/ReachyConsole.app`；安装未成功须明确报告，不把仅编译通过当作安装完成。

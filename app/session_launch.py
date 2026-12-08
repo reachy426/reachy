@@ -27,13 +27,18 @@ class SessionLaunch:
     def pending(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def start(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...] = ()) -> None:
+    def require_idle(self) -> None:
         if self.pending:
             raise SessionStartError("互动正在启动，请等就绪或先停止", "session_starting", 409)
-        try:
-            session.preflight(mode)
-        except TTSConfigurationError as exc:
-            raise SessionStartError(str(exc), "tts_configuration", 400) from exc
+
+    def start(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...] = (),
+              *, defer_preflight: bool = False) -> None:
+        self.require_idle()
+        if not defer_preflight:
+            try:
+                session.preflight(mode)
+            except TTSConfigurationError as exc:
+                raise SessionStartError(str(exc), "tts_configuration", 400) from exc
         self._task = asyncio.create_task(self._run(session, mode, fx, reload))
 
     async def _run(self, session: RobotSession, mode: str, fx: str, reload: tuple[str, ...]) -> None:
@@ -41,6 +46,9 @@ class SessionLaunch:
             await session.start(mode=mode, fx=fx, reload=reload)
         except asyncio.CancelledError:
             raise
+        except TTSConfigurationError as exc:
+            # RobotSession preflights before stopping the current interaction.
+            self._report_error(str(exc))
         except Exception as exc:  # noqa: BLE001 — forward async initialization errors to the UI
             try:
                 await session.stop()

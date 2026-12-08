@@ -6,7 +6,9 @@ actor GlassCapture {
     private let context = CIContext(options: [.cacheIntermediates: false,
         .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
 
-    func render(_ region: GlassRegion, optics: GlassOptics) async throws -> CGImage {
+    private static let radiusInPoints = 80.0
+
+    func render(_ region: GlassRegion) async throws -> CGImage {
         if filters[region.displayID] == nil {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == region.displayID }) else {
@@ -20,7 +22,7 @@ actor GlassCapture {
         guard let filter = filters[region.displayID] else { throw CaptureError.displayUnavailable }
         try Task.checkCancellation()
         let setting = SCStreamConfiguration()
-        let area = region.paddedSource(radius: optics.radiusInPoints)
+        let area = region.paddedSource(radius: Self.radiusInPoints)
         setting.sourceRect = area
         let scale = min(1, 1152 / max(area.width, area.height))
         setting.width = max(2, Int((area.width * scale).rounded()))
@@ -32,27 +34,17 @@ actor GlassCapture {
         let visible = CGRect(x: (region.source.minX - area.minX) * sx,
                              y: (area.maxY - region.source.maxY) * sy,
                              width: region.source.width * sx, height: region.source.height * sy)
-        guard let frame = Self.composite(capture, optics: optics, scale: (sx + sy) / 2,
-                                         context: context, crop: visible) else {
+        guard let frame = Self.blur(capture, radius: Self.radiusInPoints * (sx + sy) / 2,
+                                    context: context, crop: visible) else {
             throw CaptureError.renderFailed
         }
         return frame
     }
 
-    static func composite(_ frame: CGImage, optics: GlassOptics, scale: Double,
-                          context: CIContext, crop: CGRect? = nil) -> CGImage? {
+    static func blur(_ frame: CGImage, radius: Double, context: CIContext, crop: CGRect? = nil) -> CGImage? {
         let input = CIImage(cgImage: frame)
-        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: optics.radiusInPoints * scale)
-            .cropped(to: input.extent)
-        let rgb = optics.channels * optics.tintAmount
-        let keep = 1 - optics.tintAmount
-        let output = blurred.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: keep, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: keep, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: keep, w: 0),
-            "inputBiasVector": CIVector(x: rgb.x, y: rgb.y, z: rgb.z, w: 0),
-        ])
-        return context.createCGImage(output, from: crop?.integral.intersection(input.extent) ?? input.extent)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: radius)
+        return context.createCGImage(blurred, from: crop?.integral.intersection(input.extent) ?? input.extent)
     }
 
     enum CaptureError: Error { case displayUnavailable, renderFailed }

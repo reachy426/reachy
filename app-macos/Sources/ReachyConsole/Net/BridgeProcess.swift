@@ -46,6 +46,8 @@ final class BridgeProcess: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONUNBUFFERED"] = "1"
         environment["REACHY_SERIAL"] = config.serial
+        let tap = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/audio_tap")
+        if FileManager.default.isExecutableFile(atPath: tap.path) { environment["REACHY_CONSOLE_AUDIO_TAP"] = tap.path }
         for (key, value) in config.secrets where !value.isEmpty {
             environment[key] = value
         }

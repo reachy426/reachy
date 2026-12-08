@@ -1,5 +1,10 @@
 import Foundation
 
+nonisolated struct MusicStageText: Equatable {
+    var title: String?
+    var line: String?
+}
+
 nonisolated struct MusicStageBeat {
     struct Pulse: Equatable {
         let strength: Double

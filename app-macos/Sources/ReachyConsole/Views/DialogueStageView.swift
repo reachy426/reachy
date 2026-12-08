@@ -5,6 +5,7 @@ struct DialogueStageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageFullScreen) private var fullScreen
+    @Environment(\.stageAppearance) private var appearance
     @State private var transcriptTime = Date.now
     @State private var clock = StageFrameClock()
     @State private var introActive = true
@@ -14,6 +15,7 @@ struct DialogueStageView: View {
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
+    private var musicTextVisible: Bool { !model.demo.running && state.phase == .ready && heard == nil }
     private var status: String {
         if model.demo.running { return locale.message("本机演示 · \(locale.ui(state.phase.label))") }
         if model.launchWithoutRobot || model.state?.fake == true { return locale.ui("演示待机") }
@@ -47,10 +49,16 @@ struct DialogueStageView: View {
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
-                           pitch: state.pitch, accent: state.accent,
+                           pitch: state.pitch, accent: state.accent, cadence: state.cadence,
                            kick: pulsing ? beat.kick : nil)
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
+                if musicTextVisible, appearance.musicTitle.visible, let title = model.musicText.title {
+                    DialogueTypeface(text: title, speaker: .musicTitle)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth: min(680, proxy.size.width * 0.8))
+                        .position(x: center.x, y: proxy.size.height * 0.23)
+                }
                 subtitles.padding(.top, proxy.size.height * 0.60)
                     .id(state.presentationID)
             }
@@ -61,7 +69,7 @@ struct DialogueStageView: View {
             active: !reduceMotion && (pulsing || showGlow || state.phase == .listening
                 || state.phase == .speaking || model.preferences.glitch
                 || model.preferences.motion != .voice || (startupAt != nil && introActive)),
-            maxRefresh: fullScreen).frame(width: 0, height: 0))
+            fullScreen: fullScreen).frame(width: 0, height: 0))
         .task(id: beatEnd) {
             guard let beatEnd else { return }
             do { try await Task.sleep(for: .seconds(max(0, beatEnd.timeIntervalSinceNow))) }
@@ -109,7 +117,7 @@ struct DialogueStageView: View {
         VStack(spacing: 8) {
             ZStack {
                 if let heard {
-                    TranscriptTypeface(text: locale.message("你：\(heard)"))
+                    DialogueTypeface(text: locale.message("你：\(heard)"), speaker: .user)
                         .foregroundStyle(ConsolePalette.muted).lineLimit(2)
                         .id(state.heardID)
                         .transition(transcriptTransition)
@@ -119,13 +127,13 @@ struct DialogueStageView: View {
             .animation(transitionTiming, value: heard == nil)
             ZStack {
                 if let caption = state.caption {
-                    Text(caption).consoleFont(20.3, medium: true, relativeTo: .title)
+                    DialogueTypeface(text: caption, speaker: .robot)
                         .accessibilityLabel(locale.message("小瑞说：\(caption)"))
                         .lineLimit(3).minimumScaleFactor(0.74)
                         .id(caption)
                         .transition(subtitleTransition)
-                } else if !model.demo.running, state.phase == .ready, heard == nil, let lyric = model.musicLyric {
-                    Text(lyric).consoleFont(20.3, medium: true, relativeTo: .title)
+                } else if musicTextVisible, appearance.musicLyric.visible, let lyric = model.musicText.line {
+                    DialogueTypeface(text: lyric, speaker: .musicLyric)
                         .foregroundStyle(ConsolePalette.muted)
                         .lineLimit(3).minimumScaleFactor(0.74)
                 }

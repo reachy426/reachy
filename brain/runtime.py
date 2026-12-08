@@ -7,7 +7,7 @@ from brain.facts import FactQueries
 from brain.hallucination import norm_text
 from brain.music import music
 from brain.unspoken import Unspoken
-from config import config
+from config import config, motion_mixer_hz
 from motion.affect import Affect
 from motion.dance import DanceAnimation, is_dance_command
 from motion.dsp_factory import BLACKHOLE_BAND, LOW_BAND, make_dsp
@@ -63,7 +63,7 @@ class ReachyFSM:
         self.pet_audio = None        # voice 模式：只出声的拟声引擎
         self.think = ThinkLayer()
         self.mixer = MotionMixer(self._idle, self._talking, self.gaze, self.overlay, self.body,
-                                 self.head_limit, self.affect, hz=config.mixer_hz)
+                                 self.head_limit, self.affect, hz=motion_mixer_hz())
     def transition(self, new_state: State) -> None:
         if new_state is not self.state:
             print(f"[FSM] {self.state.name} → {new_state.name}", flush=True)

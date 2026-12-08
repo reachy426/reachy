@@ -1,26 +1,33 @@
-"""app/catalog_settings.py — 设置项声明表（唯一事实来源）。
+"""设置目录及激活时机。
 
-每个条目描述一个环境变量：标签、分组、控件类型、范围/选项、重启语义。
-`field` 指向 `config.Settings` 的同名字段，用启动断言保证「无遗漏」。
-重启语义：
-- hot       立即生效
-- tts/stt/llm/vlm  重建单个子系统
-- session   停会话重连
-- process   只持久化，下次打开生效
+`hot` 即时更新；`tts/stt/llm/vlm/session` 重建资源；`process` 则保存后重启 bridge。
+`field` 对应 `config.Settings`，由测试检查覆盖。
 """
 
 from __future__ import annotations
+
+from config import TTS_SPEAKERS
 
 SECRETS = (
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
     "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY",
 )
 
+# Import-time settings need a new bridge; env readers and fresh TTS workers do not.
+_IN_PROCESS = frozenset({
+    "MIXER_HZ", "REACHY_OUTPUT_VOLUME", "REACHY_AGENT_ENABLED", "STT_INITIAL_PROMPT",
+    "STT_RECHECK", "STT_KEEP_YUE", "LLM_MODE", "OPENAI_CHAT_ENABLED", "OPENAI_CHAT_MODEL",
+    "LLM_BASE_URL", "LLM_MODEL", "DEEPSEEK_MODEL", "LOCAL_LLM_BASE_URL", "LOCAL_LLM_MODEL",
+    "WEB_SEARCH_ENABLED", "MOTION_TAGS", "TTS_MODEL_SIZE", "TTS_MODEL_DIR", "TTS_VOICE_MODE",
+    "TTS_SPEAKER", "TTS_REF_AUDIO", "TTS_REF_TEXT", "TTS_MIXED_LANGUAGE", "TTS_ZH_TEMPERATURE",
+    "TTS_EN_TEMPERATURE", "TTS_TOP_P", "TTS_REPETITION_PENALTY",
+})
+
 
 def _spec(env: str, field: str | None, group: str, label: str, kind: str = "text",
           restart: str = "hot", **extra) -> dict:
     row = {"env": env, "field": field, "group": group, "label": label,
-           "type": kind, "restart": restart}
+           "type": kind, "restart": restart if env in _IN_PROCESS else "process"}
     row.update(extra)
     return row
 
@@ -45,18 +52,18 @@ SETTINGS: tuple[dict, ...] = (
     _spec("TTS_MODEL_SIZE", "tts_model_size", "voice", "TTS 模型规模", "choice", "tts",
           choices=["0.6b", "1.7b"]),
     _spec("TTS_MODEL_DIR", "tts_model_dir", "voice", "TTS 权重目录", "path", "tts"),
-    _spec("TTS_VOICE_MODE", "tts_voice_mode", "voice", "TTS 音色模式", "choice", "tts",
-          choices=["preset", "clone"]),
+    _spec("TTS_VOICE_MODE", "tts_voice_mode", "voice", "TTS 音色模式", "choice", "tts", choices=["preset", "clone"]),
+    _spec("TTS_SPEAKER", "tts_speaker", "voice", "TTS 预设音色", "choice", "tts", choices=list(TTS_SPEAKERS.values())),
     _spec("TTS_REF_AUDIO", "tts_ref_audio", "voice", "克隆参考音频（24kHz）", "path", "tts"),
     _spec("TTS_REF_TEXT", "tts_ref_text", "voice", "克隆参考文本", restart="tts"),
     _spec("TTS_MIXED_LANGUAGE", "tts_mixed_language", "voice", "混说段语言", "choice", "tts",
           choices=["Chinese", "Auto"]),
-    _spec("TTS_ZH_TEMPERATURE", "tts_zh_temperature", "voice", "中文温度", "float", "hot",
+    _spec("TTS_ZH_TEMPERATURE", "tts_zh_temperature", "voice", "中文温度", "float", "tts",
           min=0.0, max=1.5, step=0.05),
-    _spec("TTS_EN_TEMPERATURE", "tts_en_temperature", "voice", "英文温度", "float", "hot",
+    _spec("TTS_EN_TEMPERATURE", "tts_en_temperature", "voice", "英文温度", "float", "tts",
           min=0.0, max=1.5, step=0.05),
-    _spec("TTS_TOP_P", "tts_top_p", "voice", "top_p", "float", "hot", min=0.1, max=1.0, step=0.01),
-    _spec("TTS_REPETITION_PENALTY", "tts_repetition_penalty", "voice", "重复惩罚", "float", "hot",
+    _spec("TTS_TOP_P", "tts_top_p", "voice", "top_p", "float", "tts", min=0.1, max=1.0, step=0.01),
+    _spec("TTS_REPETITION_PENALTY", "tts_repetition_penalty", "voice", "重复惩罚", "float", "tts",
           min=1.0, max=2.0, step=0.01),
     _spec("MLX_AUDIO_VENV_PY", "mlx_audio_venv_py", "voice", "TTS worker 解释器", "path", "tts"),
     # --- STT ---
@@ -105,12 +112,12 @@ SETTINGS: tuple[dict, ...] = (
     _spec("LOCAL_LLM_BASE_URL", "local_llm_base_url", "brain", "本地热备端点", restart="llm"),
     _spec("LOCAL_LLM_MODEL", "local_llm_model", "brain", "本地热备模型", restart="llm"),
     _spec("DASHSCOPE_API_KEY", None, "brain", "DashScope Key（Live 实验）", "secret", "process"),
-    _spec("WEB_SEARCH_ENABLED", "web_search_enabled", "brain", "联网搜索", "bool", "hot"),
+    _spec("WEB_SEARCH_ENABLED", "web_search_enabled", "brain", "联网搜索", "bool", "llm"),
     _spec("WEB_SEARCH_TIMEOUT", "web_search_timeout", "brain", "搜索超时（秒）", "float", "hot",
           min=1.0, max=20.0, step=0.5),
     _spec("TAVILY_API_KEY", None, "brain", "Tavily Key（钥匙串）", "secret", "llm"),
     _spec("BRAVE_API_KEY", None, "brain", "Brave Key（钥匙串）", "secret", "llm"),
-    _spec("MOTION_TAGS", "motion_tags", "brain", "动作标签", "choice", "hot",
+    _spec("MOTION_TAGS", "motion_tags", "brain", "动作标签", "choice", "llm",
           choices=["auto", "1", "0"]),
     _spec("DIALOGUE_LOG", "dialogue_log", "brain", "对话 JSONL 路径", "path", "process"),
     _spec("DIALOGUE_MD", "dialogue_md", "brain", "对话 Markdown 镜像", "path", "process"),

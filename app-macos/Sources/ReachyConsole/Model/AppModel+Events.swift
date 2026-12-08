@@ -19,7 +19,8 @@ extension AppModel {
                 dialogue = .init()
                 conversationLatency = .init()
                 musicBeat = .init()
-                musicLyric = nil
+                musicText = .init()
+                tapStatus = nil
                 stage = "reconnecting"
             }
             return
@@ -29,7 +30,7 @@ extension AppModel {
             dialogue = .init()
             conversationLatency = .init()
             musicBeat = .init()
-            musicLyric = nil
+            musicText = .init()
         }
         lastSeq = event.seq
         record(event)
@@ -46,10 +47,11 @@ extension AppModel {
                 stage = value
                 if ["session_start", "session_stopped", "homed", "closed", "error"].contains(value) {
                     musicBeat = .init()
-                    musicLyric = nil
+                    musicText = .init()
                 }
                 if ["session_stopped", "homed", "closed", "error"].contains(value) {
                     dialogue = .init()
+                    tapStatus = nil
                 }
                 stageTrail.append(value)
                 if stageTrail.count > 12 { stageTrail.removeFirst() }
@@ -60,10 +62,12 @@ extension AppModel {
         case "dialogue":
             if event.replay != true, !stageSpeechSuppressed, let phase = event.data["phase"]?.string,
                phase != "transcript" || showMyTranscript {
+                let isMeter = phase == "input" || phase == "output"
                 dialogue.apply(phase, text: event.data["text"]?.string,
                                level: event.data["level"]?.double ?? 0,
                                pitch: event.data["pitch"]?.double ?? 0,
-                               accent: event.data["accent"]?.double, emotion: event.data["emotion"]?.string)
+                               accent: event.data["accent"]?.double, emotion: event.data["emotion"]?.string,
+                               at: isMeter ? Date(timeIntervalSince1970: event.t) : .now)
                 if state?.fake == false { conversationLatency.apply(phase, at: event.t) }
             }
         case "transcript":
@@ -73,10 +77,16 @@ extension AppModel {
             }
         case "music":
             if let line = event.data["line"]?.string { musicLine = line }
+            if event.data["event"]?.string == "tap", let status = event.data["status"]?.string {
+                tapStatus = AudioTapStatus(rawValue: status)
+            }
         case "music_beat":
             musicBeat.apply(event)
         case "music_lyrics":
-            if event.replay != true { musicLyric = event.data["line"]?.string?.nonEmpty }
+            if event.replay != true {
+                musicText = MusicStageText(title: event.data["title"]?.string?.nonEmpty,
+                                           line: event.data["line"]?.string?.nonEmpty)
+            }
         case "lab":
             applyLab(event)
         case "error":

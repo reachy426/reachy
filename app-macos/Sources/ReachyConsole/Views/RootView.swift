@@ -13,6 +13,7 @@ enum Panel: String, CaseIterable, Identifiable {
     case settings = "高级设置"
     case monitor = "监控"
     case appearance = "外观"
+    case shortcuts = "快捷键"
 
     var id: String { rawValue }
     var icon: String {
@@ -29,6 +30,7 @@ enum Panel: String, CaseIterable, Identifiable {
         case .settings: "gearshape"
         case .monitor: "gauge.with.dots.needle.50percent"
         case .appearance: "paintbrush.pointed"
+        case .shortcuts: "keyboard"
         }
     }
 }
@@ -37,18 +39,19 @@ struct RootView: View {
     let startupAt: Date
     @Binding var launchFullScreen: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var showSettings = false
+    private static let opensVoiceSettings = CommandLine.arguments.contains("--voice-settings")
+    @State private var showSettings = RootView.opensVoiceSettings
     @State private var fullScreen = false
     @State private var pinned = false
     @State private var visibleCorners: Set<StageCorner> = []
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
-    @State private var selection: Panel = .overview
+    @State private var selection: Panel = RootView.opensVoiceSettings ? .voice : .overview
 
     var body: some View {
         ConsoleSurface(showSettings: $showSettings, selection: $selection,
                        fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt,
-                       visibleCorners: visibleCorners, pinned: $pinned)
+                       visibleCorners: visibleCorners)
             .background(WindowControlHover(enabled: model.preferences.hideControls && !accessibilityEnabled && !showSettings,
                                            visible: $visibleCorners))
             .background(FullScreenObserver(fullScreen: $fullScreen, launchFullScreen: $launchFullScreen,
@@ -67,11 +70,6 @@ struct ConsoleSurface: View {
     let reduceTransparency: Bool
     var startupAt: Date? = nil
     var visibleCorners: Set<StageCorner> = []
-    var pinned = Binding.constant(false)
-
-    private func reveals(_ corner: StageCorner) -> Bool {
-        !model.preferences.hideControls || accessibilityEnabled || visibleCorners.contains(corner)
-    }
 
     var body: some View {
         ZStack {
@@ -91,31 +89,21 @@ struct ConsoleSurface: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottomTrailing) {
-            if showSettings || reveals(.settings) {
+        .overlay(alignment: .topTrailing) {
+            if showSettings || !model.preferences.hideControls || accessibilityEnabled || visibleCorners.contains(.settings) {
                 let locale = model.preferences.language.locale
                 Button { showSettings.toggle() } label: { cornerIcon(showSettings ? "xmark" : "gearshape") }
                     .buttonStyle(CornerButtonStyle())
                     .accessibilityLabel(locale.ui(showSettings ? "返回对话舞台" : "展开设置"))
-                    .help(locale.ui(showSettings ? "返回对话舞台（Esc）" : "展开设置（⌘,）"))
-                    .padding([.trailing, .bottom], 12)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if reveals(.pin) {
-                let locale = model.preferences.language.locale
-                let on = pinned.wrappedValue
-                Button { pinned.wrappedValue.toggle() } label: { cornerIcon(on ? "pin.fill" : "pin") }
-                    .buttonStyle(CornerButtonStyle())
-                    .foregroundStyle(on ? ConsolePalette.accent : ConsolePalette.muted)
-                    .accessibilityLabel(locale.ui("窗口置顶"))
-                    .accessibilityValue(locale.ui(on ? "已开启" : "已关闭"))
-                    .help(locale.ui(on ? "取消置顶" : "窗口置顶") + " (⌥⌘T)")
-                    .padding([.trailing, .top], 12)
+                    .help(showSettings ? locale.ui("返回对话舞台（Esc）")
+                          : "\(locale.ui("展开设置")) (\(model.shortcuts[.settings].display))")
+                    .padding(.top, 4)
+                    .padding(.trailing, 12)
             }
         }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
         .environment(\.locale, model.preferences.language.locale)
         .environment(\.stageAppearance, model.preferences)
         .environment(\.stageFullScreen, fullScreen)

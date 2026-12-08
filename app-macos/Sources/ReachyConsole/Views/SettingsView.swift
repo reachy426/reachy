@@ -14,18 +14,25 @@ struct SettingsView: View {
                     VersionsView()
                     runtimeCard
                     secretsCard
-                    if let patch = model.lastPatch, !patch.diff.isEmpty {
-                        Card(title: locale.ui("上次写入"), subtitle: locale.ui("只显示真正变化的键；写入前会保留注释")) {
+                    if let patch = model.lastPatch, patch.written?.isEmpty == false || !patch.needsRestart.isEmpty {
+                        let wrote = patch.written?.isEmpty == false
+                        Card(title: locale.ui(wrote ? "上次写入" : "设置状态"),
+                             subtitle: wrote ? locale.ui("只显示真正变化的键；写入前会保留注释") : "") {
                             VStack(alignment: .leading, spacing: 3) {
-                                ForEach(patch.diff, id: \.key) { row in
+                                ForEach(patch.written ?? [], id: \.key) { row in
                                     let before = row.before ?? locale.ui("空")
                                     let after = row.after ?? locale.ui("注释掉")
                                     Text("\(row.key): \(before) → \(after)")
                                         .consoleFont(12).monospacedDigit()
                                         .textSelection(.enabled)
                                 }
-                                if let restarted = patch.restarted, restarted {
-                                    Text(locale.ui("相关子系统已重启")).consoleFont(12)
+                                if patch.restartQueued == true {
+                                    Text(locale.ui("已请求重启会话")).consoleFont(12)
+                                }
+                                let pending = patch.needsRestart.filter { patch.restartQueued != true || $0 == "process" }
+                                if !pending.isEmpty {
+                                    let labels = pending.map { $0 == "process" ? locale.ui("重启后端") : $0 }
+                                    Text(locale.message("需要重启：\(labels.joined(separator: ", "))")).consoleFont(12)
                                 }
                             }
                         }

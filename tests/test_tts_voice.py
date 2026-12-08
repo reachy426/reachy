@@ -1,4 +1,4 @@
-"""中英都走 Serena，且 make_tts 固定返回 Qwen3TTS。不加载模型。"""
+"""中英沿用所选音色，make_tts 固定返回 Qwen3TTS。不加载模型。"""
 import asyncio
 import os
 import subprocess
@@ -34,6 +34,11 @@ class SerenaVoiceTest(unittest.IsolatedAsyncioTestCase):
             opts = synthesis_options("我用 Python 写代码")
         self.assertEqual((opts["language"], opts["temperature"]), ("Chinese", 0.4))
         self.assertLess(budget("Hello"), 30)
+
+    def test_selected_speaker_applies_to_both_languages(self):
+        with mock.patch("brain.tts_voice.config", replace(config, tts_speaker="Vivian")):
+            for text in ("你好", "Hello", "你好 Python"):
+                self.assertEqual(synthesis_options(text)["speaker"], "Vivian")
 
     def test_mixed_defaults_to_explicit_chinese_not_auto(self):
         self.assertEqual(config.tts_mixed_language, "Chinese")  # 显式语言，避免 auto 漂移

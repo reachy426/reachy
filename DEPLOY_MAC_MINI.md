@@ -85,6 +85,7 @@ cp .env.example .env                   # 设备名用 python scripts/list_device
 | `VAD_MODEL` | `~/reachy-mini-cli/models/silero_vad.onnx` | ONNX 权重路径 |
 | `TTS_MODEL_DIR` / `TTS_MODEL_SIZE` | 0.6B CustomVoice 8bit / `0.6b` | `1.7b` 仅换默认目录 |
 | `TTS_VOICE_MODE` | `preset` | `clone` 需 `*-Base` 权重 |
+| `TTS_SPEAKER` | `Serena` | 仅 `preset` 模式；可在「设置 → 声音 → TTS 预设音色」切换，如 `Vivian`（清亮女声） |
 | `TTS_REF_AUDIO` / `TTS_REF_TEXT` | 空 | clone 必填，24kHz 参考音频 + 逐字文本 |
 | `TTS_MIXED_LANGUAGE` | `Auto` | 混说段语言，可设 `Chinese` 做 A/B |
 | `TTS_ZH_TEMPERATURE` / `TTS_EN_TEMPERATURE` / `TTS_TOP_P` / `TTS_REPETITION_PENALTY` | `0.55` / `0.5` / `0.85` / `1.15` | 显式采样，避免回退到库默认 |
@@ -171,7 +172,7 @@ kick_click→kick_click、snare_snap→snare_snap、hihat→metallic；`drum_res
 cd app-macos && sh Scripts/bundle.sh && open build/ReachyConsole.app
 
 # 开发调试：先勾选「设置 > 演示替身」可无硬件跑界面
-cd app-macos && swift run ReachyConsole
+cd app-macos && swift run --build-system native ReachyConsole
 
 # 后端契约冒烟（不碰真机/音频，CI 用）
 python scripts/gui_smoke.py

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 from typing import Any
 
 from app import fake as fakes
-from app.actions import apply_pose, limits
+from app.actions import apply_pose
 from app.daemon_supervisor import DaemonError, DaemonSupervisor
 from app.events import EventBus
 from app.finish_task import finish
-from app.monitor import telemetry
+from app.monitor import bridge_snapshot, telemetry
 from app.session import RobotSession
 from app.session_launch import SessionLaunch, SessionStartError
 from config import config
@@ -44,11 +45,6 @@ class BridgeRuntime:
     def set_stage(self, stage: str, **data: Any) -> None:
         self.stage = stage
         self.bus.emit("stage", stage=stage, **data)
-
-    def _set_error(self, message: str, where: str = "connect") -> None:
-        self.error = message
-        self.set_stage("error", message=message)
-        self.bus.emit("error", where=where, message=message)
 
     async def connect(self) -> dict[str, Any]:
         async with self._transition:
@@ -89,7 +85,9 @@ class BridgeRuntime:
             if self._telemetry is None or self._telemetry.done():
                 self._telemetry = asyncio.create_task(telemetry(self))
         except Exception as exc:  # noqa: BLE001 — 连接失败要如实回给界面
-            self._set_error(str(exc) if isinstance(exc, DaemonError) else f"{type(exc).__name__}: {exc}")
+            self.error = str(exc) if isinstance(exc, DaemonError) else f"{type(exc).__name__}: {exc}"
+            self.set_stage("error", message=self.error)
+            self.bus.emit("error", where="connect", message=self.error)
 
     async def _disconnect(self, *, home: bool) -> None:
         try:
@@ -121,6 +119,15 @@ class BridgeRuntime:
             self._session_launch.start(self.session, mode, fx, reload)
             self.error = ""
             return {"mode": mode, "starting": True}
+
+    def prepare_settings_restart(self, reload: tuple[str, ...]) -> Callable[[], None] | None:
+        self._require_idle_transition()
+        self._session_launch.require_idle()
+        if (session := self.session) is None or not session.active:
+            return None
+        mode, fx = session.mode or "voice", session.snapshot()["fx"] or "none"
+        # The settings writer calls this without yielding, once persistence has succeeded.
+        return lambda: self._session_launch.start(session, mode, fx, reload, defer_preflight=True)
 
     async def set_pose(self, payload: dict[str, Any]) -> dict[str, float]:
         self._require_idle_transition()
@@ -170,14 +177,7 @@ class BridgeRuntime:
                 self.set_stage("closed")
 
     def snapshot(self) -> dict[str, Any]:
-        return {
-            "version": VERSION, "stage": self.stage, "error": self.error,
-            "fake": self.fake, "offline": self.offline, "serial": self.serial,
-            "daemon": {"host": self.host, "port": self.port,
-                       "reachable": bool(self.mini is not None)},
-            "limits": limits(),
-            "session": self.session.snapshot() if self.session is not None else None,
-        }
+        return bridge_snapshot(self, VERSION)
 
     async def set_offline(self, enabled: bool) -> dict[str, Any]:
         async with self._transition:

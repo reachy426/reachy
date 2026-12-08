@@ -1,5 +1,18 @@
 import SwiftUI
 
+nonisolated enum AudioTapStatus: String {
+    case requesting, streaming, silent, unavailable
+
+    var message: String {
+        switch self {
+        case .requesting: "等待 Tap 音频。首次抓音时，请允许 macOS 的系统音频录制请求。"
+        case .streaming: "Tap 正在接收播放器音频。"
+        case .silent: "Tap 未收到有效音频。如果正在本机播放，请检查系统音频录制权限。"
+        case .unavailable: "Tap 未就绪。请打开本机 Spotify 或音乐 App，并检查系统音频录制权限。"
+        }
+    }
+}
+
 struct MusicView: View {
     @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
@@ -45,6 +58,18 @@ struct MusicView: View {
                     }
                 }
                 .help(locale.ui("需要 DRUM_DEBUG_UI=1（设置里打开后重启后端）"))
+            }
+            if let status = model.tapStatus {
+                Text(locale.ui(status.message)).font(.caption).foregroundStyle(.secondary)
+                if status != .streaming {
+                    Button(locale.ui("打开系统音频录制权限")) {
+                        let pane = if #available(macOS 26, *) { "Privacy_AudioCapture" } else { "Privacy_ScreenCapture" }
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.link)
+                }
             }
         }
     }

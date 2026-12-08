@@ -93,31 +93,32 @@ class StageLyrics:
         self._emit = emit
         self._track = None
         self._rows: tuple[tuple[int, str], ...] = ()
-        self._line = ""
+        self._shown = ("", "")
         self._pending: asyncio.Task | None = None
 
-    def _show(self, line: str) -> None:
-        if line != self._line:
-            self._line = line
-            self._emit("music_lyrics", line=line)
+    def _show(self, title: str, line: str) -> None:
+        if (title, line) != self._shown:
+            self._shown = (title, line)
+            self._emit("music_lyrics", title=title, line=line)
 
     def tick(self, playback, now: float, *, active: bool) -> None:
+        playing = (active and playback is not None and playback.is_playing and playback.kind == "track"
+                   and 0 < playback.sampled_at <= now and now - playback.sampled_at <= 12)
+        title = playback.name if playing else ""
         track = None
-        if (active and os.getenv("REACHY_OFFLINE") != "1" and playback is not None
-                and playback.is_playing and playback.kind == "track" and playback.duration_ms > 0
-                and 0 < playback.sampled_at <= now and now - playback.sampled_at <= 12):
+        if playing and playback.duration_ms > 0 and os.getenv("REACHY_OFFLINE") != "1":
             track = (playback.name, playback.artist, playback.album, playback.duration_ms)
         if track != self._track:
             self.close()
             self._track, self._rows = track, ()
-            self._show("")
             if track is not None:
                 self._pending = asyncio.create_task(self._load(track))
         if not self._rows or not track:
+            self._show(title, "")
             return
         position = playback.progress_ms + (now - playback.sampled_at) * 1000
         idx = bisect_right(self._rows, position, key=lambda row: row[0]) - 1
-        self._show(self._rows[idx][1] if idx >= 0 and position < playback.duration_ms else "")
+        self._show(title, self._rows[idx][1] if idx >= 0 and position < playback.duration_ms else "")
 
     async def _load(self, track) -> None:
         try:

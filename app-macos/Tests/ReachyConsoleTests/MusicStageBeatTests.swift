@@ -3,16 +3,31 @@ import Testing
 @testable import ReachyConsole
 
 struct MusicStageBeatTests {
-    @Test @MainActor func lyricDisplaySkipsReplayAndClearsOnStop() {
+    @Test @MainActor func musicTextSkipsReplayAndClearsOnStop() {
         let model = AppModel(preferences: .init())
-        let line = ["line": JSONValue.string("Current line")]
+        let line = ["title": JSONValue.string("Song"), "line": .string("Current line")]
         model.apply(ServerEvent(seq: 1, t: 1, type: "music_lyrics", data: line, replay: true))
-        #expect(model.musicLyric == nil)
+        #expect(model.musicText == MusicStageText())
         model.apply(ServerEvent(seq: 2, t: 2, type: "music_lyrics", data: line))
-        #expect(model.musicLyric == "Current line")
+        #expect(model.musicText == MusicStageText(title: "Song", line: "Current line"))
+        model.apply(ServerEvent(seq: 3, t: 3, type: "music_lyrics", data: ["title": .string("Next"), "line": .string("")]))
+        #expect(model.musicText == MusicStageText(title: "Next"))
         #expect(model.logs.isEmpty)
-        model.apply(ServerEvent(seq: 3, t: 3, type: "stage", data: ["stage": .string("session_stopped")]))
-        #expect(model.musicLyric == nil)
+        model.apply(ServerEvent(seq: 4, t: 4, type: "stage", data: ["stage": .string("session_stopped")]))
+        #expect(model.musicText == MusicStageText())
+    }
+
+    @Test func titleAndLyricSettingsAreIndependentAndPersist() throws {
+        let legacy = try JSONEncoder().encode(ConsolePreferences())
+        var preferences = try JSONDecoder().decode(ConsolePreferences.self, from: legacy)
+        #expect(preferences.musicTitle.visible && preferences.musicLyric.visible)
+        preferences.musicTitle.visible = false
+        preferences.musicTitle.fonts.han = "STSong"
+        preferences.musicLyric.fonts.latin = "Menlo-Regular"
+        preferences.musicLyric.size = 27
+        let restored = try JSONDecoder().decode(ConsolePreferences.self, from: JSONEncoder().encode(preferences))
+        #expect(restored.musicTitle == .init(size: 14, visible: false, fonts: .init(han: "STSong")))
+        #expect(restored.musicLyric == .init(size: 27, fonts: .init(latin: "Menlo-Regular")))
     }
 
     @Test @MainActor func musicEventsDriveIndependentPulsesAndSkipReplay() throws {

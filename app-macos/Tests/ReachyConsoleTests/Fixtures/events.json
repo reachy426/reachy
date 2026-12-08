@@ -2,15 +2,17 @@
   "events": [
     {
       "seq": 1,
-      "t": 1796744716.865768,
+      "t": 1796759901.187707,
       "type": "stage",
       "data": {
-        "stage": "daemon_probe"
+        "stage": "daemon_probe",
+        "host": "127.0.0.1",
+        "port": 8000
       }
     },
     {
       "seq": 2,
-      "t": 1796744716.86577,
+      "t": 1796759901.1877089,
       "type": "stage",
       "data": {
         "stage": "daemon_ready",
@@ -19,7 +21,7 @@
     },
     {
       "seq": 3,
-      "t": 1796744716.865773,
+      "t": 1796759901.187711,
       "type": "stage",
       "data": {
         "stage": "motors_enabled"
@@ -27,7 +29,7 @@
     },
     {
       "seq": 4,
-      "t": 1796744716.8657742,
+      "t": 1796759901.187712,
       "type": "stage",
       "data": {
         "stage": "neutral_pose"
@@ -35,7 +37,7 @@
     },
     {
       "seq": 5,
-      "t": 1796744716.865781,
+      "t": 1796759901.1877189,
       "type": "stage",
       "data": {
         "stage": "connected",
@@ -45,7 +47,7 @@
     },
     {
       "seq": 6,
-      "t": 1796744716.865841,
+      "t": 1796759901.187925,
       "type": "telemetry",
       "data": {
         "mode": null,
@@ -54,8 +56,7 @@
         "rms": 0.0,
         "music": false,
         "moveParts": [
-          "antennas",
-          "head"
+          "antennas"
         ],
         "fx": null,
         "fxParams": {},
@@ -63,15 +64,15 @@
         "llmEngine": null,
         "vision": false,
         "error": "",
-        "t": 1796744716.8658319,
+        "t": 1796759901.187917,
         "stage": "connected",
         "offline": false,
-        "rssMb": 299
+        "rssMb": 301
       }
     },
     {
       "seq": 7,
-      "t": 1796744716.8678179,
+      "t": 1796759901.189687,
       "type": "stage",
       "data": {
         "stage": "session_start",
@@ -80,7 +81,7 @@
     },
     {
       "seq": 8,
-      "t": 1796744716.868597,
+      "t": 1796759901.1903539,
       "type": "stage",
       "data": {
         "stage": "stt_load"
@@ -88,7 +89,7 @@
     },
     {
       "seq": 9,
-      "t": 1796744716.868756,
+      "t": 1796759901.190547,
       "type": "stage",
       "data": {
         "stage": "tts_load"
@@ -96,7 +97,7 @@
     },
     {
       "seq": 10,
-      "t": 1796744716.8689878,
+      "t": 1796759901.190737,
       "type": "stage",
       "data": {
         "stage": "session_ready",

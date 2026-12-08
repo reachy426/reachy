@@ -34,16 +34,11 @@ struct DialogueRenderTests {
     @Test func haloDriftsInTwoAxesWithoutJumpingAtTheSeam() {
         let motion = HaloMotion.preview
         let frames = (0...6000).map { motion.frame(at: Double($0) / 50) }
-        #expect(frames.allSatisfy { $0.spread > 1.4 })
-        for cloud in 0..<3 {
-            let steps = zip(frames, frames.dropFirst()).map { a, b in
-                (b.clouds[cloud].x - a.clouds[cloud].x, b.clouds[cloud].y - a.clouds[cloud].y)
-            }
-            #expect(steps.allSatisfy { hypot($0.0, $0.1) < 0.12 })
-            #expect(steps.contains { $0.0 > 0.02 } && steps.contains { $0.0 < -0.02 })
-            #expect(steps.contains { $0.1 > 0.02 } && steps.contains { $0.1 < -0.02 })
-        }
-        #expect(frames[100].clouds[0].x != frames[100].clouds[1].x)
+        #expect(frames.allSatisfy { $0.width > 4.8 && $0.height > 4.4 })
+        let steps = zip(frames, frames.dropFirst()).map { a, b in (b.x - a.x, b.y - a.y) }
+        #expect(steps.allSatisfy { hypot($0.0, $0.1) < 0.045 })
+        #expect(steps.contains { $0.0 > 0.006 } && steps.contains { $0.0 < -0.006 })
+        #expect(steps.contains { $0.1 > 0.004 } && steps.contains { $0.1 < -0.004 })
     }
 
     @Test @MainActor func haloFramesKeepWideSoftCoverage() throws {

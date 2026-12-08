@@ -6,15 +6,18 @@ struct ReachyMark: View {
     let startupAt: Date?
     var pitch: Double = 0
     var accent: Double = 0
+    var cadence: Double = 0
     var kick: MusicStageBeat.Pulse? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageFullScreen) private var fullScreen
     @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
-    @State private var anchor = Date.now
-    @State private var accumulated = 0.0
+    @State private var clock = MarkClock()
+    @State private var seed: UInt64 = 0
 
     var body: some View {
+        let voiced = phase == .listening || phase == .speaking
+        let rate = appearance.speed * (1 + (voiced ? 1.15 * cadence : 0))
         Group {
             if let startupAt, !reduceMotion, !introFinished,
                Date.now.timeIntervalSince(startupAt) < StartupRibbon.duration {
@@ -32,9 +35,8 @@ struct ReachyMark: View {
                     let radius = StartupRibbon.radius(in: proxy.size)
                     let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0 || kick != nil)
                     StageFrames(interval: 1.0 / 60, paused: !animate) { date in
-                        let time = accumulated + max(0, date.timeIntervalSince(anchor)) * appearance.speed
                         let pulse = reduceMotion ? 0 : kick?.energy(at: date) ?? 0
-                        animatedGlyph(radius: radius, time: time)
+                        animatedGlyph(radius: radius, time: clock.time(at: date))
                             .scaleEffect(1 + 0.16 * pulse)
                     }
                     .frame(width: 2.54 * radius, height: 2.54 * radius)
@@ -46,10 +48,9 @@ struct ReachyMark: View {
                 }
             }
         }
-        .onChange(of: appearance.speed) { previous, _ in
-            let now = Date.now
-            accumulated += max(0, now.timeIntervalSince(anchor)) * previous
-            anchor = now
+        .onChange(of: rate, initial: true) { _, rate in
+            if seed == 0 { seed = UInt64.random(in: 1 ... .max) }
+            clock.retime(to: rate, at: .now)
         }
         // 全屏零模糊/零阴影：阴影也是一次整层高斯，画面几乎看不出差别
         .shadow(color: .black.opacity(fullScreen ? 0 : 0.32),
@@ -65,7 +66,7 @@ struct ReachyMark: View {
         let clock = reduceMotion ? 0 : time
         let motion = MarkPose(mode: reduceMotion ? .voice : appearance.motion,
                               phase: reduceMotion ? .ready : phase, level: energy, time: clock,
-                              pitch: tone, accent: attack)
+                              pitch: tone, accent: attack, seed: seed)
         let body = StageGlyph(preset: appearance.mark, radius: radius, level: energy,
                               time: clock, pitch: tone, accent: attack)
         return body.modifier(StageEffects(radius: radius, time: clock, signal: attack,

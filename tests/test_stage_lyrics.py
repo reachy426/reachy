@@ -46,7 +46,7 @@ class ProviderTests(TestCase):
 class PlaybackTests(IsolatedAsyncioTestCase):
     async def test_sync_seek_pause_and_offline(self):
         events = []
-        stage = StageLyrics(lambda kind, **data: events.append((kind, data["line"])))
+        stage = StageLyrics(lambda kind, **data: events.append((kind, data["title"], data["line"])))
         playback = Playback("Track", "Artist", "Album", True, duration_ms=8000, sampled_at=20.0)
         with patch.dict("os.environ", {"REACHY_OFFLINE": "0"}), \
                 patch("music.stage_lyrics._lookup", return_value=((1000, "A"), (3000, "B"))) as lookup:
@@ -60,5 +60,11 @@ class PlaybackTests(IsolatedAsyncioTestCase):
             stage.tick(replace(playback, is_playing=False), 22.5, active=True)
             with patch.dict("os.environ", {"REACHY_OFFLINE": "1"}):
                 stage.tick(playback, 23, active=True)
+                stage.tick(replace(playback, name="Next", duration_ms=0), 24, active=True)
+            stage.tick(playback, 25, active=False)
             lookup.assert_called_once()
-        self.assertEqual(events, [("music_lyrics", "A"), ("music_lyrics", "B"), ("music_lyrics", "")])
+        self.assertEqual(events, [
+            ("music_lyrics", "Track", ""), ("music_lyrics", "Track", "A"), ("music_lyrics", "Track", "B"),
+            ("music_lyrics", "", ""), ("music_lyrics", "Track", ""), ("music_lyrics", "Next", ""),
+            ("music_lyrics", "", ""),
+        ])

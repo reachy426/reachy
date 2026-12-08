@@ -9,10 +9,9 @@ import os
 import shutil
 import subprocess
 import threading
-import time
 from pathlib import Path
 
-import numpy as np
+from music.tap_pcm import StreamConverter
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "tools" / "audio_tap.swift"
@@ -20,8 +19,15 @@ BINARY = Path(os.path.expanduser("~/.reachy-mini/bin/audio_tap"))
 FRAME_BYTES, BACKOFF_SEC = 480 * 4, 3.0
 
 def ensure_binary() -> Path | None:
-    """有现成二进制直接用；否则 swiftc 编译一次。失败返回 None。"""
-    if BINARY.exists() and os.access(BINARY, os.X_OK):
+    """控制台用已签名的 Helper；CLI 读取缓存或现场编译。"""
+    if bundled := os.environ.get("REACHY_CONSOLE_AUDIO_TAP"):
+        if os.access(bundled, os.X_OK):
+            return Path(bundled)
+        print("[TAP] App 内的抓音组件不可执行，请重新安装控制台", flush=True)
+        return None
+    if BINARY.exists() and os.access(BINARY, os.X_OK) and (
+        not SWIFT.exists() or BINARY.stat().st_mtime >= SWIFT.stat().st_mtime
+    ):
         return BINARY
     swiftc = shutil.which("swiftc")
     if swiftc is None or not SWIFT.exists():
@@ -40,48 +46,7 @@ def ensure_binary() -> Path | None:
         return None
     print(f"[TAP] 已编译：{BINARY}", flush=True)
     return BINARY
-class StreamConverter:
-    """原生格式 float32 交错 PCM → 16kHz 单声道 480 帧，喂给 AudioDsp。
 
-    sink 非空时把「原采样率单声道」整块转交实时检测器：纯因果 DSP 在 48k 上跑，
-    Core Audio 回调/读线程侧仍只有混缩与一次拷贝。
-    """
-
-    def __init__(self, dsp, rate: int = 48000, channels: int = 2,
-                 target: int = 16000, frame: int = 480, sink=None) -> None:
-        self.dsp = dsp
-        self.step = max(1e-6, rate / target)
-        self.channels = max(1, channels)
-        self.frame = frame
-        self.sink = sink
-        self.pos = 0.0
-        self._buf = np.zeros(0, dtype=np.float32)
-        self._out = np.zeros(0, dtype=np.float32)
-
-    def push(self, raw: bytes) -> None:
-        data = np.frombuffer(raw, dtype="<f4")
-        usable = data.size - data.size % self.channels
-        if usable <= 0:
-            return
-        mono = data[:usable].reshape(-1, self.channels).mean(axis=1).astype(np.float32)
-        if self.sink is not None:      # 原采样率直通实时检测器，不重采样
-            self.sink(mono)
-        self._buf = np.concatenate((self._buf, mono))
-        out: list[float] = []
-        while self.pos + 1 < self._buf.size:
-            index = int(self.pos)
-            frac = self.pos - index
-            out.append(self._buf[index] * (1 - frac) + self._buf[index + 1] * frac)
-            self.pos += self.step
-        consumed = min(int(self.pos), max(0, self._buf.size - 1))
-        self._buf = self._buf[consumed:]
-        self.pos -= consumed
-        if not out:
-            return
-        self._out = np.concatenate((self._out, np.asarray(out, dtype=np.float32)))
-        while self._out.size >= self.frame:  # 只发整 480 样本帧
-            chunk, self._out = self._out[:self.frame], self._out[self.frame:]
-            self.dsp.feed(chunk, time.monotonic())
 
 class TapCapture:
     def __init__(self, dsp, bundles: list[str] | None = None, feed=None) -> None:
@@ -98,6 +63,7 @@ class TapCapture:
     def start(self) -> bool:
         binary = ensure_binary()
         if binary is None:
+            print("[TAP] state=unavailable", flush=True)
             return False
         self._thread = threading.Thread(target=self._run, args=(binary,),
                                        name="audio-tap", daemon=True)
@@ -118,6 +84,7 @@ class TapCapture:
                                  name="audio-tap-log", daemon=True).start()
             except OSError as exc:
                 print(f"[TAP] 启动失败：{type(exc).__name__}: {exc}", flush=True)
+                print("[TAP] state=unavailable", flush=True)
                 return
             assert self._proc.stdout is not None
             self._pump(self._proc.stdout)
@@ -125,6 +92,7 @@ class TapCapture:
             if self._stop.is_set():
                 return
             failures += 1
+            print("[TAP] state=unavailable", flush=True)
             if failures == 1:
                 detail = ""
                 if self._proc.stderr is not None:
@@ -159,7 +127,8 @@ class TapCapture:
             chunk = stdout.read(block)
             if not chunk:
                 return
-            converter.push(chunk)
+            if status := converter.push(chunk):
+                print(f"[TAP] state={status}", flush=True)
 
     def stop(self) -> None:
         with self._spawn_lock:
@@ -221,7 +190,7 @@ def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str
         feed = _rt_feed(dsp)
         capture = TapCapture(dsp, feed=feed)
         if capture.start():
-            print("[GROOVE] 音源=Process Tap（16kHz 无损）", flush=True)
+            print("[GROOVE] 音源=Process Tap（等待有效 PCM）", flush=True)
             return capture, "tap"
         if feed is not None:
             feed.stop()

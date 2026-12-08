@@ -10,26 +10,23 @@ struct GlassControls: View {
 
     var body: some View {
         @Bindable var model = model
-        Card(title: locale.ui("玻璃"), subtitle: locale.ui("100% 透明时移除窗体颜色和模糊，保留前景。")) {
-            slider(model.preferences.capture && authorized ? "模糊程度" : "系统模糊混合", $model.preferences.blur)
-            slider("透明度", $model.preferences.transparency)
+        Card(title: locale.ui("玻璃"), subtitle: locale.ui("窗口模式：0% 为实色，100% 露出完整的窗后模糊。")) {
+            blurSlider($model.preferences.windowBlur).disabled(reduceTransparency)
+            Toggle(locale.ui("实时透底模糊"), isOn: Binding(get: { model.preferences.capture }, set: setCapture))
+                .toggleStyle(.switch)
+                .disabled(reduceTransparency)
             if reduceTransparency {
                 Text(locale.ui("macOS 已启用减少透明度，暂用实色。"))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Toggle(locale.ui("实时透底模糊"), isOn: Binding(get: { model.preferences.capture }, set: setCapture))
-                    .toggleStyle(.switch)
-                if model.preferences.capture && authorized {
-                    Text(locale.ui("全屏舞台暂停实时模糊；画面不保存、不上传。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(locale.ui("未启用时，两条滑杆调节系统模糊的混合量和窗体染色透明度。实时模糊需要屏幕录制权限。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if asked && !authorized {
-                        Button(locale.ui("打开屏幕录制设置")) {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
+                Text(locale.ui(model.preferences.capture && authorized
+                               ? "全屏舞台使用静态背景；实时模糊画面不保存、不上传。"
+                               : "默认使用系统窗后模糊。实时模糊需要屏幕录制权限；全屏舞台使用静态背景。"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if (model.preferences.capture || asked) && !authorized {
+                    Button(locale.ui("打开屏幕录制设置")) {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                            NSWorkspace.shared.open(url)
                         }
                     }
                 }
@@ -40,12 +37,20 @@ struct GlassControls: View {
         }
     }
 
-    private func slider(_ label: String, _ value: Binding<Double>) -> some View {
-        HStack(spacing: 12) {
-            Slider(value: value.quantized(in: 0...1, step: 0.01), in: 0...1) { Text(locale.ui(label)) }
-            Text(value.wrappedValue.formatted(.percent.locale(locale)))
-                .monospacedDigit().frame(width: 46, alignment: .trailing)
-                .accessibilityHidden(true)
+    private func blurSlider(_ value: Binding<Double>) -> some View {
+        let percent = Binding(get: { Int((value.wrappedValue * 100).rounded()) },
+                              set: { value.wrappedValue = Double($0) / 100 })
+        return HStack(spacing: 10) {
+            Slider(value: value, in: 0...1) { Text(locale.ui("窗体模糊")) }
+                .accessibilityValue(value.wrappedValue.formatted(.percent.locale(locale)))
+            HStack(spacing: 3) {
+                TextField(locale.ui("窗体模糊百分比"), value: percent, format: .number.locale(locale))
+                    .labelsHidden()
+                    .accessibilityLabel(locale.ui("窗体模糊百分比"))
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit().frame(width: 46)
+                Text("%").accessibilityHidden(true)
+            }
         }
     }
 

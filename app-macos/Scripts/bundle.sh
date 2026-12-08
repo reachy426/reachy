@@ -19,20 +19,19 @@ if [ -n "$DUP" ]; then
     exit 3
 fi
 
-swift build -c release
-BIN_DIR=$(# iCloud 冲突副本会让整个 target 重名而编译失败，进而一直跑旧二进制。
-DUP=$(find Sources Tests -name "* [0-9].*" 2>/dev/null | head -5)
-if [ -n "$DUP" ]; then
-    echo "发现同步冲突副本，请先删除（工程会编译失败）：" >&2
-    echo "$DUP" >&2
-    exit 3
-fi
-
-swift build -c release --show-bin-path)
+# Swift Build can record the deployment target as the SDK, enabling legacy focus rings.
+# https://github.com/swiftlang/swift-build/issues/1887
+swift build --build-system native -c release
+BIN_DIR=$(swift build --build-system native -c release --show-bin-path)
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp -X "$BIN_DIR/ReachyConsole" "$BUNDLE/Contents/MacOS/ReachyConsole"
 cp -RX "$BIN_DIR/ReachyConsole_ReachyConsole.bundle" "$BUNDLE/Contents/Resources/"
 cp -X "$ROOT/Resources/Info.plist" "$BUNDLE/Contents/Info.plist"
+mkdir "$BUNDLE/Contents/Helpers"
+TAP="$BUNDLE/Contents/Helpers/audio_tap"
+swiftc -O "$ROOT/../tools/audio_tap.swift" -o "$TAP" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$ROOT/Resources/AudioTap.plist"
+codesign --force --sign - --identifier console.reachy.mini.audio-tap "$TAP"
 mkdir "$STAGING/AppIcon.iconset"
 swift "$ROOT/Scripts/app-icon.swift" "$STAGING/AppIcon.iconset"
 iconutil -c icns "$STAGING/AppIcon.iconset" -o "$BUNDLE/Contents/Resources/AppIcon.icns"

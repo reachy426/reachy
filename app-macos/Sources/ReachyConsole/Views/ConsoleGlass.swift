@@ -5,30 +5,31 @@ struct ConsoleGlass: View {
     let reduceTransparency: Bool
     var fullScreen = false
     @Environment(\.stageAppearance) private var appearance
+    @State private var authorized = CGPreflightScreenCaptureAccess()
 
     var body: some View {
-        Group {
-            if reduceTransparency {
-                Color(hex: appearance.windowTint)
-            } else if fullScreen {
-                // 全屏的 behind-window 材质是 WindowServer 的大头：任何桌面重绘都要
-                // 重算整屏模糊。这里退化成两层静态渐变，肉眼几乎看不出差别。
-                ZStack {
-                    Color(hex: appearance.windowTint)
-                    LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.16)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                .opacity(1 - min(1, max(0, appearance.transparency)))
-            } else if appearance.capture && CGPreflightScreenCaptureAccess() {
-                WindowBackdrop(optics: GlassOptics(blur: appearance.blur, transparency: appearance.transparency,
-                    tint: appearance.windowTint, captureEnabled: true, reduceTransparency: false))
-            } else {
-                let mix = NativeGlassMix(blur: appearance.blur, transparency: appearance.transparency)
-                ZStack {
-                    if mix.material > 0 { NativeGlass(opacity: mix.material) }
-                    Color(hex: appearance.windowTint).opacity(mix.tint)
-                }
+        let optics = GlassOptics(amount: appearance.windowBlur, reduceTransparency: reduceTransparency)
+        ZStack {
+            switch optics.backdrop(fullScreen: fullScreen, live: appearance.capture, authorized: authorized) {
+            case .live: WindowBackdrop()
+            case .system: NativeGlass()
+            case .none: EmptyView()
             }
+            Color(hex: appearance.windowTint)
+                .overlay {
+                    if fullScreen && !reduceTransparency {
+                        LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.16)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                }
+                .compositingGroup()
+                .opacity(optics.paperOpacity)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            authorized = CGPreflightScreenCaptureAccess()
+        }
+        .onChange(of: appearance.capture) { _, enabled in
+            if enabled { authorized = CGPreflightScreenCaptureAccess() }
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

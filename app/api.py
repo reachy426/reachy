@@ -84,25 +84,23 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.patch("/api/settings", dependencies=guard)
     async def patch_settings(payload: Payload) -> dict[str, Any]:
-        values = payload.get("values") or {}
+        values = payload.get("values", {})
+        persist, restart = payload.get("persist", True), payload.get("restart", False)
         if not isinstance(values, dict):
             raise ApiError("values 必须是对象")
+        if not isinstance(persist, bool) or not isinstance(restart, bool):
+            raise ApiError("persist 和 restart 必须是布尔值")
         try:
-            result = catalog.apply_values(values)
+            result = catalog.apply_values(values, store=patch if persist else None,
+                                          prepare_restart=runtime.prepare_settings_restart if restart else None)
         except catalog.CatalogError as exc:
             raise ApiError(str(exc)) from exc
-        if payload.get("persist", True):
-            result["written"] = patch({k: v for k, v in values.items()
-                                      if k not in catalog.SECRET_ENVS})
-        session = runtime.session
-        if session is not None and "REACHY_OUTPUT_VOLUME" in values:
-            session.update_output_volume()
+        except OSError as exc:
+            raise ApiError("无法写入或读取设置文件", "settings_write", 500) from exc
+        if runtime.session is not None and "REACHY_OUTPUT_VOLUME" in result["applied"]:
+            runtime.session.update_output_volume()
         if runtime.agents is not None and not runtime.agents.enabled():
             await runtime.agents.cancel()
-        if payload.get("restart") and result["needsRestart"] and session is not None and session.active:
-            await runtime.start_session(session.mode or "voice", session.snapshot()["fx"] or "none",
-                                        tuple(result["needsRestart"]))
-            result["restarted"] = True
         return result
 
     @app.get("/api/catalog/library", dependencies=guard)

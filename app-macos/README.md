@@ -7,22 +7,24 @@
 ## 快速开始
 
 ```bash
-# 1. 无硬件体验：打开右下角设置 → 设备概览 → 播放本机演示，可选「显示我的转录」
-cd app-macos && swift run ReachyConsole --demo
+# 1. 无硬件体验：打开右上角设置 → 设备概览 → 播放本机演示，可选「显示我的转录」
+cd app-macos && swift run --build-system native ReachyConsole --demo
 # 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
 # 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
 
 # 2. 打包成本机 App（ad-hoc 签名；仅首次或更新代码后需要）
-cd app-macos && sh Scripts/bundle.sh
+cd app-macos && REACHY_CONSOLE_OUT=/Applications sh Scripts/bundle.sh
 
 # 固定启动方式（任意目录可运行）：
-open "$HOME/Library/Application Support/Reachy Console/Build/ReachyConsole.app"
+open /Applications/ReachyConsole.app
 # 想改用无硬件演示，先 ⌘Q 退出当前实例，再运行：
-open "$HOME/Library/Application Support/Reachy Console/Build/ReachyConsole.app" --args --demo
+open /Applications/ReachyConsole.app --args --demo
 
 # 3. 后端契约冒烟（CI 用，无需硬件）
 python scripts/gui_smoke.py
 ```
+
+开发启动和打包统一使用 SwiftPM 的 `native` 后端，避免 [Swift Build 的 SDK 版本记录问题](https://github.com/swiftlang/swift-build/issues/1887)让 macOS 回退到会绘制默认焦点圈的旧版控件。
 
 App 启动后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json --watch-stdin`，
 cwd 为仓库根目录。默认解释器 `~/reachy-mini-cli/.venv/bin/python`，可在「设置」里改成任何
@@ -53,21 +55,22 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 ## 面板
 
-**对话舞台**默认打开。右上角切换置顶，右下角打开设置。需要启动即进全屏时，可加 `--fullscreen`。
-启动时光带播放一次并收成圆环。说话时柔光在圆环内外随机漂移、聚散，不沿圆周轨道转；用户为青蓝，小瑞为暖琥珀。
+**对话舞台**默认打开。右上角打开设置。需要启动即进全屏时，可加 `--fullscreen`。
+启动时光带播放一次并收成圆环。说话时的底光在「外观 → 光晕样式」选择：烟雾、经典光晕、游戏特效、自制矢量、极光薄纱、水波焦散、浮游星尘、镜头漏光、地形光纹。随机光晕在进入倾听或播报时选一种，不连续重复；烟雾、游戏特效和自制矢量还各有多张素材。用户默认青蓝、小瑞默认暖琥珀，可独立换色。窗口与全屏的舞台时钟都最多请求 60 Hz。
 「减少动态效果」跳过开场，并固定光晕位置、轮廓和亮度。
-窗口模式下，关闭「实时透底模糊」时，滑杆控制 macOS 原生材质混合与染色透明度；开启且授权屏幕录制后切换为 ScreenCaptureKit 模糊。全屏舞台改用静态底色，仍遵循透明度；100% 不着色、不模糊（系统「减少透明度」优先）。
+窗口模式下，「窗体模糊」用同一条 0–100% 滑杆（也可输入数字）控制底色与窗后模糊的比例：0% 实色，100% 完全露出窗后模糊。默认使用 macOS 原生材质，开启「实时透底模糊」并授权后切换为 ScreenCaptureKit。全屏舞台仍使用静态背景，不启动窗后模糊。
 启用「实时透底模糊」需要 macOS 屏幕录制权限；窗后画面只在本机内存处理，不保存、不上传。未授权时用系统模糊，「减少透明度」改用不透明背景。按钮的原生 Liquid Glass 不受影响。
 「设备概览 → 对话舞台」提供「显示我的转录」和「底部氛围光」。转录默认关闭；开启后最近一句按长度显示 2.5～6 秒，下一句开始时清除。
 小瑞字幕从 PCM 开始输出时出现，播完淡出，插话、停止或断线立即清除；历史仍在声音和设备概览。
 转录可见时，底光从整个下缘向上渐隐。「减少动态效果」保留静态底光并取消字幕位移。
 界面使用 macOS 系统字体；简体中文由系统回退到苹方，无需安装字体。
 设置区用留白分组；分类和预设的选中态为玻璃胶囊（旧系统或「减少透明度」时为实色胶囊）。
-「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。31 款舞台图形随音量、音高和重音变化，支持预览、0.25～2.5 倍速、随声音／自由呼吸／随机形变。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
+「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。31 款舞台图形随音量、音高和重音变化；讲话节奏越密，图形运动越快。图形在两侧随机转向、漂移，支持预览、0.25～2.5 倍基础速度和「随声音／自由呼吸／随机形变」三种模式。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
 
-右上角图钉或 `⌥⌘T` 切换当前窗口置顶，不跨空间，也不在重启后保留。右下角或 `⌘,` 打开设置。开启自动隐藏后，移入对应角落即显示，移出 700 ms 后隐藏；全屏交通灯由 macOS 管理。「我的转录」可分开给中文和英文选字体；不改变机器人字幕。
+「窗口 → 窗口置顶」或 `⌥⌘T` 切换当前窗口置顶，不跨空间，也不在重启后保留。右上角或 `⌘,` 打开设置；「快捷键」可查看默认值、更改快捷键和恢复默认。开启自动隐藏后，移入对应角落即显示，移出 700 ms 后隐藏；全屏交通灯由 macOS 管理。「外观」里的「我的转录」和「小瑞字幕」分别设置中英文字体和字号（8～40 pt），支持搜索 macOS 已安装并启用的字体，即时预览。字体不可用时回退到系统字体。
 
 新图形参考 [《2001》狭缝扫描](https://airandspace.si.edu/stories/editorial/making-2001s-star-gate-sequence)、[《遗落战境》光台](https://gmunk.com/OBLIVION-GFX/Print)、[《星际穿越》仪表](https://www.chriskieffer.com/work/interstellar)、[《火星救援》](https://territorystudio.com/project/the-martian/)、[《星际探索》](https://territorystudio.com/project/adastra/)、[《普罗米修斯》](https://territorystudio.com/project/prometheus/)、[《机械姬》](https://territorystudio.com/project/ex_machina/)、[《月球》](https://ilikeinterfaces.com/2015/04/07/ui-review-moon/)及《千钧一发》。另有 Nothing OS × Apple 点阵焦点和《超时空要塞》启发的赛璐珞座舱；不包含片中素材或品牌标志。
+「音乐」使用 Process Tap 时，首次从本机 Spotify 或音乐 App 抓音由 macOS 请求系统音频录制权限（与麦克风权限不同）。若此前拒绝，使用「打开系统音频录制权限」允许控制台，再退出并重开。Tap 连续收到 4 秒静音时显示未收到有效音频，不把抓音进程启动当成 PCM 已就绪。
 「监控」打开时读取 Mac CPU 与估算内存、后端 CPU 与峰值常驻内存，分列本地 HTTP 往返和最近一次从语音检测结束到首段 PCM 输出的延迟。缺少样本显示 `—`。
 「高级设置 → 版本与兼容性」只读显示 daemon 与后端依赖。稳定版查询必须手动触发；符合版本范围不代表通过兼容测试，不会自动更新。Lite daemon 不提供电机固件版本。
 
@@ -80,7 +83,7 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 ```bash
 python scripts/check_file_size.py        # app/ 与 app-macos/ 单文件 ≤200 行
-swift test                               # 协议解码、事件归约、舞台渲染
+swift test --build-system native         # 协议解码、事件归约、舞台渲染
 python -m pytest tests/test_catalog.py tests/test_settings_store.py \
   tests/test_events.py tests/test_bridge_contract.py tests/test_session_lifecycle.py \
   tests/test_labs.py tests/test_bridge_fixtures.py -q

@@ -1,16 +1,9 @@
 import AppKit
 import SwiftUI
 
-nonisolated enum HanTypeface: String, Codable, CaseIterable, Identifiable {
+nonisolated enum HanTypeface: String, Codable {
     case system, hiragino, song
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .system: "跟随系统"
-        case .hiragino: "冬青黑体"
-        case .song: "华文宋体"
-        }
-    }
+
     var postScriptName: String? {
         switch self {
         case .system: nil
@@ -20,17 +13,9 @@ nonisolated enum HanTypeface: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-nonisolated enum LatinTypeface: String, Codable, CaseIterable, Identifiable {
+nonisolated enum LatinTypeface: String, Codable {
     case system, avenir, georgia, menlo
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .system: "跟随系统"
-        case .avenir: "Avenir Next"
-        case .georgia: "Georgia"
-        case .menlo: "Menlo"
-        }
-    }
+
     var postScriptName: String? {
         switch self {
         case .system: nil
@@ -41,37 +26,61 @@ nonisolated enum LatinTypeface: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct TranscriptTypeface: View {
-    let text: String
-    @Environment(\.stageAppearance) private var appearance
-    @ScaledMetric(relativeTo: .caption2) private var size = 10.5
+struct DialogueTypeface: View {
+    enum Speaker { case user, robot, musicTitle, musicLyric }
 
-    var body: some View {
-        if appearance.hanTypeface == .system && appearance.latinTypeface == .system {
-            Text(text).consoleFont(10.5)
-        } else {
-            Text(styled(text))
+    let text: String
+    let speaker: Speaker
+    @Environment(\.stageAppearance) private var appearance
+    @ScaledMetric private var scale: CGFloat
+
+    init(text: String, speaker: Speaker) {
+        self.text = text
+        self.speaker = speaker
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: speaker == .robot || speaker == .musicLyric ? .title : .body)
+    }
+
+    private var style: (fonts: DialogueFonts, size: Double) {
+        switch speaker {
+        case .user: (appearance.transcriptTypefaces, appearance.transcriptSize)
+        case .robot: (appearance.replyTypefaces, appearance.replySize)
+        case .musicTitle: (appearance.musicTitle.fonts, appearance.musicTitle.size)
+        case .musicLyric: (appearance.musicLyric.fonts, appearance.musicLyric.size)
         }
     }
 
-    private func styled(_ text: String) -> AttributedString {
-        let han = font(appearance.hanTypeface.postScriptName)
-        let latin = font(appearance.latinTypeface.postScriptName)
+    private var size: CGFloat { scale * style.size }
+
+    var body: some View {
+        let typefaces = style.fonts
+        let han = font(typefaces.han)
+        let latin = font(typefaces.latin)
+        return Group {
+            if han == nil && latin == nil {
+                Text(text)
+            } else {
+                Text(styled(han: han, latin: latin))
+            }
+        }
+        .font(.system(size: size, weight: speaker == .user ? .regular : .medium))
+    }
+
+    private func styled(han: Font?, latin: Font?) -> AttributedString {
         var result = AttributedString()
         for (segment, script) in Self.runs(text) {
             var part = AttributedString(segment)
             part.font = switch script {
             case .han: han
             case .latin: latin
-            case .system: .system(size: size)
+            case .system: nil
             }
             result.append(part)
         }
         return result
     }
 
-    private func font(_ name: String?) -> Font {
-        guard let name, NSFont(name: name, size: size) != nil else { return .system(size: size) }
+    private func font(_ name: String?) -> Font? {
+        guard let name, NSFont(name: name, size: size) != nil else { return nil }
         return .custom(name, fixedSize: size)
     }
 

@@ -15,13 +15,13 @@ extension EnvironmentValues {
 struct StageFrameDriver: NSViewRepresentable {
     let clock: StageFrameClock
     let active: Bool
-    let maxRefresh: Bool
+    let fullScreen: Bool
 
     func makeNSView(context: Context) -> Driver { Driver() }
     func updateNSView(_ view: Driver, context: Context) {
         view.clock = clock
         view.active = active
-        view.maxRefresh = maxRefresh
+        view.fullScreen = fullScreen
         view.updateLink()
     }
     static func dismantleNSView(_ view: Driver, coordinator: ()) { view.stop() }
@@ -29,7 +29,7 @@ struct StageFrameDriver: NSViewRepresentable {
     final class Driver: NSView {
         weak var clock: StageFrameClock?
         var active = false
-        var maxRefresh = false
+        var fullScreen = false
         private var link: CADisplayLink?
         private var lastRateRequest = ""
 
@@ -56,10 +56,10 @@ struct StageFrameDriver: NSViewRepresentable {
                 return
             }
             let maximum = Float(screen.maximumFramesPerSecond)
-            let range = Self.frameRate(maximum: maximum, fullScreen: maxRefresh)
+            let range = Self.frameRate(maximum: maximum)
             let preferred = range.preferred ?? range.maximum
             let target = preferred > 0 ? "\(Int(preferred))Hz" : "system"
-            let request = "requested=\(target) fullScreen=\(maxRefresh)"
+            let request = "requested=\(target) fullScreen=\(fullScreen)"
             if request != lastRateRequest {
                 lastRateRequest = request
                 UserDefaults.standard.set(request, forKey: "lastStageRate")
@@ -83,13 +83,11 @@ struct StageFrameDriver: NSViewRepresentable {
 }
 
 extension StageFrameDriver.Driver {
-    /// Requests the panel maximum in fullscreen and caps the windowed request at 60 Hz.
-    nonisolated static func frameRate(maximum: Float,
-                                     fullScreen: Bool) -> CAFrameRateRange {
+    /// Fullscreen increases render area, not the stage's frame budget.
+    nonisolated static func frameRate(maximum: Float) -> CAFrameRateRange {
         guard maximum >= 30 else { return CAFrameRateRange.default }
-        let preferred = fullScreen ? maximum : min(60, maximum)
-        let floor = fullScreen ? min(60, preferred) : min(30, preferred)
-        return CAFrameRateRange(minimum: floor, maximum: preferred, preferred: preferred)
+        let preferred = min(60, maximum)
+        return CAFrameRateRange(minimum: 30, maximum: preferred, preferred: preferred)
     }
 }
 

@@ -9,10 +9,9 @@ struct StageCustomizationTests {
     @Test func cornerZonesAreSeparateAndMatchButtonPlacement() {
         let window = CGRect(x: 0, y: 0, width: 880, height: 640)
         #expect(StageCorner.lights.zone(in: window).contains(CGPoint(x: 28, y: 621)))
-        #expect(StageCorner.pin.zone(in: window).contains(CGPoint(x: 846, y: 606)))
-        #expect(StageCorner.settings.zone(in: window).contains(CGPoint(x: 846, y: 34)))
-        #expect(!StageCorner.pin.zone(in: window).intersects(StageCorner.settings.zone(in: window)))
-        #expect(!StageCorner.settings.zone(in: window).contains(CGPoint(x: 440, y: 34)))
+        #expect(StageCorner.settings.zone(in: window).contains(CGPoint(x: 846, y: 614)))
+        #expect(!StageCorner.lights.zone(in: window).intersects(StageCorner.settings.zone(in: window)))
+        #expect(!StageCorner.settings.zone(in: window).contains(CGPoint(x: 846, y: 34)))
     }
 
     @Test @MainActor func leavingDelaysHideAndReturningCancelsIt() async throws {
@@ -20,14 +19,14 @@ struct StageCustomizationTests {
         let hover = WindowControlHover.ZoneView()
         hover.delay = .milliseconds(30)
         hover.update(.lights, inside: true)
-        hover.update(.pin, inside: true)
+        hover.update(.settings, inside: true)
         let start = ContinuousClock.now
         let lights = try #require(hover.update(.lights, inside: false))
-        let pin = try #require(hover.update(.pin, inside: false))
-        #expect(hover.visible == [.lights, .pin])
+        let settings = try #require(hover.update(.settings, inside: false))
+        #expect(hover.visible == [.lights, .settings])
         hover.update(.lights, inside: true)
         await lights.value
-        await pin.value
+        await settings.value
         #expect(ContinuousClock.now - start >= hover.delay)
         #expect(hover.visible == [.lights])
         hover.stop()
@@ -35,10 +34,60 @@ struct StageCustomizationTests {
     }
 
     @Test func mixedTypefacesPreserveGraphemesAndPunctuation() {
-        let runs = TranscriptTypeface.runs("你：Test café 12，𠮷👩🏽‍💻")
+        let runs = DialogueTypeface.runs("你：Test café 12，𠮷👩🏽‍💻")
         #expect(runs.map(\.0) == ["你：", "Test café 12", "，𠮷", "👩🏽‍💻"])
         #expect(runs.map(\.1) == [.han, .latin, .han, .system])
-        #expect(ConsolePreferences().hanTypeface == .system && ConsolePreferences().latinTypeface == .system)
+    }
+
+    @Test func legacyFontsStillLoadAndCanBeResetIndependently() throws {
+        let old = ConsolePreferences(transcriptHanTypeface: .song, transcriptLatinTypeface: .menlo)
+        var upgraded = try JSONDecoder().decode(ConsolePreferences.self, from: JSONEncoder().encode(old))
+        #expect(upgraded.transcriptTypefaces == .init(han: "STSong", latin: "Menlo-Regular"))
+        #expect(upgraded.replyTypefaces == .init())
+        #expect(upgraded.transcriptSize == 10.5 && upgraded.replySize == 20.3)
+        upgraded.replyTypefaces.latin = "Georgia"
+        upgraded.transcriptSize = 15.5
+        upgraded.replySize = 29
+        upgraded.transcriptTypefaces.han = nil
+        let reloaded = try JSONDecoder().decode(ConsolePreferences.self, from: JSONEncoder().encode(upgraded))
+        #expect(reloaded.transcriptTypefaces == .init(latin: "Menlo-Regular", size: 15.5))
+        #expect(reloaded.replyTypefaces == .init(latin: "Georgia", size: 29))
+    }
+
+    @Test @MainActor func installedFontsAreSearchableByDisplayAndPostScriptName() throws {
+        let faces = InstalledFontPicker.Face.installed()
+        let menlo = try #require(faces.first { $0.id == "Menlo-Regular" })
+        #expect(menlo.matches(menlo.name))
+        #expect(menlo.matches("menlo-regular"))
+        #expect(!menlo.matches("reachy-no-such-font"))
+        #expect(Set(faces.map(\.id)) == Set(NSFontManager.shared.availableFonts))
+    }
+
+    @Test @MainActor func eachSpeakerUsesItsOwnFontAndFallsBackWhenMissing() throws {
+        func render(_ speaker: DialogueTypeface.Speaker, _ preferences: ConsolePreferences) throws -> Data {
+            let view = DialogueTypeface(text: "Hello, Reachy!", speaker: speaker)
+                .frame(width: 240, height: 60).environment(\.stageAppearance, preferences)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        var preferences = ConsolePreferences()
+        let userDefault = try render(.user, preferences)
+        let robotDefault = try render(.robot, preferences)
+        preferences.transcriptTypefaces.latin = "Menlo-Regular"
+        #expect(try render(.user, preferences) != userDefault)
+        #expect(try render(.robot, preferences) == robotDefault)
+        preferences.replyTypefaces.latin = "Georgia"
+        #expect(try render(.robot, preferences) != robotDefault)
+        preferences.replyTypefaces.latin = "Reachy-No-Such-Font"
+        #expect(try render(.robot, preferences) == robotDefault)
+        let userCustom = try render(.user, preferences)
+        preferences.transcriptSize = 18
+        #expect(try render(.user, preferences) != userCustom)
+        #expect(try render(.robot, preferences) == robotDefault)
+        let userLarger = try render(.user, preferences)
+        preferences.replySize = 29
+        #expect(try render(.robot, preferences) != robotDefault)
+        #expect(try render(.user, preferences) == userLarger)
     }
 
     @Test(arguments: ConsolePreferences.Mark.allCases) @MainActor

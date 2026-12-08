@@ -138,6 +138,10 @@ class StdoutTee:
             self._bus.emit("transcript", role="user", text=match.group(1))
         elif match := _GROOVE.match(text):
             self._bus.emit("music", event="status", preset=match.group(1), line=text)
+        elif text.startswith("[TAP] state="):
+            status = text.removeprefix("[TAP] state=")
+            if status in {"requesting", "streaming", "silent", "unavailable"}:
+                self._bus.emit("music", event="tap", status=status)
 
 
 class TeeQueue(asyncio.Queue):

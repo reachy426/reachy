@@ -40,6 +40,10 @@ def output_volume() -> float:
     return min(100, max(0, _int("REACHY_OUTPUT_VOLUME", 100))) / 100
 
 
+def motion_mixer_hz() -> float:
+    return min(60.0, max(20.0, _float("MIXER_HZ", 50.0)))
+
+
 def _int(key: str, default: int) -> int:
     try:
         return int(_env(key, str(default)))
@@ -73,6 +77,11 @@ def _choice(key: str, default: str, allowed: set[str]) -> str:
     return val if val in allowed else default
 
 
+TTS_SPEAKERS = {name.lower(): name for name in (
+    "Serena", "Vivian", "Ono_Anna", "Sohee", "Uncle_Fu", "Dylan", "Eric", "Ryan", "Aiden",
+)}
+
+
 def _tts_model_dir() -> str:
     label = "1.7B" if _env("TTS_MODEL_SIZE", "0.6b").strip().lower() == "1.7b" else "0.6B"
     return os.path.expanduser(f"~/reachy-mini-cli/models/Qwen3-TTS-12Hz-{label}-CustomVoice-8bit")
@@ -89,6 +98,7 @@ class Settings:
     tts_model_size: str = _choice("TTS_MODEL_SIZE", "0.6b", {"0.6b", "1.7b"})
     tts_model_dir: str = tts_model_path()
     tts_voice_mode: str = _choice("TTS_VOICE_MODE", "preset", {"preset", "clone"})
+    tts_speaker: str = TTS_SPEAKERS.get(_env("TTS_SPEAKER", "").strip().lower(), "Serena")
     tts_ref_audio: str = _env("TTS_REF_AUDIO", "")
     tts_ref_text: str = _env("TTS_REF_TEXT", "")
     tts_mixed_language: str = {"chinese": "Chinese", "auto": "Auto"}.get(
@@ -96,7 +106,7 @@ class Settings:
     affect_doze_after: float = max(1.0, _float("AFFECT_DOZE_AFTER", 900.0))
     affect_valence_tau: float = max(1.0, _float("AFFECT_VALENCE_TAU", 90.0))
     affect_arousal_tau: float = max(1.0, _float("AFFECT_AROUSAL_TAU", 120.0))
-    mixer_hz: float = min(60.0, max(20.0, _float("MIXER_HZ", 50.0)))
+    mixer_hz: float = motion_mixer_hz()
     tts_zh_temperature: float = _float("TTS_ZH_TEMPERATURE", 0.55)
     tts_en_temperature: float = _float("TTS_EN_TEMPERATURE", 0.5)
     tts_top_p: float = _float("TTS_TOP_P", 0.85)

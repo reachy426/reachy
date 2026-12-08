@@ -23,19 +23,19 @@ struct ReachyConsoleApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
         .commands {
-            ConsoleSettingsCommand(locale: locale)
+            ConsoleSettingsCommand(locale: locale, shortcuts: model.shortcuts)
             CommandGroup(replacing: .appTermination) {
-                Button(locale.ui("退出 Reachy 控制台")) { NSApplication.shared.terminate(nil) }
-                    .keyboardShortcut("q")
+                Button(locale.ui(ConsoleShortcut.quit.rawValue)) { NSApplication.shared.terminate(nil) }
+                    .keyboardShortcut(model.shortcuts[.quit].keyboardShortcut)
             }
             CommandMenu(locale.ui("机器人")) {
-                Button(locale.ui("开始互动")) { Task { await model.startSession() } }
-                    .keyboardShortcut("r", modifiers: [.command])
-                Button(locale.ui("停止并归位")) { Task { await model.stopSession() } }
-                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button(locale.ui(ConsoleShortcut.start.rawValue)) { Task { await model.startSession() } }
+                    .keyboardShortcut(model.shortcuts[.start].keyboardShortcut)
+                Button(locale.ui(ConsoleShortcut.stop.rawValue)) { Task { await model.stopSession() } }
+                    .keyboardShortcut(model.shortcuts[.stop].keyboardShortcut)
                 Divider()
-                Button(locale.ui("急停并归位")) { Task { await model.panic() } }
-                    .keyboardShortcut(".", modifiers: [.command])
+                Button(locale.ui(ConsoleShortcut.panic.rawValue)) { Task { await model.panic() } }
+                    .keyboardShortcut(model.shortcuts[.panic].keyboardShortcut)
             }
         }
     }
@@ -43,18 +43,19 @@ struct ReachyConsoleApp: App {
 
 private struct ConsoleSettingsCommand: Commands {
     let locale: Locale
+    let shortcuts: ConsoleShortcuts
     @FocusedValue(\.consoleSettings) private var showSettings
     @FocusedValue(\.consolePinned) private var pinned
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button(locale.ui("设置…")) { showSettings?.wrappedValue.toggle() }
-                .keyboardShortcut(",", modifiers: .command)
+                .keyboardShortcut(shortcuts[.settings].keyboardShortcut)
                 .disabled(showSettings == nil)
         }
         CommandGroup(after: .windowArrangement) {
-            Toggle(locale.ui("窗口置顶"), isOn: pinned ?? .constant(false))
-                .keyboardShortcut("t", modifiers: [.command, .option])
+            Toggle(locale.ui(ConsoleShortcut.pin.rawValue), isOn: pinned ?? .constant(false))
+                .keyboardShortcut(shortcuts[.pin].keyboardShortcut)
                 .disabled(pinned == nil)
         }
     }

@@ -52,9 +52,16 @@ class ValidateTest(unittest.TestCase):
 
     def test_apply_marks_restart_and_skips_secrets(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
-            result = catalog.apply_values({"STT_ENGINE": "whisper", "DEEPSEEK_API_KEY": "sk-x"})
+            result = catalog.apply_values({"STT_INITIAL_PROMPT": "synthetic", "DEEPSEEK_API_KEY": "sk-x"})
         self.assertIn("stt", result["needsRestart"])
+        self.assertEqual(BY_ENV["STT_ENGINE"]["restart"], "process")
         self.assertNotIn("DEEPSEEK_API_KEY", [row["key"] for row in result["diff"]])
+
+    def test_rejects_invalid_numbers_and_multiline_values(self) -> None:
+        for values in ({"VISION_EMA": "nan"}, {"VISION_FPS": "4.5"},
+                       {"LLM_MODEL": "synthetic\nMIXER_HZ=20"}, {"LLM_MODEL": 123}):
+            with self.subTest(values=values), self.assertRaises(catalog.CatalogError):
+                catalog.validate(values)
 
     def test_catalog_rows_carry_values(self) -> None:
         rows = catalog.settings_catalog()["items"]

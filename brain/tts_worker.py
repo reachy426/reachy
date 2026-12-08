@@ -52,7 +52,7 @@ def _worker_main() -> None:
             cancelled.add(req["turn_id"]) if req["type"] == "cancel" else inbox.put((req["type"], req))
     threading.Thread(target=_reader, daemon=True).start()
     _send_line({"type": "ready", "model": _MODEL_DIR, "voice": config.tts_voice_mode,
-                "size": config.tts_model_size})
+                "size": config.tts_model_size, "speaker": config.tts_speaker if ref is None else None})
     def handle(kind, req) -> bool:
         if kind == "shutdown":
             return False

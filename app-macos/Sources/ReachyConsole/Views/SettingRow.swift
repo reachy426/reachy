@@ -111,9 +111,10 @@ struct SettingsSection: View {
     @Environment(\.locale) private var locale
     let groups: [String]
     @Binding var draft: [String: String?]
+    var excluding: Set<String> = []
 
     var body: some View {
-        let items = (modelSettings ?? []).filter { groups.contains($0.group) }
+        let items = (modelSettings ?? []).filter { groups.contains($0.group) && !excluding.contains($0.env) }
         ForEach(orderedGroups(items), id: \.self) { group in
             Card(title: groupTitle(group)) {
                 VStack(spacing: 4) {

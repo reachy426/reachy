@@ -31,6 +31,40 @@ struct DialogueStageTests {
         #expect(stage.transcript(at: start) == nil && stage.heardAt == nil)
     }
 
+    @Test @MainActor func microphoneAccentsDriveCadenceIndependentlyOfLoudness() {
+        let model = AppModel()
+        var sequence = 0
+        func send(_ phase: String, at seconds: Double, level: Double = 0, accent: Double = 0) {
+            sequence += 1
+            model.apply(.init(seq: sequence, t: 100 + seconds, type: "dialogue", data: [
+                "phase": .string(phase), "level": .number(level), "accent": .number(accent),
+            ]))
+        }
+        send("listening", at: 0)
+        send("input", at: 0.1, level: 0.12, accent: 0.8)
+        send("input", at: 0.25, level: 0.12, accent: 0.8)
+        #expect(model.dialogue.cadence == 0) // A held accent is not a second beat.
+        send("input", at: 0.35, level: 0.12)
+        send("input", at: 0.55, level: 0.12, accent: 0.8)
+        let slow = model.dialogue.cadence
+        let level = model.dialogue.level
+        send("input", at: 0.63, level: 0.12)
+        send("input", at: 0.73, level: 0.12, accent: 0.8)
+        let fast = model.dialogue.cadence
+        #expect(fast > slow + 0.3 && model.dialogue.level == level)
+        send("input", at: 1.20)
+        #expect(model.dialogue.cadence > 0 && model.dialogue.cadence < fast)
+        send("input", at: 1.41)
+        #expect(model.dialogue.cadence == 0)
+        send("input", at: 1.51, level: 0.12, accent: 0.8)
+        send("input", at: 1.59, level: 0.12)
+        send("input", at: 1.69, level: 0.12, accent: 0.8)
+        #expect(model.dialogue.cadence > 0.3)
+        send("recognizing", at: 1.75)
+        send("input", at: 1.89, level: 0.12, accent: 0.8)
+        #expect(model.dialogue.cadence == 0 && model.dialogue.level == 0)
+    }
+
     @Test @MainActor func oldAndReplayedCaptionsCannotReopenStage() {
         let model = AppModel()
         let cue: [String: JSONValue] = ["phase": .string("caption"), "text": .string("你好")]

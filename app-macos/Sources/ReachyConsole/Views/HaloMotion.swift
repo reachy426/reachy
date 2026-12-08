@@ -25,7 +25,7 @@ nonisolated struct HaloMotion {
         }
     }
 
-    func frame(at seconds: TimeInterval) -> HaloFlowFrame {
+    func frame(at seconds: TimeInterval, classic: Bool = false) -> HaloFlowFrame {
         let sample = (max(0, seconds) / Self.step).truncatingRemainder(dividingBy: Double(Self.count - 16))
         let index = Int(sample)
         let fraction = sample - Double(index)
@@ -41,30 +41,37 @@ nonisolated struct HaloMotion {
             let smooth = fade * fade * (3 - 2 * fade)
             return segment(index + Self.count - 16) * (1 - smooth) + segment(index) * smooth
         }
-        let clouds = (0..<3).map { i in
-            HaloFlowFrame.Cloud(x: value(i * 3) * 1.22, y: value(i * 3 + 1) * 1.22,
-                                spread: 0.96 + 0.24 * value(i * 3 + 2),
-                                opacity: 0.21 + 0.11 * value(i * 3 + 2))
-        }
-        return HaloFlowFrame(clouds: clouds, spread: 1.62 + 0.16 * value(9),
-                             tint: value(10), brightness: 0.72 + 0.22 * value(11))
+        let drift: HaloFlowFrame.Classic? = classic ? .init(clouds: (0..<3).map { i in
+            let spread = value(i * 3 + 2)
+            return .init(x: 1.22 * value(i * 3), y: 1.22 * value(i * 3 + 1),
+                         extent: 0.96 + 0.24 * spread, opacity: 0.21 + 0.11 * spread)
+        }, extent: 1.62 + 0.16 * value(9), tint: value(10), brightness: 0.72 + 0.22 * value(11)) : nil
+        return HaloFlowFrame(x: 0.42 * value(0), y: 0.30 * value(1),
+                             width: 5.40 + 0.49 * value(2), height: 4.78 + 0.34 * value(3),
+                             tilt: 14 * value(4), brightness: 0.73 + 0.20 * value(5), classic: drift)
     }
 }
 
 nonisolated struct HaloFlowFrame {
-    struct Cloud {
-        let x: Double
-        let y: Double
-        let spread: Double
-        let opacity: Double
-
-        func center(around origin: CGPoint, radius: CGFloat) -> CGPoint {
-            CGPoint(x: origin.x + x * radius, y: origin.y + y * radius)
+    struct Classic {
+        struct Cloud {
+            let x: Double
+            let y: Double
+            let extent: Double
+            let opacity: Double
         }
+
+        let clouds: [Cloud]
+        let extent: Double
+        let tint: Double
+        let brightness: Double
     }
 
-    let clouds: [Cloud]
-    let spread: Double
-    let tint: Double
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let tilt: Double
     let brightness: Double
+    let classic: Classic?
 }

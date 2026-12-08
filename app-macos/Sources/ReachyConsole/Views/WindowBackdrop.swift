@@ -2,20 +2,16 @@ import AppKit
 import SwiftUI
 
 struct WindowBackdrop: NSViewRepresentable {
-    let optics: GlassOptics
-
     func makeNSView(context: Context) -> BackdropSurface { BackdropSurface() }
-    func updateNSView(_ view: BackdropSurface, context: Context) { view.configure(optics) }
+    func updateNSView(_ view: BackdropSurface, context: Context) {}
     static func dismantleNSView(_ view: BackdropSurface, coordinator: ()) { view.stop() }
 }
 
 final class BackdropSurface: NSView {
-    private let fallback = NSVisualEffectView()
+    private let fallback = NativeGlass.Material(frame: .zero)
     private let imageSurface = NSView()
     private let capture = GlassCapture()
     private var tiles: [CGDirectDisplayID: CALayer] = [:]
-    private var optics: GlassOptics?
-    private var mode = GlassOptics.Mode.clear
     private var task: Task<Void, Never>?
     private var generation = 0
 
@@ -23,11 +19,6 @@ final class BackdropSurface: NSView {
         super.init(frame: frame)
         wantsLayer = true
         fallback.autoresizingMask = [.width, .height]
-        fallback.blendingMode = .behindWindow
-        fallback.material = .hudWindow
-        fallback.state = .active
-        fallback.appearance = NSAppearance(named: .darkAqua)
-        fallback.isHidden = true
         imageSurface.wantsLayer = true
         addSubview(fallback)
         addSubview(imageSurface)
@@ -57,23 +48,6 @@ final class BackdropSurface: NSView {
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
             center.addObserver(self, selector: #selector(windowGeometryChanged), name: name, object: window)
         }
-        if let optics { configure(optics) }
-    }
-
-    func configure(_ optics: GlassOptics) {
-        self.optics = optics
-        let next = optics.mode(authorized: optics.captureEnabled && CGPreflightScreenCaptureAccess())
-        if next != mode { stop(); mode = next }
-        let rgb = optics.channels
-        let tinted = NSColor(srgbRed: rgb.x, green: rgb.y, blue: rgb.z, alpha: optics.tintAmount)
-        switch mode {
-        case .solid, .tinted: layer?.backgroundColor = tinted.cgColor
-        default: layer?.backgroundColor = nil
-        }
-        switch mode {
-        case .system, .capture: fallback.isHidden = !tiles.isEmpty
-        default: fallback.isHidden = true
-        }
         startIfVisible()
     }
 
@@ -82,6 +56,7 @@ final class BackdropSurface: NSView {
         task?.cancel()
         task = nil
         discardTiles()
+        fallback.isHidden = false
     }
 
     private func discardTiles() {
@@ -90,12 +65,12 @@ final class BackdropSurface: NSView {
     }
 
     @objc private func windowVisibilityChanged() {
-        if let optics { configure(optics) }
-        if !visible { stop() }
+        if visible { startIfVisible() }
+        else { stop() }
     }
 
     @objc private func windowGeometryChanged() {
-        if mode == .capture && !tiles.isEmpty {
+        if !tiles.isEmpty {
             discardTiles()
             fallback.isHidden = false
         }
@@ -107,7 +82,7 @@ final class BackdropSurface: NSView {
     }
 
     private func startIfVisible() {
-        guard visible, mode == .capture, task == nil else { return }
+        guard visible, task == nil else { return }
         let attempt = generation
         task = Task { [weak self] in
             // One in-flight frame, no capture queue; pause immediately when obscured.
@@ -119,12 +94,12 @@ final class BackdropSurface: NSView {
     }
 
     private func sample(generation attempt: Int) async -> Duration {
-        guard visible, mode == .capture, let settings = optics else { return .milliseconds(180) }
+        guard visible else { return .milliseconds(180) }
         let targets = regions()
         guard !targets.isEmpty else { return .milliseconds(180) }
         do {
             var frames: [CGImage] = []
-            for region in targets { frames.append(try await capture.render(region, optics: settings)) }
+            for region in targets { frames.append(try await capture.render(region)) }
             guard !Task.isCancelled, attempt == generation, visible, targets == regions() else {
                 return .milliseconds(16)
             }

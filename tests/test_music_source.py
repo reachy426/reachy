@@ -64,8 +64,25 @@ class ConverterTest(unittest.TestCase):
         converter.push(np.zeros(4410, dtype="<f4").tobytes())
         self.assertTrue(all(np.allclose(frame, 0.0) for frame in dsp.frames))
 
+    def test_tap_silence_is_reported_once_and_cleared_on_real_pcm(self):
+        converter = StreamConverter(_Dsp(), rate=16000, channels=2)
+        zeros = np.zeros(16000 * 2, dtype="<f4").tobytes()
+        for _ in range(3):
+            self.assertIsNone(converter.push(zeros))
+        self.assertEqual(converter.push(zeros), "silent")
+        self.assertIsNone(converter.push(zeros))
+        pcm = np.full(480 * 2, 0.002, dtype="<f4").tobytes()
+        self.assertEqual(converter.push(pcm), "streaming")
+        self.assertIsNone(converter.push(pcm))
+
 
 class DegradeTest(unittest.TestCase):
+    def test_console_prefers_bundled_helper(self):
+        with mock.patch.dict("music.tap.os.environ", {"REACHY_CONSOLE_AUDIO_TAP": "/usr/bin/true"}), \
+                mock.patch("music.tap.subprocess.run") as build:
+            self.assertEqual(ensure_binary(), Path("/usr/bin/true"))
+        build.assert_not_called()
+
     def test_missing_swiftc_returns_none_and_mic(self):
         with mock.patch("music.tap.ensure_binary", return_value=None), \
                 mock.patch("music.tap.print"):

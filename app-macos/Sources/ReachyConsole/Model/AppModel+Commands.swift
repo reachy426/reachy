@@ -98,15 +98,19 @@ extension AppModel {
         await refreshLabs()
     }
 
-    func applySettings(_ values: [String: String?], persist: Bool, restart: Bool) async {
+    @discardableResult
+    func applySettings(_ values: [String: String?], persist: Bool, restart: Bool) async -> Bool {
+        var accepted = false
         await call { client in
             let body: [String: Any] = ["values": values, "persist": persist, "restart": restart]
             let result = try await client.patch("/api/settings", body: body,
                                                 as: SettingsPatchResult.self)
             self.lastPatch = result
+            accepted = true
             return result
         }
-        await loadCatalogs()
+        if accepted { await loadCatalogs() }
+        return accepted
     }
 
     func saveSecrets(_ values: [String: String]) {

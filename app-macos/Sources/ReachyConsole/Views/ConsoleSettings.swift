@@ -10,7 +10,7 @@ struct ConsoleSettings: View {
     private let groups: [(title: String, panels: [Panel])] = [
         ("设备", [.overview, .vision]),
         ("互动", [.voice, .motion, .music, .models]),
-        ("工具", [.appearance, .monitor, .lab, .logs, .settings]),
+        ("工具", [.appearance, .shortcuts, .monitor, .lab, .logs, .settings]),
     ]
 
     var body: some View {
@@ -81,6 +81,7 @@ struct ConsoleSettings: View {
                             .frame(width: 20, height: 20)
                             .accessibilityHidden(true)
                         Text(locale.ui(panel.rawValue))
+                            .underline(focusedPanel == panel)
                             .consoleFont(14, medium: selection == panel)
                             .lineLimit(1)
                     }
@@ -109,6 +110,7 @@ struct ConsoleSettings: View {
         case .settings: SettingsView()
         case .monitor: MonitorView()
         case .appearance: AppearanceView()
+        case .shortcuts: ShortcutSettings()
         case .agents: AgentView()
         }
     }

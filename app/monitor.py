@@ -6,6 +6,7 @@ import sys
 import time
 from typing import Any
 
+from app.actions import limits
 from config import config
 
 
@@ -17,6 +18,15 @@ def _peak_bytes() -> int:
 def sample() -> dict[str, float]:
     return {"cpuSeconds": time.process_time(), "uptimeSeconds": time.monotonic(),
             "peakResidentBytes": float(_peak_bytes())}
+
+
+def bridge_snapshot(runtime, version: str) -> dict[str, Any]:
+    return {
+        "version": version, "stage": runtime.stage, "error": runtime.error,
+        "fake": runtime.fake, "offline": runtime.offline, "serial": runtime.serial,
+        "daemon": {"host": runtime.host, "port": runtime.port, "reachable": runtime.mini is not None},
+        "limits": limits(), "session": runtime.session.snapshot() if runtime.session is not None else None,
+    }
 
 
 async def telemetry(runtime) -> None:

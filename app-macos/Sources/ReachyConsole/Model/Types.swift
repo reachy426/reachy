@@ -147,7 +147,7 @@ nonisolated struct SettingsPatchResult: Codable, Sendable {
     var diff: [Change]
     var needsRestart: [String]
     var secretsAccepted: [String]?
-    var restarted: Bool?
+    var restartQueued: Bool?
     var written: [Change]?
 }
 

@@ -30,6 +30,9 @@ struct FixtureTests {
         #expect(byEnv["LLM_MODE"]?.type == "choice")
         #expect(byEnv["DEEPSEEK_API_KEY"]?.secret == true)
         #expect(byEnv["VISION_FPS"]?.value.double != nil)
+        let speaker = try #require(byEnv["TTS_SPEAKER"])
+        #expect(speaker.group == "voice" && speaker.restart == "tts")
+        #expect(speaker.type == "choice" && speaker.choices?.contains("Vivian") == true)
         #expect(catalog.restarts.contains("hot"))
     }
 
@@ -103,6 +106,16 @@ struct EventTests {
                                 data: ["level": .string("error"), "line": .string("失败了")]))
         #expect(model.filteredLogs(level: "error", query: "").count == 1)
         #expect(model.filteredLogs(level: "all", query: "失败").count == 1)
+    }
+
+    @Test @MainActor func tapStatusSurvivesMusicUpdatesAndClearsOnStop() {
+        let model = AppModel()
+        model.apply(ServerEvent(seq: 1, t: 0, type: "music", data: ["event": .string("tap"), "status": .string("silent")]))
+        model.apply(ServerEvent(seq: 2, t: 0, type: "music", data: ["event": .string("status"), "line": .string("~95 BPM")]))
+        #expect(model.tapStatus == .silent)
+        #expect(model.musicLine == "~95 BPM")
+        model.apply(ServerEvent(seq: 3, t: 0, type: "stage", data: ["stage": .string("session_stopped")]))
+        #expect(model.tapStatus == nil)
     }
 
     @Test("重复 seq 被忽略")

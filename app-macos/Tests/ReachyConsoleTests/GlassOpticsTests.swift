@@ -5,30 +5,33 @@ import Testing
 
 @Suite("Glass and stage motion")
 struct GlassOpticsTests {
-    @Test func glassControlsRespectEndpointsAndPermission() {
-        func state(_ blur: Double, _ transparency: Double, reduce: Bool = false) -> GlassOptics {
-            .init(blur: blur, transparency: transparency, tint: 0xCD4433,
-                  captureEnabled: true, reduceTransparency: reduce)
+    @Test func everyBlurPercentChangesTheBackingWithoutADeadZone() {
+        var preferences = ConsolePreferences(transparency: 0.62, glassBlur: 0.32)
+        #expect(preferences.windowBlur == 0.62)
+        var previous = 2.0
+        for percent in 0...100 {
+            preferences.windowBlur = Double(percent) / 100
+            let state = GlassOptics(amount: preferences.windowBlur, reduceTransparency: false)
+            #expect(abs(state.paperOpacity - Double(100 - percent) / 100) < 1e-9)
+            #expect(state.paperOpacity < previous)
+            #expect(state.backdrop(fullScreen: false, live: false, authorized: true) == (percent == 0 ? .none : .system))
+            previous = state.paperOpacity
         }
-        #expect(state(1, 1).mode(authorized: true) == .clear)
-        #expect(state(1, 1).radiusInPoints == 0 && state(1, 1).tintAmount == 0)
-        #expect(state(1, 1, reduce: true).mode(authorized: true) == .solid)
-        #expect(state(0, 0.5).mode(authorized: false) == .tinted)
-        #expect(state(1, 0.5).mode(authorized: false) == .system)
-        #expect(state(1, 0.5).mode(authorized: true) == .capture)
-        #expect(state(1, 0.5).radiusInPoints == 80)
-        #expect(state(0.5, 0.5).radiusInPoints == 40)
-        #expect(state(1, 0).mode(authorized: true) == .solid)
+        preferences.windowBlur = 1.5
+        #expect(preferences.windowBlur == 1)
+        preferences.windowBlur = -0.1
+        #expect(preferences.windowBlur == 0)
     }
 
-    @Test func nativeMixIsAdjustableAndFullyClearAtMaximumTransparency() {
-        let clear = NativeGlassMix(blur: 1, transparency: 1)
-        #expect(clear.material == 0 && clear.tint == 0)
-        let tintOnly = NativeGlassMix(blur: 0, transparency: 0.5)
-        #expect(tintOnly.material == 0 && tintOnly.tint == 0.5)
-        let mixed = NativeGlassMix(blur: 0.5, transparency: 0.5)
-        #expect(mixed.material == 0.5 && mixed.tint < tintOnly.tint)
-        #expect(NativeGlassMix(blur: 0.5, transparency: 0.95).material < mixed.material)
+    @Test func liveUsesTheSamePaperAndHonorsPermissionAndFullScreen() {
+        let fullBlur = GlassOptics(amount: 1, reduceTransparency: false)
+        #expect(fullBlur.paperOpacity == 0)
+        #expect(fullBlur.backdrop(fullScreen: false, live: true, authorized: true) == .live)
+        #expect(fullBlur.backdrop(fullScreen: false, live: true, authorized: false) == .system)
+        #expect(fullBlur.backdrop(fullScreen: true, live: true, authorized: true) == .none)
+        let accessibility = GlassOptics(amount: 1, reduceTransparency: true)
+        #expect(accessibility.paperOpacity == 1)
+        #expect(accessibility.backdrop(fullScreen: false, live: true, authorized: true) == .none)
     }
 
     @Test func captureCoordinatesClipAndConvertToDisplayLocalTopLeft() throws {
@@ -39,7 +42,7 @@ struct GlassOpticsTests {
         #expect(region.paddedSource(radius: 20) == CGRect(x: 0, y: 0, width: 190, height: 330))
     }
 
-    @Test @MainActor func capturedPixelsBlurAndTintInOneOpaqueFrame() throws {
+    @Test @MainActor func liveCaptureProvidesAnUntintedBlurredBackdrop() throws {
         let rgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let bitmap = try #require(CGContext(data: nil, width: 80, height: 64, bitsPerComponent: 8,
             bytesPerRow: 0, space: rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -49,19 +52,24 @@ struct GlassOpticsTests {
         }
         let image = try #require(bitmap.makeImage())
         let context = CIContext(options: [.workingColorSpace: rgb])
-        func contrast(_ blur: Double) throws -> Double {
-            let optics = GlassOptics(blur: blur, transparency: 0.62, tint: 0xDF3939,
-                                    captureEnabled: true, reduceTransparency: false)
-            let output = try #require(GlassCapture.composite(image, optics: optics, scale: 1, context: context))
+        func contrast(_ radius: Double) throws -> Double {
+            let output = try #require(GlassCapture.blur(image, radius: radius, context: context))
             let rendered = NSBitmapImageRep(cgImage: output)
             let light = try #require(rendered.colorAt(x: 37, y: 32)?.usingColorSpace(.sRGB))
             let dark = try #require(rendered.colorAt(x: 40, y: 32)?.usingColorSpace(.sRGB))
             #expect(light.alphaComponent == 1 && dark.alphaComponent == 1)
-            #expect(dark.redComponent > dark.greenComponent)
+            #expect(abs(dark.redComponent - dark.greenComponent) < 0.01)
             return abs(light.greenComponent - dark.greenComponent)
         }
         #expect(try contrast(0) > 0.32)
-        #expect(try contrast(1) < 0.07)
+        #expect(try contrast(40) < 0.07)
+    }
+
+    @Test @MainActor func nativeBackdropIsNotAlphaBlendedOrHitTestable() {
+        let material = NativeGlass.Material(frame: CGRect(x: 0, y: 0, width: 80, height: 60))
+        #expect(material.blendingMode == .behindWindow && material.material == .underWindowBackground)
+        #expect(material.alphaValue == 1)
+        #expect(material.hitTest(CGPoint(x: 40, y: 30)) == nil)
     }
 
     @Test func motionStylesAreDistinctAndGlitchOnlyPulsesBriefly() {
@@ -75,5 +83,31 @@ struct GlassOpticsTests {
         #expect(StageEffects.strength(at: 0, signal: 0) == 0)
         #expect(StageEffects.strength(at: 1.27, signal: 0) > 0.6)
         #expect(StageEffects.strength(at: 2, signal: 0.9) > 0.75)
+    }
+
+    @Test(arguments: ConsolePreferences.MarkMotion.allCases)
+    func glyphPathTurnsBothWaysWithoutJumping(mode: ConsolePreferences.MarkMotion) {
+        func pose(_ time: Double, seed: UInt64 = 42, level: Double = 0.8) -> MarkPose {
+            MarkPose(mode: mode, phase: .listening, level: level, time: time, pitch: 0.75, seed: seed)
+        }
+        let samples = (0...1200).map { pose(Double($0) / 60) }
+        let turns = zip(samples, samples.dropFirst()).map { $1.degrees - $0.degrees }
+        #expect(samples.contains { $0.degrees < -4 } && samples.contains { $0.degrees > 4 })
+        #expect(turns.contains { $0 < -0.15 } && turns.contains { $0 > 0.15 })
+        #expect(turns.allSatisfy { abs($0) < 6 })
+        #expect(zip(samples, samples.dropFirst()).allSatisfy { hypot($1.x - $0.x, $1.y - $0.y) < 0.02 })
+        #expect(samples.contains { $0.y < -0.01 } && samples.contains { $0.y > 0.01 })
+        #expect(pose(1).degrees != pose(1, seed: 43).degrees)
+        #expect(pose(1, level: 0.8).yScale > pose(1, level: 0.2).yScale)
+    }
+
+    @Test func changingGlyphSpeedPreservesItsPositionInTime() {
+        let start = Date(timeIntervalSince1970: 100)
+        let change = start.addingTimeInterval(4)
+        var clock = MarkClock(anchor: start)
+        let before = clock.time(at: change)
+        clock.retime(to: 2, at: change)
+        #expect(clock.time(at: change) == before)
+        #expect(clock.time(at: change.addingTimeInterval(0.5)) == before + 1)
     }
 }

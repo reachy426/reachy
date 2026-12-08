@@ -27,12 +27,14 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     }
 
     var language = Language.system
-    var transparency = 0.57
+    var transparency = 0.57 // Legacy two-slider preferences.
     var windowTint: UInt32 = 0x282B34
     var glassBlur: Double?
+    var windowBlurAmount: Double?
     var glassCaptureEnabled: Bool?
     var listenTint: UInt32 = 0x60CFFF
     var speakTint: UInt32 = 0xFFC263
+    var stageHaloStyle: HaloStyle?
     var transcriptTint: UInt32 = 0x65B6BF
     var mark = Mark.fractured
     var markSpeed: Double?
@@ -44,15 +46,47 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var stageAutoHide: Bool?
     var transcriptMotion: String?
     var glyphAccent: UInt32?
-    var transcriptHanTypeface: HanTypeface?
+    var transcriptHanTypeface: HanTypeface? // Legacy preset keys.
     var transcriptLatinTypeface: LatinTypeface?
+    var transcriptFonts: DialogueFonts?
+    var replyFonts: DialogueFonts?
+    var musicTitleStyle: MusicTextStyle?
+    var musicLyricStyle: MusicTextStyle?
+
+    var musicTitle: MusicTextStyle {
+        get { musicTitleStyle ?? MusicTextStyle(size: 14) }
+        set { musicTitleStyle = newValue }
+    }
+    var musicLyric: MusicTextStyle {
+        get { musicLyricStyle ?? MusicTextStyle(size: 20.3) }
+        set { musicLyricStyle = newValue }
+    }
 
     static let defaultGlyphAccent: UInt32 = 0x83CCD9
     var accentRGB: UInt32 { get { glyphAccent ?? Self.defaultGlyphAccent } set { glyphAccent = newValue } }
-    var hanTypeface: HanTypeface { get { transcriptHanTypeface ?? .system } set { transcriptHanTypeface = newValue } }
-    var latinTypeface: LatinTypeface { get { transcriptLatinTypeface ?? .system } set { transcriptLatinTypeface = newValue } }
+    var transcriptTypefaces: DialogueFonts {
+        get { transcriptFonts ?? DialogueFonts(han: transcriptHanTypeface?.postScriptName,
+                                               latin: transcriptLatinTypeface?.postScriptName) }
+        set { transcriptFonts = newValue }
+    }
+    var replyTypefaces: DialogueFonts {
+        get { replyFonts ?? DialogueFonts() }
+        set { replyFonts = newValue }
+    }
+    var transcriptSize: Double {
+        get { transcriptTypefaces.size ?? 10.5 }
+        set { transcriptTypefaces.size = newValue }
+    }
+    var replySize: Double {
+        get { replyTypefaces.size ?? 20.3 }
+        set { replyTypefaces.size = newValue }
+    }
 
-    var blur: Double { get { glassBlur ?? 0.55 } set { glassBlur = newValue } }
+    var haloStyle: HaloStyle { get { stageHaloStyle ?? .fog } set { stageHaloStyle = newValue } }
+    var windowBlur: Double {
+        get { GlassOptics.percent(windowBlurAmount ?? transparency) }
+        set { windowBlurAmount = GlassOptics.percent(newValue) }
+    }
     var capture: Bool { get { glassCaptureEnabled ?? false } set { glassCaptureEnabled = newValue } }
     var speed: Double { get { markSpeed ?? 1 } set { markSpeed = newValue } }
     var motion: MarkMotion { get { markMotion ?? .voice } set { markMotion = newValue } }
@@ -75,9 +109,21 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     }
 }
 
+nonisolated struct MusicTextStyle: Codable, Equatable {
+    var size: Double
+    var visible = true
+    var fonts = DialogueFonts()
+}
+
+nonisolated struct DialogueFonts: Codable, Equatable {
+    var han: String?
+    var latin: String?
+    var size: Double?
+}
+
 extension EnvironmentValues {
     @Entry var stageAppearance = ConsolePreferences()
-    /// 全屏态：关掉所有模糊，并允许用满屏幕高刷。
+    /// 全屏态：关掉动态背景模糊及舞台阴影。
     @Entry var stageFullScreen = false
 }
 

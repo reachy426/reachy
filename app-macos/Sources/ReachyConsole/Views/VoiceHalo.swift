@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct VoiceHalo: View {
@@ -10,19 +11,35 @@ struct VoiceHalo: View {
     @State private var startedAt: Date?
     @State private var elapsed: TimeInterval = 0
     @State private var motion: HaloMotion?
+    @State private var lastWarm = false
+    @State private var choice: HaloChoice?
 
-    private var moving: Bool { !reduceMotion && (phase == .listening || phase == .speaking || musicAccent != nil) }
+    private var visible: Bool { phase == .listening || phase == .speaking }
+    private var moving: Bool { !reduceMotion && (visible || musicAccent != nil) }
 
     var body: some View {
         let intensity = reduceMotion ? 0.75 : 0.65 + level * 0.30
+        let warm = visible ? phase == .speaking : (musicAccent != nil || lastWarm)
+        let selected = choice ?? .preview(appearance.haloStyle, warm: warm)
         StageFrames(interval: 1.0 / 60, paused: !moving) { date in
             let runTime = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
-            let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime)
-            ZStack {
-                glow(.listening, intensity: intensity, frame: frame)
-                let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
-                glow(.speaking, intensity: intensity, frame: frame, musicPulse: pulse)
-            }
+            let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime,
+                                                  classic: selected.style == .classic)
+            let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
+            HaloLight(frame: frame, radius: radius, warm: warm,
+                      tintRGB: warm ? appearance.speakTint : appearance.listenTint, choice: selected)
+                .scaleEffect(1 + 0.18 * pulse)
+                .opacity(max(visible ? intensity : 0, pulse))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
+        }
+        .onChange(of: phase, initial: true) { _, phase in
+            guard visible else { return }
+            lastWarm = phase == .speaking
+            choice = .next(for: appearance.haloStyle, after: choice)
+        }
+        .onChange(of: appearance.haloStyle) { _, style in
+            choice = visible ? .next(for: style, after: choice) : nil
         }
         .onChange(of: moving, initial: true) { _, moving in
             if moving {
@@ -36,16 +53,6 @@ struct VoiceHalo: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-
-    private func glow(_ activePhase: DialogueStageState.Phase, intensity: Double, frame: HaloFlowFrame,
-                      musicPulse: Double = 0) -> some View {
-        HaloLight(frame: frame, radius: radius, warm: activePhase == .speaking,
-                  tintRGB: activePhase == .speaking ? appearance.speakTint : appearance.listenTint)
-            .scaleEffect(1 + 0.18 * musicPulse)
-            .opacity(max(phase == activePhase ? intensity : 0, musicPulse))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: phase)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
-    }
 }
 
 struct HaloLight: View {
@@ -53,37 +60,47 @@ struct HaloLight: View {
     let radius: CGFloat
     let warm: Bool
     var tintRGB: UInt32? = nil
+    var choice = HaloChoice.preview(.fog)
+
+    private static let textures = Dictionary(uniqueKeysWithValues: HaloStyle.fixed.flatMap(\.textures).compactMap { name in
+        ConsoleAssets.bundle.url(forResource: name, withExtension: "png", subdirectory: "Halo")
+            .flatMap(NSImage.init(contentsOf:)).map { (name, $0) }
+    })
 
     var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let tint: Color
-            if let tintRGB {
-                let chosen = Color(hex: tintRGB)
-                tint = chosen.mix(with: frame.tint >= 0 ? .white : .black, by: abs(frame.tint) * 0.14)
-            } else {
-                let hue = warm ? 0.091 + frame.tint * 0.04 : 0.55 + frame.tint * 0.044
-                tint = Color(hue: hue, saturation: 0.63, brightness: 1)
+        let tint = Color(hex: tintRGB ?? (warm ? 0xFFC263 : 0x60CFFF))
+        if choice.style == .classic, let classic = frame.classic, let mask = Self.textures["classic"] {
+            let shade = tint.mix(with: classic.tint >= 0 ? .white : .black, by: abs(classic.tint) * 0.14)
+            ZStack {
+                cloud(mask, extent: classic.extent, tint: shade).opacity(0.43 * classic.brightness)
+                ForEach(classic.clouds.indices, id: \.self) { index in
+                    let patch = classic.clouds[index]
+                    cloud(mask, extent: patch.extent, tint: shade)
+                        .offset(x: radius * patch.x, y: radius * patch.y)
+                        .opacity(patch.opacity * classic.brightness)
+                }
             }
-
-            func fog(at point: CGPoint, extent: CGFloat, opacity: Double) {
-                let bounds = CGRect(x: point.x - extent, y: point.y - extent,
-                                    width: 2 * extent, height: 2 * extent)
-                let gradient = Gradient(stops: [.init(color: tint.opacity(opacity), location: 0),
-                                                .init(color: tint.opacity(opacity * 0.56), location: 0.69),
-                                                .init(color: .clear, location: 1)])
-                context.fill(Path(ellipseIn: bounds), with: .radialGradient(
-                    gradient, center: point, startRadius: 0, endRadius: extent))
-            }
-
-            fog(at: center, extent: radius * frame.spread, opacity: 0.43 * frame.brightness)
-            for cloud in frame.clouds {
-                fog(at: cloud.center(around: center, radius: radius), extent: radius * cloud.spread,
-                    opacity: cloud.opacity * frame.brightness)
-            }
+        } else if let texture = Self.textures[choice.texture] ?? Self.textures["fog"] {
+            let drift = choice.style == .leak || choice.style == .dust ? 0.45 : 1.0
+            mask(texture, tint: tint)
+                .frame(width: radius * 5.4, height: radius * 4.78)
+                .scaleEffect(x: frame.width / 5.4, y: frame.height / 4.78)
+                .rotationEffect(.degrees(frame.tilt * drift))
+                .offset(x: radius * frame.x * drift, y: radius * frame.y * drift)
+                .opacity(frame.brightness)
         }
-        // 之前这里是 .blur(radius: 0.26 * radius)：全屏下等于对整层做 100+px 高斯，
-        // 每帧一次离屏重绘。渐变本身已经够软，模糊是纯开销。
-        .drawingGroup(opaque: false, colorMode: .linear)
+    }
+
+    private func cloud(_ image: NSImage, extent: Double, tint: Color) -> some View {
+        let diameter = 2 * radius * extent
+        return mask(image, tint: tint).frame(width: diameter, height: diameter)
+    }
+
+    private func mask(_ image: NSImage, tint: Color) -> some View {
+        Image(nsImage: image)
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .foregroundStyle(tint)
     }
 }

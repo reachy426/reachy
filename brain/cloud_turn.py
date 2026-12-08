@@ -10,6 +10,7 @@ from brain import music as music_mode
 from brain import tags, vision_tool
 from brain.chat_api import CloudClient, CloudStreamError
 from brain.cloud_retry import is_transient, retry_delay
+from brain.dsml import DSMLFilter
 from brain.search import SEARCH_UNAVAILABLE
 from config import Settings
 from music import player_control
@@ -75,6 +76,7 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
     loop = asyncio.get_running_loop()
     deadline = loop.time() + settings.cloud_first_token_timeout
     prefix = ""
+    dsml = DSMLFilter()
     visible = progress = False
     tool_wait = max(settings.cloud_stall_timeout, settings.web_search_timeout,
                     settings.vlm_timeout) + 1.5  # 工具期取最慢工具 + 余量
@@ -90,6 +92,9 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
                 async with asyncio.timeout_at(read_deadline):
                     delta = await anext(chunks)
             except StopAsyncIteration:
+                if tail := dsml.finish():
+                    yield tail
+                    return
                 if not (visible or progress or (actions and tags.split(prefix)[1])):
                     raise CloudStreamError("DeepSeek returned no visible text") from None
                 return
@@ -103,7 +108,7 @@ async def _timed(chunks: AsyncGenerator, settings: Settings, actions: bool, *,
                     except (AttributeError, TypeError) as exc:
                         raise CloudStreamError("invalid tool delta") from exc
                 delta = delta.get("content")
-            if isinstance(delta, str) and delta:
+            if isinstance(delta, str) and (delta := dsml.feed(delta)):
                 if not visible:
                     prefix += delta
                     visible = bool(tags.strip(prefix))

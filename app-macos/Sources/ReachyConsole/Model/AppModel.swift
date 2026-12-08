@@ -7,6 +7,7 @@ final class AppModel {
     var preferences: ConsolePreferences { didSet { preferences.save() } }
 
     // 本机设置（UserDefaults）
+    var shortcuts = ConsoleShortcuts.load() { didSet { shortcuts.save() } }
     var pythonPath: String { didSet { store("pythonPath", pythonPath) } }
     var repoPath: String { didSet { store("repoPath", repoPath) } }
     var serial: String { didSet { store("serial", serial) } }
@@ -29,7 +30,8 @@ final class AppModel {
     var offline = false
     var musicLine = ""
     var musicBeat = MusicStageBeat()
-    var musicLyric: String?
+    var musicText = MusicStageText()
+    var tapStatus: AudioTapStatus?
     var lastPatch: SettingsPatchResult?
     var connected = false
     var dialogue = DialogueStageState()
@@ -111,7 +113,7 @@ final class AppModel {
         conversationLatency = .init()
         dialogue = .init()
         musicBeat = .init()
-        musicLyric = nil
+        musicText = .init()
         connected = false
     }
 

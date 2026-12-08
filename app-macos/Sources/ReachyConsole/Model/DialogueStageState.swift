@@ -19,6 +19,9 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
     private(set) var level: Double = 0
     private(set) var pitch: Double = 0
     private(set) var accent: Double = 0
+    private(set) var cadence: Double = 0
+    private var lastOnset: Date?
+    private var cadenceEstimate = 0.0
     private(set) var caption: String?
     // A hard reset discards outgoing subtitle views, including an in-flight fade.
     private(set) var presentationID = UUID()
@@ -62,8 +65,34 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
         let energy = min(max(level.isFinite ? level * 5 : 0, 0), 1)
         self.pitch = min(1, max(-1, pitch.isFinite ? pitch : 0))
         let attack = accent ?? max(0, energy - self.level) * 1.7
-        self.accent = min(1, max(0, attack.isFinite ? attack : 0))
+        let boundedAttack = min(1, max(0, attack.isFinite ? attack : 0))
+        if event == "input" || event == "output" {
+            updateCadence(energy: energy, attack: boundedAttack, at: time)
+        } else {
+            lastOnset = nil
+            cadenceEstimate = 0
+            cadence = 0
+        }
+        self.accent = boundedAttack
         self.level = energy
+    }
+
+    private mutating func updateCadence(energy: Double, attack: Double, at time: Date) {
+        // A short refractory period separates accents; intervals estimate rhythm, not words per minute.
+        let gap = lastOnset.map { time.timeIntervalSince($0) } ?? .infinity
+        let timeout = 0.65
+        let threshold = 0.18
+        if gap >= timeout { cadenceEstimate = 0 }
+        if energy >= 0.10, attack >= threshold, accent < threshold, gap >= 0.14 {
+            if gap < timeout {
+                let pace = min(1, max(0, (1 / gap - 2) / 4))
+                cadenceEstimate += (pace - cadenceEstimate) * 0.55
+            }
+            lastOnset = time
+            cadence = cadenceEstimate
+        } else {
+            cadence = cadenceEstimate * min(1, max(0, (timeout - gap) / 0.33))
+        }
     }
 
     mutating func clearTranscript() {

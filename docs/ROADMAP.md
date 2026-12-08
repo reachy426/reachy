@@ -125,6 +125,8 @@ python scripts/selfcheck.py --full-stack-seconds 600
   motors_enabled → neutral_pose → connected`，失败给结构化错误与日志尾部。
 - **设置面**：`app/catalog_settings.py` 声明覆盖全部 `config.Settings` 字段（测试断言无遗漏），
   每条带重启语义：`hot` / `tts` / `stt` / `llm` / `vlm` / `session` / `process`；写 `.env` 保留注释与未知行。
+- **SwiftUI 焦点验收**：主舞台和每个设置面板均不得出现系统默认焦点圈，不论是常见的蓝色、其他强调色、方形或圆形。用鼠标点击及 Tab／方向键逐项检查；保留键盘焦点、导航和输入，不移除系统辅助功能。
+- **快捷键**：设置中的「快捷键」列出当前与默认组合，支持录入、冲突提示和恢复默认。主舞台右上角只保留设置按钮；置顶从「窗口」菜单或快捷键切换，默认 `⌥⌘T`，只作用于当前窗口。
 - **密钥**：只走 macOS 钥匙串 + 子进程环境变量，日志统一脱敏。
 - **库目录**：表情、舞蹈（含 `cached` 徽标）、5 套声线 FX + 参数滑杆、12 套曲风、WALL·E 拟声、4 种鼓件引擎。
 - **实验**：selfcheck（视觉/VAD/满栈）、`bench_voice`、`bench_stt`、`eval_drums`、`tts_ab`、`vlm_probe` 子进程化，

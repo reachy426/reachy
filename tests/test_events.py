@@ -56,6 +56,13 @@ class TeeTest(unittest.TestCase):
         self.assertIn("transcript", kinds)
         self.assertIn("music", kinds)
 
+    def test_tap_health_becomes_separate_music_event(self) -> None:
+        bus = EventBus()
+        tee = StdoutTee(bus, io.StringIO())
+        tee.write("[TAP] state=requesting\n[TAP] state=silent\n[TAP] state=streaming\n")
+        events = [row["data"] for row in bus.since(0) if row["type"] == "music"]
+        self.assertEqual(events, [{"event": "tap", "status": s} for s in ("requesting", "silent", "streaming")])
+
     def test_isatty_and_partial_lines(self) -> None:
         bus = EventBus()
         tee = StdoutTee(bus, io.StringIO())

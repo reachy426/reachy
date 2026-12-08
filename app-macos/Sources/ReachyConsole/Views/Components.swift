@@ -32,7 +32,7 @@ struct StatusBar: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
-            .help(locale.ui("取消动作、静音并回中立位（⌘.）"))
+            .help("\(locale.ui("取消动作、静音并回中立位")) (\(model.shortcuts[.panic].display))")
         }
     }
 

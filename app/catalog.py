@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from app.catalog_settings import BY_ENV, SECRET_ENVS, SETTINGS
-from app.settings_store import current, diff, read_env
+from app.settings_store import diff, read_env
 
 ROOT = Path(__file__).resolve().parents[1]
 MOTION = ROOT / "motion"
@@ -32,10 +35,11 @@ def _coerce(row: dict, raw: str) -> Any:
     try:
         if kind == "bool":
             return text.lower() in ("1", "true", "yes", "on")
-        if kind == "int":
-            return int(float(text))
-        if kind == "float":
-            return float(text)
+        if kind in ("int", "float"):
+            value = float(text)
+            if not math.isfinite(value) or (kind == "int" and not value.is_integer()):
+                raise ValueError
+            return int(value) if kind == "int" else value
     except ValueError as exc:
         raise CatalogError(f"{row['env']} 不是合法数字：{raw!r}") from exc
     if kind == "choice" and text not in row.get("choices", ()):
@@ -43,7 +47,7 @@ def _coerce(row: dict, raw: str) -> Any:
     return text
 
 
-def validate(values: dict[str, str | None]) -> dict[str, Any]:
+def validate(values: Mapping[str, object]) -> dict[str, Any]:
     """类型/范围/选项校验；密钥只做非空校验，其余按键的顺序无关。"""
     cleaned: dict[str, Any] = {}
     for env, raw in values.items():
@@ -53,6 +57,8 @@ def validate(values: dict[str, str | None]) -> dict[str, Any]:
         if raw is None:
             cleaned[env] = None
             continue
+        if not isinstance(raw, str) or any(char in raw for char in "\n\r\0"):
+            raise CatalogError(f"{env} 必须为单行文本")
         value = _coerce(row, raw)
         if isinstance(value, (int, float)) and row["type"] in ("int", "float"):
             if "min" in row and value < row["min"]:
@@ -63,14 +69,14 @@ def validate(values: dict[str, str | None]) -> dict[str, Any]:
     return cleaned
 
 
-def _row_value(row: dict) -> Any:
+def _row_value(row: dict, file_values: dict[str, str]) -> Any:
     env = row["env"]
     if env in SECRET_ENVS:
-        return SECRET_MASK if current(env) else ""
-    default = ""
-    if row["field"]:
-        default = getattr(_settings(), row["field"], "")
-    raw = current(env, str(default) if not isinstance(default, (list, tuple)) else ",".join(default))
+        return SECRET_MASK if os.environ.get(env) or file_values.get(env) else ""
+    default = getattr(_settings(), row["field"], "") if row["field"] else ""
+    fallback = ",".join(default) if isinstance(default, (list, tuple)) else str(default)
+    raw = (file_values[env] if row["restart"] == "process" and env in file_values
+           else os.environ.get(env, file_values.get(env, fallback)))
     try:
         return _coerce(row, raw) if row["type"] in ("bool", "int", "float") else raw
     except CatalogError:
@@ -89,34 +95,39 @@ def settings_catalog() -> dict[str, Any]:
     for row in SETTINGS:
         item = {key: row[key] for key in
                 ("env", "group", "label", "type", "restart", "choices", "min", "max", "step") if key in row}
-        item["value"] = _row_value(row)
+        item["value"] = _row_value(row, env)
         item["secret"] = row["env"] in SECRET_ENVS
-        item["file_value"] = env.get(row["env"])
+        item["file_value"] = None if item["secret"] else env.get(row["env"])
         rows.append(item)
     groups = sorted({row["group"] for row in rows})
     return {"groups": groups, "items": rows,
             "restarts": sorted({row["restart"] for row in rows})}
 
 
-def apply_values(values: dict[str, str | None]) -> dict[str, Any]:
-    """校验 + 计算 diff（真正落盘由调用方按 `persist` 决定）。"""
-    import os
-
+def apply_values(
+    values: Mapping[str, object], *, store=None,
+    prepare_restart: Callable[[tuple[str, ...]], Callable[[], None] | None] | None = None,
+) -> dict[str, Any]:
+    """Validate and reserve any restart before writing; failed writes leave runtime untouched."""
     cleaned = validate(values)
-    as_text = {k: (None if v is None else ("1" if v is True else "0" if v is False else str(v)))
-               for k, v in cleaned.items()}
-    for env, value in as_text.items():
-        if env in SECRET_ENVS:
-            continue  # 密钥只走进程环境 / 钥匙串，绝不落 .env
-        if value is None:
-            os.environ.pop(env, None)
-        else:
-            os.environ[env] = value
-    restarts = sorted({BY_ENV[env]["restart"] for env in as_text
-                       if BY_ENV[env]["restart"] in ("tts", "stt", "llm", "vlm", "session")})
-    public = {k: v for k, v in as_text.items() if k not in SECRET_ENVS}
-    return {"applied": sorted(as_text), "diff": diff(public), "needsRestart": restarts,
-            "secretsAccepted": sorted(set(as_text) & SECRET_ENVS)}
+    public = {k: (None if v is None else ("1" if v is True else "0" if v is False else str(v)))
+              for k, v in cleaned.items() if k not in SECRET_ENVS}
+    levels = {k: ("process" if v is None else BY_ENV[k]["restart"]) for k, v in public.items()}
+    restarts = sorted(set(levels.values()) - {"hot"})
+    if "process" in restarts and store is None:
+        raise CatalogError("需要重启后端的设置必须写入 .env")
+    reload = tuple(level for level in restarts if level != "process")
+    enqueue = prepare_restart(reload) if prepare_restart is not None and reload else None
+    changes = diff(public) if store is None else store(public)
+    live = {k: v for k, v in public.items() if v is not None and levels[k] != "process"}
+    os.environ.update(live)
+    if enqueue is not None:
+        enqueue()
+    result = {"applied": sorted(live), "diff": changes, "needsRestart": restarts,
+              "restartQueued": enqueue is not None, "secretsAccepted": sorted(set(cleaned) & SECRET_ENVS)}
+    if store is not None:
+        result["written"] = changes
+    return result
 
 
 # ---- 库目录 ----

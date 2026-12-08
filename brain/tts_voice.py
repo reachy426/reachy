@@ -1,10 +1,9 @@
-"""brain/tts_voice.py — TTS 音色模式与推理参数：preset(Serena) / clone(参考音频)，不依赖 mlx。"""
+"""TTS 音色模式与推理参数：preset（预设音色）/ clone（参考音频），不依赖 mlx。"""
 import re
 
 from config import config
 
 REF_RATE = 24000  # speaker encoder 只接受 24kHz 参考音频
-SPEAKER = "Serena"  # 中英同一人声；Ryan 是男声，不能拿来补口音
 STREAM_INTERVAL = 0.32  # 每块约 0.32s 音频（12.5Hz 下 ~4 token）
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
@@ -29,7 +28,7 @@ def budget(text: str) -> int:
 
 def synthesis_options(text: str) -> dict:  # CustomVoice：预置 speaker
     lang = language(text)
-    return {"text": text, "speaker": SPEAKER, "language": lang, "temperature": temperature(lang),
+    return {"text": text, "speaker": config.tts_speaker, "language": lang, "temperature": temperature(lang),
             "top_p": config.tts_top_p, "repetition_penalty": config.tts_repetition_penalty,
             "max_tokens": budget(text), "stream": True, "streaming_interval": STREAM_INTERVAL}
 

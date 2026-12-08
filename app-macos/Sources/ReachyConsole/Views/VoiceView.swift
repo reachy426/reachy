@@ -11,10 +11,10 @@ struct VoiceView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    fxCard
                     sayCard
+                    fxCard
                     transcriptCard
-                    SettingsSection(groups: ["voice", "stt"], draft: $draft)
+                    SettingsSection(groups: ["voice", "stt"], draft: $draft, excluding: ["TTS_SPEAKER"])
                 }
                 .padding(16)
             }
@@ -74,6 +74,9 @@ struct VoiceView: View {
 
     private var sayCard: some View {
         Card(title: locale.ui("试听"), subtitle: locale.ui("直接走 TTS 与声线 FX，不经过对话脑")) {
+            if let speaker = model.settings?.items.first(where: { $0.env == "TTS_SPEAKER" }) {
+                SettingRow(item: speaker, draft: $draft)
+            }
             HStack(spacing: 8) {
                 TextField(locale.ui("要说的话"), text: $sayText).textFieldStyle(.roundedBorder)
                 Button(locale.ui("说一句")) { Task { await model.say(sayText.nonEmpty ?? locale.ui("你好，我是小瑞。")) } }
