@@ -63,6 +63,15 @@ nonisolated struct SettingItem: Codable, Sendable, Identifiable {
     var fileValue: String?
 
     var id: String { env }
+
+    var sliderStep: Double { step ?? (type == "int" ? 1 : 0.01) }
+
+    var sliderRange: ClosedRange<Double>? {
+        // AppKit lays out every tick of a stepped slider. Large ranges use numeric entry only.
+        guard let min, let max, max > min, sliderStep > 0, (max - min) / sliderStep <= 200 else { return nil }
+        return min...max
+    }
+
     enum CodingKeys: String, CodingKey {
         case env, group, label, type, restart, choices, min, max, step, value, secret
         case fileValue = "file_value"

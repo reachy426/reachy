@@ -60,11 +60,13 @@ struct SettingRow: View {
             }.labelsHidden()
         } else if item.type == "int" || item.type == "float" {
             HStack(spacing: 8) {
-                if let min = item.min, let max = item.max {
+                if let range = item.sliderRange {
                     Slider(value: Binding(
-                        get: { Double(value) ?? min },
+                        get: { min(range.upperBound, max(range.lowerBound, Double(value) ?? range.lowerBound)) },
                         set: { draft[item.env] = format($0) }
-                    ), in: min...max, step: item.step ?? (item.type == "int" ? 1 : 0.01))
+                    ), in: range, step: item.sliderStep) {
+                        Text(label)
+                    }.labelsHidden()
                 }
                 TextField(label, text: Binding(
                     get: { value },

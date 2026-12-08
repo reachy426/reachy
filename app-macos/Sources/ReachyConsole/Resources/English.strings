@@ -370,8 +370,11 @@
 "注释掉" = "commented out";
 "后端未就绪" = "The bridge is not ready";
 "玻璃" = "Glass";
-"滑杆调节系统毛玻璃的显露程度，不改变模糊半径。" = "Adjusts how much of the system blur is visible, not its radius.";
-"磨砂显露程度" = "Frosted glass visibility";
+"100% 透明时移除窗体颜色和模糊，保留前景。" = "At 100% transparency, the foreground remains while tint and blur disappear.";
+"实时透底模糊" = "Live desktop blur";
+"只处理窗后画面，不保存、不上传。" = "Processes what is behind the window locally. Nothing is saved or uploaded.";
+"实时模糊需要屏幕录制权限。不启用时用系统模糊，模糊强度不会连续变化。" = "Live blur needs Screen Recording permission. Without it, system blur does not track the slider continuously.";
+"打开屏幕录制设置" = "Open Screen Recording settings";
 "玻璃颜色" = "Glass tint";
 "变化逻辑" = "Motion style";
 "随声音" = "Voice reactive";
