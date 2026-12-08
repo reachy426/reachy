@@ -23,8 +23,10 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    Circle().stroke(ConsolePalette.ink, lineWidth: StartupRibbon.ringWidth(radius))
-                        .frame(width: 2 * radius, height: 2 * radius)
+                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { tick in
+                        FracturedRing(radius: radius, time: reduceMotion ? 0 : tick.date.timeIntervalSinceReferenceDate)
+                    }
+                        .frame(width: 2.35 * radius, height: 2.35 * radius)
                         .scaleEffect(x: phase == .thinking && !reduceMotion ? 0.95 : 1,
                                      y: responseScale)
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)

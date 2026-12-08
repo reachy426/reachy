@@ -40,46 +40,61 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test func haloMorphsAndBreathesWithoutLoopingAtTheOrbitPeriod() throws {
-        let frames = (0...2400).map { HaloFlowFrame(seconds: Double($0) / 100, seed: 0.8) }
-        #expect(abs(frames[800].orbit - frames[0].orbit - 2 * .pi) < 0.001)
-        #expect(abs(frames[800].span - frames[0].span) > 0.12)
-        let widths = frames.map { $0.section(0.65, radius: 60).halfWidth }
-        #expect(try #require(widths.max()) - #require(widths.min()) > 8)
-        let first = frames[0]
-        #expect(first.section(0.65, radius: 60).halfWidth > 2 * first.section(0.10, radius: 60).halfWidth)
-        #expect(first.section(0, radius: 60).halfWidth == 0)
-
-        let brightness = frames.map(\.brightness)
-        #expect(try #require(brightness.min()) > 0.17)
-        #expect(try #require(brightness.max()) > 0.79)
-        #expect(zip(brightness, brightness.dropFirst()).allSatisfy { abs($0 - $1) < 0.025 })
-        let peaks = brightness.indices.dropFirst().dropLast().filter {
-            brightness[$0] > brightness[$0 - 1] && brightness[$0] > brightness[$0 + 1] && brightness[$0] > 0.55
+    @Test func haloChangesDirectionAndNeverShrinksInsideTheRing() throws {
+        let motion = HaloMotion.preview
+        // Include knot boundaries and a wrap of the speed track.
+        let frames = (0...12_000).map { motion.frame(at: Double($0) / 100) }
+        #expect(frames[0].velocity > 0 && frames[240].velocity < 0)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { a, b in
+            abs((b.orbit - a.orbit) * 100 - a.velocity) < 0.025
+                && abs(a.brightness - b.brightness) < 0.025
+                && abs(a.tint - b.tint) < 0.025
+        })
+        let ring = CGRect(x: -60, y: -60, width: 120, height: 120)
+        #expect(frames.allSatisfy { $0.diffusion(center: .zero, radius: 60).contains(ring) })
+        for (channel, change) in [(\.span, 1.0), (\.width, 0.25), (\.spread, 0.3),
+                                  (\.distortion, 0.4), (\.tint, 1.0), (\.brightness, 0.4)] as [(KeyPath<HaloFlowFrame, Double>, Double)] {
+            let values = frames.map { $0[keyPath: channel] }
+            #expect(try #require(values.max()) - #require(values.min()) > change)
+        }
+        let peaks = frames.indices.dropFirst().dropLast().filter {
+            frames[$0].brightness > frames[$0 - 1].brightness && frames[$0].brightness > frames[$0 + 1].brightness
         }
         let periods = zip(peaks, peaks.dropFirst()).map { $1 - $0 }
         #expect(try #require(periods.max()) - #require(periods.min()) > 35)
     }
 
     @Test @MainActor func haloFramesRenderThroughTheBreathingTrough() throws {
-        for (index, seconds) in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0].enumerated() {
-            let frame = HaloFlowFrame(seconds: seconds, seed: 0.8)
+        for (index, seconds) in stride(from: 0.0, through: 4.0, by: 0.5).enumerated() {
+            let frame = HaloMotion.preview.frame(at: seconds)
             let view = ZStack {
                 ConsolePalette.smoke
-                HaloLight(frame: frame, radius: 62, tint: ConsolePalette.accent).opacity(frame.brightness * 0.8)
-                Circle().stroke(ConsolePalette.ink, lineWidth: 2).frame(width: 124, height: 124)
+                HaloLight(frame: frame, radius: 62, warm: true).opacity(0.8)
+                FracturedRing(radius: 62, time: seconds).frame(width: 146, height: 146)
             }
-            .frame(width: 290, height: 290)
+            .frame(width: 360, height: 360)
             let image = try #require(ImageRenderer(content: view).cgImage)
             let bitmap = NSBitmapImageRep(cgImage: image)
-            let shoulder = frame.section(0.65, radius: 80).point(center: CGPoint(x: 145, y: 145))
-            let sample = try #require(bitmap.colorAt(x: Int(shoulder.x), y: Int(shoulder.y))?.usingColorSpace(.sRGB))
-            #expect(sample.redComponent > sample.blueComponent)
+            for point in [(108, 180), (252, 180), (180, 108), (180, 252)] {
+                let sample = try #require(bitmap.colorAt(x: point.0, y: point.1)?.usingColorSpace(.sRGB))
+                #expect(sample.redComponent - sample.blueComponent > 0.018)
+            }
             if let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] {
                 let url = URL(fileURLWithPath: directory).appendingPathComponent("halo-flow-\(index).png")
                 try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
             }
         }
+    }
+
+    @Test @MainActor func tornRingLoopsButDoesNotStayStill() throws {
+        func render(at time: TimeInterval) throws -> Data {
+            let view = FracturedRing(radius: 62, time: time).frame(width: 150, height: 150)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        let start = try render(at: 0)
+        #expect(try render(at: FracturedRing.duration) == start)
+        #expect(try render(at: 1.86) != start)
     }
 
     enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }

@@ -22,7 +22,7 @@ struct DialogueStageView: View {
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height * 0.43)
             ZStack(alignment: .top) {
                 VoiceHalo(phase: state.phase, level: state.level, radius: radius)
-                    .frame(width: radius * 4.6, height: radius * 4.6)
+                    .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt)
                     .frame(width: markSize.width, height: markSize.height)
