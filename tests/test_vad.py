@@ -80,7 +80,7 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vad.energy_threshold, 0.002)
         mic.read.assert_awaited_once_with(timeout=0.05)
 
-    async def test_barge_in_keeps_quiet_onset_and_confirmation_with_570ms_tail(self):
+    async def test_queued_followup_keeps_quiet_onset_and_570ms_tail_without_cutting_playback(self):
         fsm, stop = ReachyFSM(None), asyncio.Event()
         speak, listen = VAD(energy_threshold=0.048), VAD()
         with patch.object(speak, "reset", wraps=speak.reset) as speak_reset, \
@@ -108,11 +108,11 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
 
             stt = SimpleNamespace(transcribe=AsyncMock(side_effect=transcribe))
             await fsm.listen_loop(duplex, listen, speak, stt, stop)
-        duplex.clear_spk.assert_called_once()
-        self.assertEqual(speak_reset.call_count, 2)
-        self.assertEqual(listen_reset.call_count, 2)
+        duplex.clear_spk.assert_not_called()
+        speak_reset.assert_called_once()
+        listen_reset.assert_called_once()
         stt.transcribe.assert_awaited_once()
-        self.assertEqual(fsm.transcripts.get_nowait(), (1, "hello"))
+        self.assertEqual(fsm.transcripts.get_nowait(), (None, "hello"))
 
     async def test_unspoken_continuation_caps_at_three_and_clears_on_speech(self):
         fsm, stop = ReachyFSM(None), asyncio.Event()
@@ -135,7 +135,7 @@ class VadTest(unittest.IsolatedAsyncioTestCase):
             await fsm.listen_loop(duplex, VAD(), VAD(energy_threshold=0.048), stt, stop)
         self.assertEqual([fsm.transcripts.get_nowait() for _ in words], [
             (1, "I'm trying"), (2, "I'm trying to find"), (3, "I'm trying to find the setting"),
-            (4, "to find the setting for this app"), (5, "new question"),
+            (4, "to find the setting for this app"), (None, "new question"),
         ])
         fsm.interrupt_turn(duplex)
         self.assertEqual(fsm._unspoken.append("fresh after explicit interruption", 1.0), "fresh after explicit interruption")

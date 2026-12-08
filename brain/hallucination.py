@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 # 整句命中即丢。这些是训练集里的片尾字幕，不是日常对话。
 _MARKERS = (
@@ -54,10 +55,20 @@ def norm_text(text: str) -> str:
     return _ALNUM.sub("", text).casefold()
 
 
-def is_echo(text: str, spoken_norm: str) -> bool:
-    """STT 文本与机器人刚播内容高度重合（互为子串）→ 判为回声。"""
+def is_echo(text: str, spoken_norm: str, *, approximate: bool = False) -> bool:
+    """只在播报保护期容许 STT 漏字/错字，不把零散相同词判为回声。"""
     cur = norm_text(text)
-    return len(cur) >= 4 and bool(spoken_norm) and (cur in spoken_norm or spoken_norm in cur)
+    if len(cur) < 4 or not spoken_norm:
+        return False
+    if cur in spoken_norm or spoken_norm in cur:
+        return True
+    if not approximate or len(cur) < 6:
+        return False
+    matches = SequenceMatcher(None, spoken_norm, cur, autojunk=False).get_matching_blocks()[:-1]
+    if not matches:
+        return False
+    span = matches[-1].a + matches[-1].size - matches[0].a
+    return sum(match.size for match in matches) >= 0.82 * max(len(cur), span)
 
 
 _FOLDED = tuple(_fold(m) for m in _MARKERS)

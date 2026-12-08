@@ -34,7 +34,7 @@ class ReachyFSM:
         self.mini = mini
         self.state = State.IDLE
         self.current_rms = self.mic_rms = 0.0
-        self.turn_id = 0
+        self.turn_id = self._speech_stop = 0
         self.dialogue = None
         self.facts = FactQueries()
         self.voice_output = asyncio.Lock()
@@ -42,7 +42,8 @@ class ReachyFSM:
         self._guard_until = 0.0
         self._spoken_norm = ""
         self._unspoken = Unspoken()
-        self.transcripts: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
+        # A deferred transcript gets a turn ID only after the speaker releases playback.
+        self.transcripts: asyncio.Queue[tuple[int | None, str]] = asyncio.Queue()
         self._duplex = None
         self.dsp = make_dsp(BLACKHOLE_BAND if config.music_audio_device else LOW_BAND)
         self.capture = None
@@ -79,7 +80,7 @@ class ReachyFSM:
             music.exit_by_user("手势 stop")
         elif gesture == "stop" and self.state is State.SPEAKING and self._duplex is not None:
             print("[GESTURE] 触发 stop → 打断播报", flush=True)
-            self.interrupt_turn(self._duplex)
+            self.stop_speaking(self._duplex)
         elif gesture == "wave":
             print("[GESTURE] 触发 wave → 唤醒+示意", flush=True)
             self.affect.on_speech(now); self.overlay.trigger("perk", now)
@@ -94,22 +95,27 @@ class ReachyFSM:
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         self._tts = tts  # 供主动问候播放固定短句（不经过 LLM）
         while not stop_event.is_set():
-            self.transition(State.LISTENING)
+            if not self.voice_output.locked():
+                self.transition(State.LISTENING)
             turn, text = await self.transcripts.get()
-            if stop_event.is_set():
-                return
-            if turn < self.turn_id:
-                continue  # 过期轮，直接丢弃
-            if is_dance_command(text):
-                self.transition(State.DANCING); self.interrupt_turn(duplex); self.gaze.reset()
-                await self._dance.session(duplex, stop_event); duplex.drain()
-                continue
             await self._generate_and_speak(turn, text, llm, tts, duplex, stop_event)
     async def _generate_and_speak(self, turn, text, llm, tts, duplex, stop_event) -> None:
         from brain.turn import generate_and_speak
 
+        stop_serial = self._speech_stop
         async with self.voice_output:
-            await generate_and_speak(self, turn, text, llm, tts, duplex, stop_event)
+            if stop_event.is_set() or stop_serial != self._speech_stop:
+                return
+            if turn is None:
+                self.turn_id += 1
+                turn = self.turn_id
+            if turn != self.turn_id:
+                return
+            if is_dance_command(text):
+                self.transition(State.DANCING); self.interrupt_turn(duplex); self.gaze.reset()
+                await self._dance.session(duplex, stop_event); duplex.drain()
+            else:
+                await generate_and_speak(self, turn, text, llm, tts, duplex, stop_event)
 
     def _reset_cues(self) -> None:
         self.overlay.reset()
@@ -124,6 +130,14 @@ class ReachyFSM:
             self._unspoken.clear()
         self._interrupt.set(); duplex.clear_spk(); self.body.reset(); self._reset_cues()
         self.dialogue_event("interrupted")
+
+    def stop_speaking(self, duplex) -> None:
+        self._speech_stop += 1
+        self.turn_id += 1
+        while not self.transcripts.empty():
+            self.transcripts.get_nowait()
+        self.affect.on_interrupt(time.monotonic())
+        self.interrupt_turn(duplex)
 
     def _on_speech_start(self) -> None:
         now = time.monotonic()
