@@ -203,4 +203,9 @@ kill -TERM <ppid=1 的孤儿>; sudo purge  # 彻底归零要重启
 ```
 
 避免复发：一次只跑一套（`main.py` 与 Console 都要 TTS + UAC 设备）；`app/bridge.py` 现带
-parent watchdog，父进程消失 3 s 内自退；不聊天时 `pkill -f mlx_lm.server` 可腾 3 GB。
+parent watchdog，父进程消失 3 s 内自退，并在下次启动时自动 `sweep()` 掉上次残留；不聊天时
+`pkill -f mlx_lm.server` 可腾 3 GB。
+
+自动清理：Console 每次启动都会跑 `app/reclaim.py` 的 sweep（只动 `ppid=1` 的本仓库进程）；
+想手动体检/清理用 `python scripts/reclaim.py [--kill] [--purge]`，会打印每个孤儿的 footprint
+和清理前后的 swap。注意 swap 文件由内核按压力回收，没有“立即归还”的接口。
