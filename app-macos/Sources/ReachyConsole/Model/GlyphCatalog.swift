@@ -41,12 +41,12 @@ nonisolated extension ConsolePreferences.Mark {
 
     var usesSharedPose: Bool {
         switch category {
-        case .geometry, .instrument, .space: true
+        case .geometry, .space: true
         default: self == .dots
         }
     }
 
-    var hasIdleMotion: Bool { !usesSharedPose && self != .sleepCross }
+    var hasIdleMotion: Bool { !usesSharedPose && self != .sleepCross && category != .instrument }
     var isCompactEye: Bool { self != .dots && (category == .single || category == .paired) }
 
     var title: String {

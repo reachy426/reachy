@@ -22,10 +22,11 @@ nonisolated struct LivingGlyphs {
 
     private func divide() {
         let stretch = 0.5 + 0.5 * drive.wave(5.6, -0.08)
-        let gap = 0.25 + 0.36 * stretch
+        let pinch = 0.25 * drive.tap()
+        let gap = 0.25 + 0.36 * stretch + 0.20 * pinch
         let r = 0.30 - 0.03 * stretch
-        let neck = max(0, 0.27 - 0.39 * stretch)
-        let split = GlyphDrive.ease((stretch - 0.60) / 0.21)
+        let neck = max(0, 0.27 - 0.39 * stretch - pinch * 0.56)
+        let split = GlyphDrive.ease((stretch + pinch - 0.60) / 0.21)
         if split < 1 {
             let outline = Path { p in
                 p.move(to: pen.point(0, -neck))
@@ -49,7 +50,7 @@ nonisolated struct LivingGlyphs {
         for index in 0..<7 {
             let n = Double(index)
             let a = n * 2.4
-            let length = spread * (0.72 + 0.24 * cos(n * 2.1))
+            let length = spread * (0.72 + 0.24 * cos(n * 2.1)) + 0.23 * drive.tap(after: n * 0.011)
             let tip = (length * cos(a), length * sin(a))
             let fork = (tip.0 * 0.57 - tip.1 * 0.17, tip.1 * 0.51 + tip.0 * 0.11)
             let twig = (fork.0 - tip.1 * 0.38, fork.1 + tip.0 * 0.38)
@@ -60,8 +61,9 @@ nonisolated struct LivingGlyphs {
     }
 
     private func jelly() {
-        let lift = drive.wave(3.2) * 0.11
-        let span = 0.56 - lift * 0.34
+        let pump = drive.tap()
+        let lift = drive.wave(3.2) * 0.11 - 0.12 * pump
+        let span = 0.56 - lift * 0.34 - 0.18 * pump
         let hood = Path { p in
             p.move(to: pen.point(-span, -0.09 + lift))
             p.addQuadCurve(to: pen.point(span, -0.09 + lift), control: pen.point(0, -0.89 + lift * 2.1))
@@ -72,7 +74,7 @@ nonisolated struct LivingGlyphs {
         pen.stroke(hood, pen.ink)
         for i in -2...2 {
             let x = Double(i) * 0.17
-            let sway = 0.13 * drive.wave(3.2, x * 0.43 - 0.22)
+            let sway = 0.13 * drive.wave(3.2, x * 0.43 - 0.22) + x * 0.56 * drive.tap(after: 0.035)
             let end = 0.68 - abs(x) * 0.45 + lift * 0.28
             let stream = Path { p in
                 p.move(to: pen.point(x, 0.012 + lift))
@@ -85,11 +87,12 @@ nonisolated struct LivingGlyphs {
 
     private func scatter() {
         pen.stroke(pen.poly([(-0.76, 0.51), (-0.55, 0.22), (-0.43, 0.06), (-0.31, 0.02)]), pen.ink, 1.6)
+        let blast = drive.tap(after: 0.015)
         for i in 0..<13 {
             let n = Double(i)
             let t = (drive.phase(3.8) + n * 0.121).truncatingRemainder(dividingBy: 1)
-            let x = -0.33 + (0.77 + n * 0.027) * t
-            let y = 0.03 - (0.65 + n * 0.044) * t + (0.38 + 0.26 * sin(n * 1.5)) * t * t
+            let x = -0.33 + (0.77 + n * 0.027) * t + 0.28 * blast * (1 - t)
+            let y = 0.03 - (0.65 + n * 0.044) * t + (0.38 + 0.26 * sin(n * 1.5)) * t * t - 0.17 * blast
             let size = (0.035 + 0.019 * cos(n * 8)) * (1 + 0.23 * drive.energy)
             let life = GlyphDrive.ease(t / 0.1) * GlyphDrive.ease((1 - t) / 0.26)
             pen.fill(pen.ellipse(x, y, size, size), (i % 4 == 0 ? pen.cool : pen.ink).opacity(life))
@@ -106,8 +109,9 @@ nonisolated struct LivingGlyphs {
         pen.stroke(shell)
         for i in -5...5 {
             let x = Double(i) * 0.126
-            let y = (0.33 - x * x * 0.62) * (1 + 0.09 * drive.wave(4.2, x))
-            let bright = i == drive.frame(11, over: 4.1) - 5
+            let ripple = drive.tap(after: abs(x) * 0.10)
+            let y = (0.33 - x * x * 0.62) * (1 + 0.09 * drive.wave(4.2, x)) + 0.12 * ripple
+            let bright = i == (drive.kickIndex.map { $0 % 11 } ?? drive.frame(11, over: 4.1)) - 5
             pen.stroke(pen.poly([(x + 0.078, -y - x * 0.06), (x, 0), (x - 0.080, y - x * 0.06)]),
                        bright ? pen.cool : pen.ink.opacity(0.50), bright ? 1.4 : 0.68)
         }
@@ -116,7 +120,8 @@ nonisolated struct LivingGlyphs {
     private func exuvia() {
         for i in 0..<3 {
             let age = (drive.phase(4.3) + Double(i) * 0.39).truncatingRemainder(dividingBy: 1)
-            let lift = i == 0 ? 0 : GlyphDrive.ease(age)
+            let peel = drive.tap(after: 0.026 + Double(i) * 0.018)
+            let lift = i == 0 ? -0.17 * peel : GlyphDrive.ease(age) + 0.22 * peel
             let fade = GlyphDrive.ease(age / 0.24) * GlyphDrive.ease((1 - age) / 0.28)
             let x = -0.17 + lift * 0.79
             let y = 0.11 - lift * 0.42
@@ -131,7 +136,7 @@ nonisolated struct LivingGlyphs {
     }
 
     private func fern() {
-        let advance = 0.80 + 0.20 * drive.wave(5.7)
+        let advance = 0.80 + 0.20 * drive.wave(5.7) + 0.64 * drive.tap(after: 0.016)
         let stem = (0...40).map { i -> (Double, Double) in
             let t = Double(i) / 40
             let angle = -0.62 + t * (5.45 + advance)
@@ -156,7 +161,10 @@ nonisolated struct LivingGlyphs {
             let blend = GlyphDrive.ease(slot - Double(index))
             let (ax, ay) = ledge[index], (bx, by) = ledge[index + 1]
             let r = (0.064 + Double(i) * 0.032) * GlyphDrive.ease(t / 0.08) * GlyphDrive.ease((1 - t) / 0.11)
-            pen.fill(pen.ellipse(ax + (bx - ax) * blend, ay + (by - ay) * blend - r, r * (1.1 + 0.25 * blend), r),
+            let wobble = drive.tap(after: 0.018 * Double(i))
+            let y = ay + (by - ay) * blend - r
+            pen.fill(pen.ellipse(ax + (bx - ax) * blend, y + 0.36 * r * wobble,
+                                 r * (1.1 + 0.25 * blend + 0.72 * wobble), r * (1 - 0.36 * wobble)),
                      i.isMultiple(of: 2) ? pen.cool : pen.ink)
         }
     }
@@ -166,7 +174,7 @@ nonisolated struct LivingGlyphs {
             let n = Double(i)
             let x = (n - 5) * 0.138 + 0.075 * drive.wave(4.6, n * 0.14)
             let y = 0.36 * sin(n * 0.33 - 1.9) + 0.18 * drive.wave(4.2, n * 0.09)
-            let tip = 0.043 + 0.085 * abs(drive.wave(1.64, n * 0.19))
+            let tip = 0.043 + 0.085 * abs(drive.wave(1.64, n * 0.19)) + 0.15 * drive.tap(after: n * 0.008)
             pen.stroke(pen.poly([(x - 0.068, y - tip), (x, y), (x + 0.068, y - tip * 0.73)]),
                        i == 7 ? pen.cool : pen.ink.opacity(0.58 + 0.038 * n), i == 7 ? 1.4 : 0.9)
         }
@@ -175,7 +183,7 @@ nonisolated struct LivingGlyphs {
     private func contours() {
         for i in 0..<4 {
             let n = Double(i)
-            let radius = 0.23 + 0.16 * n
+            let radius = 0.23 + 0.16 * n + 0.13 * drive.tap(after: n * 0.027)
             let path = (0...37).map { j -> (Double, Double) in
                 let a = Double(j) * 2 * .pi / 37
                 let s = radius + 0.08 * sin(a * 3 + n * 0.71) + 0.052 * drive.wave(5, a / .pi + n * 0.09)

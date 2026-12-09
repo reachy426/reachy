@@ -40,6 +40,38 @@ struct GlyphCatalogTests {
         #expect(try render(.sleepCross, at: 8) == render(.sleepCross))
     }
 
+    @Test(arguments: Mark.allCases.filter { !$0.usesSharedPose }) @MainActor
+    func everyLocalGlyphRespondsToKickAtFixedClockWithoutVoice(mark: Mark) throws {
+        let still = try render(mark, at: 0.32)
+        let attacks = [0.038, 0.067, 0.115]
+        #expect(try attacks.contains { age in
+            try render(mark, at: 0.32, kick: GlyphKick(age: age, strength: 0.95), kickIndex: 1) != still
+        })
+    }
+
+    @Test(arguments: Mark.Category.raster.marks) @MainActor
+    func rasterAdvancesOnlyOnKicksAndDoesNotReverseDuringDecay(mark: Mark) throws {
+        let exposures = try (0..<4).map { index in
+            let frame = try render(mark, at: 0.14, kick: GlyphKick(age: 0.04, strength: 0.9), kickIndex: index)
+            #expect(try render(mark, at: 2.19, kickIndex: index) == frame)
+            return frame
+        }
+        for index in exposures.indices {
+            #expect(exposures[index] != exposures[(index + 1) % exposures.count])
+        }
+    }
+
+    @Test @MainActor func offlineCrossIgnoresKicksAndPixelBlinkHoldsItsShape() throws {
+        let kick = GlyphKick(age: 0.064, strength: 1)
+        #expect(try render(.sleepCross, kick: kick, kickIndex: 1, off: true) == render(.sleepCross, off: true))
+        for mark in [Mark.dotEye, .twinPixels] {
+            let closed = try render(mark, at: 0.5, kick: kick)
+            #expect(try closed != render(mark, at: 0.5))
+            #expect(try closed == render(mark, at: 0.5, kick: GlyphKick(age: 0.071, strength: 1)))
+            #expect(try render(mark, at: 0.5, kick: GlyphKick(age: 0.20, strength: 1)) == render(mark, at: 0.5))
+        }
+    }
+
     @Test @MainActor func thumbnailsHaveVisibleDistinctShapesAndCompactEyes() throws {
         var appearances = Set<Data>()
         for mark in Mark.allCases {
@@ -89,14 +121,16 @@ struct GlyphCatalogTests {
         }
     }
 
-    @MainActor private func bitmap(_ mark: Mark, at time: Double = 0, arrival: Double? = nil) throws -> NSBitmapImageRep {
-        let glyph = StageGlyph(preset: mark, radius: 20, time: time, arrival: arrival)
-            .frame(width: 48, height: 48)
+    @MainActor private func bitmap(_ mark: Mark, at time: Double = 0, arrival: Double? = nil,
+                                    kick: GlyphKick? = nil, kickIndex: Int? = nil, off: Bool = false) throws -> NSBitmapImageRep {
+        let glyph = StageGlyph(preset: mark, radius: 20, time: time, reachyOff: off, arrival: arrival,
+                               kick: kick, kickIndex: kickIndex).frame(width: 48, height: 48)
         return try NSBitmapImageRep(cgImage: #require(ImageRenderer(content: glyph).cgImage))
     }
 
-    @MainActor private func render(_ mark: Mark, at time: Double = 0, arrival: Double? = nil) throws -> Data {
-        let bitmap = try bitmap(mark, at: time, arrival: arrival)
+    @MainActor private func render(_ mark: Mark, at time: Double = 0, arrival: Double? = nil,
+                                    kick: GlyphKick? = nil, kickIndex: Int? = nil, off: Bool = false) throws -> Data {
+        let bitmap = try bitmap(mark, at: time, arrival: arrival, kick: kick, kickIndex: kickIndex, off: off)
         return try #require(bitmap.representation(using: .png, properties: [:]))
     }
 }

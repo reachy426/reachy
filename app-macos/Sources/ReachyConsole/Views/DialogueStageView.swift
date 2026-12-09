@@ -61,7 +61,7 @@ struct DialogueStageView: View {
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
                            pitch: state.pitch, accent: state.accent, cadence: state.cadence,
-                           kick: pulsing ? beat.kick : nil, reachyOff: model.reachyOff)
+                           kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: model.reachyOff)
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 if musicTextVisible, appearance.musicTitle.visible, let title = model.musicText.title {

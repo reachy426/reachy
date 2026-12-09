@@ -13,7 +13,8 @@ nonisolated struct TwinGlyphs {
         let gap = 0.43 + 0.035 * drive.energy
         for side in [-1.0, 1.0] {
             let x = side * gap
-            let open = drive.lid(side > 0 ? 0.032 : 0)
+            let lag = side > 0 ? 0.032 : 0
+            let open = drive.lid(lag, beatLag: lag)
             let color = side > 0 ? pen.cool : pen.ink
             switch preset {
             case .twinEyes:
@@ -35,7 +36,7 @@ nonisolated struct TwinGlyphs {
                 let a = (0.07 + (1 - open) * 0.13) * (1 + side * drive.tone * 0.40)
                 pen.fill(crescent(x, a, 0.04 + open * 0.066), color)
             case .twinAsymmetry:
-                let wink = side < 0 ? drive.lid(0.22) : 1 - 0.25 * (1 - open)
+                let wink = side < 0 ? drive.lid(0.22, squeeze: 0.85) : 1 - 0.25 * (1 - open)
                 let radius = side < 0 ? 0.22 : 0.098
                 let y = side * (0.048 + drive.tone * 0.064)
                 pen.fill(pen.ellipse(x, y, radius, radius * (0.22 + 0.78 * wink)), color)
@@ -63,14 +64,14 @@ nonisolated struct TwinGlyphs {
     }
 
     private func pixels() {
-        let lids = [drive.lid(), drive.lid(0.035)]
+        let lids = [drive.pixelLid(), drive.pixelLid(0.035, beatLag: 0.024)]
         GlyphPixels.draw(pen, columns: 15, rows: 5, step: 0.104) { x, y in
             let side = x < 0 ? 0 : 1
             let dx = abs(x) - 4
             guard abs(dx) <= 1 else { return .blank }
             let open = lids[side]
-            if open < 0.27 { return y == 0 ? (side == 1 ? .accent : .ink) : .blank }
-            if open < 0.63 && abs(y) > 1 { return .blank }
+            if open == 0 { return y == 0 ? (side == 1 ? .accent : .ink) : .blank }
+            if open == 1 && abs(y) > 1 { return .blank }
             if abs(y) == 2 && dx != 0 { return .blank }
             if dx == 0 && y == 0 { return .ghost }
             return side == 1 ? .accent : .ink
@@ -107,9 +108,11 @@ nonisolated struct TwinGlyphs {
             pen.fill(pen.ellipse(x, y, 0.165 - 0.044 * droop, 0.17 - 0.137 * droop), color.opacity(1 - strike))
         }
         guard strike > 0 else { return }
+        let tap = drive.tap(after: side > 0 ? 0.025 : 0) * settle
         let arm = 0.041 + 0.128 * strike
-        let skew = side * (0.031 - 0.025 * settle)
+        let skew = side * (0.031 - 0.025 * settle) + 0.09 * tap * drive.kickDirection
         pen.stroke(pen.poly([(x - arm - skew, y - arm), (x + arm + skew, y + arm)]), color.opacity(strike), 1.75)
-        pen.stroke(pen.poly([(x - arm + skew, y + arm), (x + arm - skew, y - arm)]), color.opacity(strike), 1.75)
+        pen.stroke(pen.poly([(x - arm + skew, y + arm + 0.055 * tap), (x + arm - skew, y - arm - 0.055 * tap)]),
+                   color.opacity(strike), 1.75)
     }
 }

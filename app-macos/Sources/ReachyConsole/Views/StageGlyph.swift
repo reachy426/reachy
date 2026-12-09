@@ -10,6 +10,8 @@ struct StageGlyph: View {
     var accent: Double = 0
     var reachyOff = false
     var arrival: Double? = nil
+    var kick: GlyphKick? = nil
+    var kickIndex: Int? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -22,7 +24,8 @@ struct StageGlyph: View {
             let energy = level
             let tone = pitch * energy
             let pi = Double.pi
-            let drive = GlyphDrive(time: time, energy: energy, tone: tone, accent: accent)
+            let drive = GlyphDrive(time: time, energy: energy, tone: tone, accent: accent,
+                                   kick: reachyOff && preset == .sleepCross ? nil : kick, kickIndex: kickIndex)
             let pen = GlyphBrush(context: context, center: center, radius: r, width: width, ink: ink, cool: cool)
             let point = pen.point
             let ellipse = pen.ellipse
@@ -137,11 +140,10 @@ struct StageGlyph: View {
             case .counterweight, .domino, .flywheel, .escapement, .hangingYoke, .ratchetLatch,
                  .marbleTrack, .foldLever, .dropPress, .overstack:
                 KineticGlyphs(pen: pen, drive: drive).draw(preset)
-            case .spectrum, .telegraph, .needle, .shutter, .helix, .arcTree, .magnetic, .shuttle, .bellows, .parallax:
-                InstrumentGlyphs(pen: pen, energy: energy, tone: tone, accent: accent, time: time,
-                                 customizedAccent: custom != nil).draw(preset)
+            case .spectrum, .telegraph, .needle, .shutter, .helix, .arcTree, .magnetic, .shuttle, .bellows, .parallax, .pixelFocus:
+                InstrumentGlyphs(pen: pen, drive: drive, customizedAccent: custom != nil).draw(preset)
             case .starGate, .terrain, .docking, .uplink, .transfer, .tomogram, .synapse,
-                 .lunarRelay, .registry, .pixelFocus, .celCockpit:
+                 .lunarRelay, .registry, .celCockpit:
                 CinemaGlyphs(pen: pen, energy: energy, tone: tone, accent: accent, time: time).draw(preset)
             }
         }

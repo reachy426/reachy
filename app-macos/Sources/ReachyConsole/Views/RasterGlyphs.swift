@@ -3,7 +3,17 @@ nonisolated struct RasterGlyphs {
     let drive: GlyphDrive
 
     func draw(_ mark: ConsolePreferences.Mark) {
-        let tick = drive.frame(12, over: 2.64)
+        let tick: Int
+        if let index = drive.kickIndex {
+            // Each Kick exposes a different held image; no timer advances it between beats.
+            tick = switch mark {
+            case .foldedPrint: [0, 3, 5, 7][index % 4]
+            case .inkStamp, .pinholeFilm: [0, 2, 4, 6][index % 4]
+            default: index % 4 * 3
+            }
+        } else {
+            tick = drive.frame(12, over: 2.64)
+        }
         GlyphPixels.draw(pen, columns: 17, rows: 13, step: 0.108) { x, y in
             switch mark {
             case .afterimage: echo(x, y, tick)

@@ -1,18 +1,20 @@
 import SwiftUI
 
-extension CinemaGlyphs {
-    /// A dot matrix with one smooth, continuous focus contour. No brand marks.
+extension InstrumentGlyphs {
+    /// The grid stays put while the focal stripe steps across the raster.
     nonisolated func pixelFocus() {
-        let shift = tone * 0.18
+        let energy = drive.energy
+        let shift = drive.tone * 0.18
         let spread = 0.30 + energy * 0.35
+        let scan = drive.kickIndex.map { [-3, -1, 1, 3, 1, -1][$0 % 6] }
         for row in -3...3 {
             for column in -4...4 {
                 let x = Double(column) * 0.18
                 let y = Double(row) * 0.18
                 let distance = hypot(x - shift, y * (1 - energy * 0.18))
                 let intensity = max(0, 1 - distance / (0.40 + spread))
-                let r = 0.025 + intensity * 0.029
-                let selected = abs(distance - spread) < 0.10
+                let selected = scan.map { column == $0 && abs(row) < 3 } ?? (abs(distance - spread) < 0.10)
+                let r = 0.025 + intensity * 0.029 + (selected && scan != nil ? 0.043 : 0)
                 pen.fill(pen.ellipse(x, y, r, r), selected ? pen.cool : pen.ink.opacity(0.27 + intensity * 0.65))
             }
         }
@@ -21,7 +23,9 @@ extension CinemaGlyphs {
                            cornerRadius: pen.radius * (0.29 + 0.18 * energy))
         pen.stroke(contour, pen.ink.opacity(0.39), 0.85)
     }
+}
 
+extension CinemaGlyphs {
     /// An '80s cel-animation instrument: a banked attitude tape and two block gauges.
     nonisolated func celCockpit() {
         for side in [-1.0, 1] {

@@ -19,7 +19,6 @@ nonisolated struct CinemaGlyphs {
         case .synapse: synapse()
         case .lunarRelay: lunarRelay()
         case .registry: registry()
-        case .pixelFocus: pixelFocus()
         case .celCockpit: celCockpit()
         default: break
         }

@@ -8,6 +8,7 @@ struct ReachyMark: View {
     var accent: Double = 0
     var cadence: Double = 0
     var kick: MusicStageBeat.Pulse? = nil
+    var kickIndex: Int? = nil
     var reachyOff = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageFullScreen) private var fullScreen
@@ -37,15 +38,15 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    let animate = !reduceMotion && (profile.mark.hasIdleMotion || profile.motion != .voice
-                        || profile.glitch || level > 0 || kick != nil)
+                    let animate = !reduceMotion && (profile.mark.hasIdleMotion || profile.glitch
+                        || (profile.mark.usesSharedPose && profile.motion != .voice) || level > 0 || kick != nil)
                     Group {
                         if profile.mark == .sleepCross {
                             crossGlyph(radius: radius)
                         } else {
                             StageFrames(interval: 1.0 / 60, paused: !animate) { date in
                                 let pulse = reduceMotion ? 0 : kick?.energy(at: date) ?? 0
-                                animatedGlyph(radius: radius, time: clock.time(at: date), pulse: pulse)
+                                animatedGlyph(radius: radius, time: clock.time(at: date), at: date)
                                     .scaleEffect(profile.mark.usesSharedPose ? 1 + 0.16 * pulse : 1)
                             }
                         }
@@ -70,9 +71,10 @@ struct ReachyMark: View {
     }
 
     private func crossGlyph(radius: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: crossStarted == nil || reduceMotion)) { tick in
+        let following = !reachyOff && kick != nil
+        return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion || (crossStarted == nil && !following))) { tick in
             let time = crossStarted.map { max(0, tick.date.timeIntervalSince($0)) * profile.speed }
-            animatedGlyph(radius: radius, time: time ?? 0, arrival: reduceMotion ? nil : time)
+            animatedGlyph(radius: radius, time: time ?? 0, at: tick.date, arrival: reduceMotion ? nil : time)
         }
         .task(id: reduceMotion ? nil : reachyOff) {
             guard !reduceMotion else { crossStarted = nil; return }
@@ -83,16 +85,21 @@ struct ReachyMark: View {
         }
     }
 
-    @ViewBuilder private func animatedGlyph(radius: CGFloat, time: Double, pulse: Double = 0, arrival: Double? = nil) -> some View {
+    @ViewBuilder private func animatedGlyph(radius: CGFloat, time: Double, at date: Date, arrival: Double? = nil) -> some View {
         let voiced = profile.mark != .sleepCross && (phase == .listening || phase == .speaking)
         let energy = voiced && !reduceMotion ? sqrt(max(0, min(1, level))) : 0
         let tone = voiced && !reduceMotion ? pitch : 0
         let attack = voiced && !reduceMotion ? accent : 0
         let clock = reduceMotion ? 0 : time
         let legacy = profile.mark.usesSharedPose
-        let signal = legacy ? attack : max(attack, pulse * 0.62)
-        let body = StageGlyph(preset: profile.mark, radius: radius, level: legacy ? energy : max(energy, pulse * 0.54),
-                              time: clock, pitch: tone, accent: signal, reachyOff: reachyOff, arrival: arrival)
+        let signal = legacy || reduceMotion || (reachyOff && profile.mark == .sleepCross)
+            ? attack : max(attack, (kick?.energy(at: date) ?? 0) * 0.62)
+        let localKick = legacy || reduceMotion ? nil : kick.map {
+            GlyphKick(age: date.timeIntervalSince($0.at), strength: $0.strength, duration: $0.duration)
+        }
+        let body = StageGlyph(preset: profile.mark, radius: radius, level: energy, time: clock, pitch: tone,
+                              accent: attack, reachyOff: reachyOff, arrival: arrival,
+                              kick: localKick, kickIndex: reduceMotion ? nil : kickIndex)
             .modifier(StageEffects(radius: radius, time: clock, signal: signal,
                                    glitch: profile.glitch, stripe: profile.stripe, reduced: reduceMotion))
         if legacy {

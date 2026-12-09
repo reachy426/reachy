@@ -63,7 +63,7 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test(arguments: ConsolePreferences.Mark.allCases.filter(\.usesSharedPose)) @MainActor
+    @Test(arguments: ConsolePreferences.Mark.allCases.filter { $0.usesSharedPose || $0.category == .instrument }) @MainActor
     func originalGlyphsKeepTheirPitchAndLoudnessResponse(preset: ConsolePreferences.Mark) throws {
         func render(_ level: Double, _ pitch: Double) throws -> Data {
             let view = StageGlyph(preset: preset, radius: 53, level: level, time: 0.4,

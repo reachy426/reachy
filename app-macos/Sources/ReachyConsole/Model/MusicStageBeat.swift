@@ -23,6 +23,7 @@ nonisolated struct MusicStageBeat {
     }
 
     private(set) var kick: Pulse?
+    private(set) var kickIndex: Int?
     private(set) var accent: Pulse?
 
     var end: Date? { [kick?.end, accent?.end].compactMap { $0 }.max() }
@@ -39,7 +40,10 @@ nonisolated struct MusicStageBeat {
             guard let value = event.data[key]?.double, value.isFinite, value > 0 else { return nil }
             return Pulse(strength: min(1, sqrt(value)), at: at, duration: duration)
         }
-        if let next = pulse("kick", duration: 0.21) { kick = next }
+        if let next = pulse("kick", duration: 0.21) {
+            kick = next
+            kickIndex = (kickIndex ?? -1) + 1
+        }
         if let next = pulse("accent", duration: 0.36) { accent = next }
     }
 }

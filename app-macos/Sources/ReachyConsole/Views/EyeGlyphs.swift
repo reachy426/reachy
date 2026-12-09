@@ -24,7 +24,7 @@ nonisolated struct EyeGlyphs {
             pen.fill(pen.poly([(x, -top), (x + width, 0), (x, top * 0.70), (x - width, 0)], closed: true), pen.cool)
         case .irisEye:
             let open = 0.20 + 0.80 * drive.lid(0.40)
-            let turn = drive.wave(6.1) * 0.24 + drive.tone * 0.4
+            let turn = drive.wave(6.1) * 0.24 + drive.tone * 0.4 + drive.sway() * 0.23
             for index in 0..<5 {
                 let a = 2 * .pi * Double(index) / 5 + turn
                 let point = polar(0.38, a)
@@ -43,17 +43,17 @@ nonisolated struct EyeGlyphs {
             pupil(gaze - 0.06, 0, 0.085 * open, 0.074 * open)
         case .radarEye:
             let open = drive.lid(0.32)
-            let x = 0.21 + gaze * 1.25
+            let x = 0.21 + gaze * 1.25 + 0.16 * drive.sway()
             lash(-0.77, x + 0.12, -0.24 * open - 0.02, color: pen.ink.opacity(0.66), weight: 1.57)
             let tip = x + 0.32 * open
             pen.stroke(pen.poly([(x + 0.11, 0.12 * open), (tip, 0.044), (tip + 0.11, -0.035)]), pen.cool, 1.2)
             pupil(x, -0.011, 0.075, 0.095 * open)
         case .dotEye:
-            let open = drive.lid(0.12)
-            let rows: [UInt16] = open > 0.66 ? [56, 198, 257, 198, 56]
-                : open > 0.24 ? [0, 124, 259, 124, 0] : [0, 0, 254, 0, 0]
+            let frame = drive.pixelLid(0.12)
+            let rows: [UInt16] = frame == 2 ? [56, 198, 257, 198, 56]
+                : frame == 1 ? [0, 124, 259, 124, 0] : [0, 0, 254, 0, 0]
             GlyphPixels.draw(pen, columns: 9, rows: 5, step: 0.115) { x, y in
-                if open > 0.24 && y == 0 && x == Int((gaze * 6).rounded()) { return .accent }
+                if y == 0 && x == Int((gaze * 6).rounded()) { return .accent }
                 return rows[y + 2] & (1 << (x + 4)) != 0 ? .ink : .blank
             }
         case .crescentEye:
@@ -84,7 +84,7 @@ nonisolated struct EyeGlyphs {
                 }
             }
         case .lensEye:
-            let x = gaze * 1.4 + 0.075 * drive.wave(3.1)
+            let x = gaze * 1.4 + 0.075 * drive.wave(3.1) + 0.17 * drive.sway()
             let open = drive.lid(0.49)
             for side in [-1.0, 1.0] {
                 let edge = side * 0.67
