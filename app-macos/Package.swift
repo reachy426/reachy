@@ -9,7 +9,7 @@ let package = Package(
             name: "ReachyConsole",
             path: "Sources/ReachyConsole",
             resources: [.copy("Resources/Demo"), .copy("Resources/Halo"), .copy("Resources/English.strings"),
-                        .copy("Resources/CaptionEffects.strings")],
+                        .copy("Resources/CaptionEffects.strings"), .copy("Resources/StageEffects.strings")],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
                 .defaultIsolation(MainActor.self),

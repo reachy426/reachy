@@ -48,9 +48,58 @@ static half4 arcade(float2 p, SwiftUI::Layer layer) {
     return half4(floor(rgb * 4.0h + threshold) * (a / 4.0h), a);
 }
 
-[[ stitchable ]] half4 stageDisplay(float2 position, SwiftUI::Layer layer, float kind, float time) {
-    if (kind == 1.0) return lcd(position, layer);
-    if (kind == 2.0) return vhs(position, layer, time);
-    if (kind == 3.0) return phosphor(position, layer);
-    return arcade(position, layer);
+static float phase(float time, float period) { return time * 6.2831853 / period; }
+
+static float2 spin(float2 p, float a) {
+    float s = sin(a), c = cos(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+static half4 litTint(half4 ink, half3 tint, half amount) {
+    half brightness = max(ink.r, max(ink.g, ink.b));
+    return half4(mix(ink.rgb, tint * brightness, amount), ink.a);
+}
+
+static half4 tube(float2 p, SwiftUI::Layer layer, float4 frame, float t) {
+    float2 uv = (p - frame.xy) / frame.zw;
+    float2 d = uv - 0.5;
+    float2 bend = clamp((p - (frame.xy + frame.zw * 0.5)) * (0.095 * dot(d, d)), -5.0, 5.0);
+    half4 main = layer.sample(p + bend);
+    half4 tail = layer.sample(p + bend - float2(0, 1.65));
+    half alpha = max(main.a, tail.a * 0.23h);
+    half3 phosphor = main.rgb * 0.92h + tail.rgb * 0.18h;
+    float raster = 1.0 - 0.19 * (1.0 - smoothstep(0.025, 0.30, abs(fract(p.y / 3.6) - 0.5)));
+    float wake = fract(t / 3.0 + 0.22 - uv.y);
+    float sweepHead = 1.0 - smoothstep(0.006, 0.046, min(wake, 1.0 - wake));
+    float sweepTail = smoothstep(0.014, 0.057, wake) * (1.0 - smoothstep(0.075, 0.21, wake));
+    half gain = half(raster * (1.0 + 0.12 * sweepHead - 0.23 * sweepTail));
+    return half4(min(phosphor * gain, half3(alpha)), alpha);
+}
+
+#include "StageLenses.h"
+#include "StageMaterials.h"
+
+[[ stitchable ]] half4 stageDisplay(float2 position, SwiftUI::Layer layer, float4 bounds,
+                                     float kind, float time, float hit) {
+    bounds.zw = max(bounds.zw, float2(1.0));
+    float2 center = bounds.xy + bounds.zw * 0.5;
+    float shortSide = min(bounds.z, bounds.w);
+    switch (int(kind)) {
+        case 1: return lcd(position, layer);
+        case 2: return vhs(position, layer, time);
+        case 3: return phosphor(position, layer);
+        case 4: return arcade(position, layer);
+        case 5: return tube(position, layer, bounds, time);
+        case 6: return loupe(position, layer, center, shortSide, time);
+        case 7: return cylinder(position, layer, center, shortSide, time);
+        case 8: return prism(position, layer, center, shortSide, time);
+        case 9: return kaleidoscope(position, layer, center, shortSide, time);
+        case 10: return honeycomb(position, layer, center, shortSide, time);
+        case 11: return lenticular(position, layer, center, shortSide, time);
+        case 12: return water(position, layer, center, shortSide, time);
+        case 13: return jelly(position, layer, center, shortSide, time, hit);
+        case 14: return frost(position, layer, center, shortSide, time);
+        case 15: return iridescent(position, layer, center, shortSide, time);
+        default: return layer.sample(position);
+    }
 }

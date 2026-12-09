@@ -3,26 +3,63 @@ import SwiftUI
 /// Only the stage image is sampled. Subtitles and controls stay sharp.
 struct StageDisplayOptics: ViewModifier {
     let mode: StageDisplayMode
+    var kick: MusicStageBeat.Pulse?
+    var preview = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let shaders = ShaderLibrary.bundle(ConsoleAssets.bundle)
 
     func body(content: Content) -> some View {
         if let kind = mode.shaderKind {
-            if mode == .vhs && !reduceMotion {
+            if mode.animates && !reduceMotion {
                 StageFrames(interval: 1.0 / 30, paused: false) { date in
-                    filtered(content, kind: kind, time: date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 240))
+                    filtered(content, kind: kind, frame: .resolve(mode: mode, at: date, reduceMotion: false,
+                                                                  kick: kick, preview: preview))
                 }
             } else {
-                filtered(content, kind: kind, time: 0)
+                filtered(content, kind: kind, frame: .still)
             }
         } else {
             content
         }
     }
 
-    private func filtered(_ content: Content, kind: Float, time: Double) -> some View {
-        content.layerEffect(Self.shaders.stageDisplay(.float(kind), .float(Float(time))),
-                            maxSampleOffset: CGSize(width: 16, height: 6))
+    private func filtered(_ content: Content, kind: Float, frame: StageOpticsFrame) -> some View {
+        content.layerEffect(Self.shaders.stageDisplay(.boundingRect, .float(kind), .float(frame.time), .float(frame.hit)),
+                            maxSampleOffset: CGSize(width: mode.sampleReach, height: mode.sampleReach))
+    }
+}
+
+nonisolated struct StageOpticsFrame: Equatable {
+    let time: Float
+    let hit: Float
+
+    static let still = Self(time: 0, hit: 0)
+
+    static func resolve(mode: StageDisplayMode, at date: Date, reduceMotion: Bool,
+                        kick: MusicStageBeat.Pulse? = nil, preview: Bool = false) -> Self {
+        guard mode.animates, !reduceMotion else { return .still }
+        let clock = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 240)
+        guard mode == .jelly else { return Self(time: Float(clock), hit: 0) }
+        let wobble: Double
+        if let kick {
+            wobble = recoil(age: date.timeIntervalSince(kick.at), strength: kick.strength)
+        } else {
+            wobble = preview ? recoil(age: clock.truncatingRemainder(dividingBy: 2.4), strength: 0.92) : 0
+        }
+        return Self(time: Float(clock), hit: Float(wobble))
+    }
+
+    static func recoil(age: TimeInterval, strength: Double) -> Double {
+        guard (0..<0.48).contains(age) else { return 0 }
+        let p = age / 0.48
+        return min(1, max(0, strength)) * min(1, age / 0.024) * pow(1 - p, 1.65) * cos(4 * .pi * p - 0.44)
+    }
+}
+
+extension Locale {
+    func stageEffect(_ key: String) -> String {
+        guard language.languageCode?.identifier != "zh" else { return key }
+        return ConsoleAssets.bundle.localizedString(forKey: key, value: ui(key), table: "StageEffects")
     }
 }
 

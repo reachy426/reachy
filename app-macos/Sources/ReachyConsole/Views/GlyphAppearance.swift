@@ -117,6 +117,7 @@ struct GlyphAppearance: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 158)
+        .modifier(StageDisplayOptics(mode: model.preferences.displayMode, preview: true))
         .clipped()
         .accessibilityHidden(true)
     }

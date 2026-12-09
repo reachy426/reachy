@@ -72,7 +72,7 @@ struct DialogueStageView: View {
                                kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: model.reachyOff)
                         .frame(width: markSize.width, height: markSize.height)
                 }
-                .modifier(StageDisplayOptics(mode: appearance.displayMode))
+                .modifier(StageDisplayOptics(mode: appearance.displayMode, kick: beat.kick))
                 .position(center)
                 if musicTextVisible, appearance.musicTitle.visible, let title = model.musicText.title {
                     DialogueTypeface(text: title, speaker: .musicTitle)
@@ -90,7 +90,7 @@ struct DialogueStageView: View {
         .background(StageFrameDriver(
             clock: clock,
             active: !reduceMotion && (pulsing || (musicPlaying && profile.haloEffect == .flow) || showGlow || state.phase == .listening
-                || state.phase == .speaking || appearance.displayMode == .vhs || profile.glitch || profile.mark.hasIdleMotion
+                || state.phase == .speaking || appearance.displayMode.animates || profile.glitch || profile.mark.hasIdleMotion
                 || (profile.mark.usesSharedPose && profile.motion != .voice) || (startupAt != nil && introActive)),
             fullScreen: fullScreen).frame(width: 0, height: 0))
         .task(id: beatEnd) {

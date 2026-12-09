@@ -49,7 +49,12 @@ struct AppearanceView: View {
             GlyphAppearance()
             Card(title: locale.ui("舞台显示")) {
                 Picker(locale.ui("舞台屏幕效果"), selection: $model.preferences.displayMode) {
-                    ForEach(StageDisplayMode.allCases) { mode in Text(locale.ui(mode.title)).tag(mode) }
+                    Text(locale.ui(StageDisplayMode.none.title)).tag(StageDisplayMode.none)
+                    ForEach(StageDisplayMode.Family.allCases) { family in
+                        Section(locale.stageEffect(family.rawValue)) {
+                            ForEach(family.modes) { mode in Text(locale.stageEffect(mode.title)).tag(mode) }
+                        }
+                    }
                 }
                 .pickerStyle(.menu)
                 Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)

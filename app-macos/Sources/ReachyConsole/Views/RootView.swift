@@ -85,11 +85,13 @@ struct ConsoleSurface: View {
                     .onExitCommand { showSettings = false }
             } else {
                 let black = fullScreen && model.preferences.oledBlack
+                let display = model.preferences.displayMode
                 ZStack {
                     if black { Color.black }
                     else { ConsoleGlass(reduceTransparency: reduceTransparency, fullScreen: fullScreen) }
+                    if display == .crt { StageDisplaySurface(mode: display) }
                     DialogueStageView(startupAt: startupAt)
-                    StageDisplaySurface(mode: model.preferences.displayMode)
+                    if display != .crt { StageDisplaySurface(mode: display) }
                 }
             }
         }
