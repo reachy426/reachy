@@ -15,7 +15,6 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     MediaSettings(draft: $draft)
-                    VersionsView()
                     runtimeCard
                     if BridgeProcess.testRepo == nil { secretsCard }
                     if let patch = model.lastPatch, patch.written?.isEmpty == false || !patch.needsRestart.isEmpty {
@@ -41,8 +40,13 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    SettingsSection(groups: ["conn", "tts_provider", "voice", "stt", "brain", "vlm",
-                                             "vision", "music", "drums", "presence"], draft: $draft)
+                    if model.settings?.items.isEmpty == false {
+                        DisclosureGroup(locale.ui("高级参数")) {
+                            SettingsSection(groups: ["conn", "tts_provider", "voice", "stt", "brain", "vlm",
+                                                     "vision", "music", "drums", "presence"], draft: $draft)
+                        }
+                    }
+                    VersionsView()
                 }
                 .padding(16)
             }

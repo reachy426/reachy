@@ -80,7 +80,9 @@ struct DialogueStageView: View {
                         .frame(maxWidth: min(680, proxy.size.width * 0.8))
                         .position(x: center.x, y: proxy.size.height * 0.23)
                 }
-                subtitles.padding(.top, proxy.size.height * 0.60)
+                DialogueStageCaptions(state: state, heard: heard,
+                                      lyric: musicTextVisible && appearance.musicLyric.visible ? model.musicText.line : nil)
+                    .padding(.top, proxy.size.height * 0.60)
                     .id(state.presentationID)
             }
         }
@@ -118,55 +120,6 @@ struct DialogueStageView: View {
 
     private var transitionTiming: Animation { .easeOut(duration: reduceMotion ? 0.16 : 0.22) }
 
-    private var transcriptTransition: AnyTransition {
-        guard !reduceMotion, model.preferences.transcriptStyle != "off" else { return .opacity }
-        let variation = Int(state.heardID.uuid.0) % 3
-        let emphatic = state.heardEnergy > 0.11 || ["happy", "surprised", "angry"].contains(state.heardEmotion)
-        let motion: AnyTransition = switch model.preferences.transcriptStyle == "random" ? variation : (emphatic ? 1 : 0) {
-        case 1: .scale(scale: 0.96).combined(with: .offset(y: 7))
-        case 2: .offset(x: variation == 2 ? -9 : 9)
-        default: .offset(y: 3)
-        }
-        return .asymmetric(insertion: .opacity.combined(with: motion), removal: .opacity)
-    }
-
-    private var subtitleTransition: AnyTransition {
-        .asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)),
-                    removal: .opacity)
-    }
-
-    private var subtitles: some View {
-        VStack(spacing: 8) {
-            ZStack {
-                if let heard {
-                    DialogueTypeface(text: locale.message("你：\(heard)"), speaker: .user)
-                        .foregroundStyle(ConsolePalette.muted).lineLimit(2)
-                        .id(state.heardID)
-                        .transition(transcriptTransition)
-                }
-            }
-            .animation(reduceMotion || model.preferences.transcriptStyle == "off" ? nil : transitionTiming, value: state.heardID)
-            .animation(transitionTiming, value: heard == nil)
-            ZStack {
-                if let caption = state.caption {
-                    DialogueTypeface(text: caption, speaker: .robot)
-                        .accessibilityLabel(locale.message("小瑞说：\(caption)"))
-                        .lineLimit(3).minimumScaleFactor(0.74)
-                        .id(caption)
-                        .transition(subtitleTransition)
-                } else if musicTextVisible, appearance.musicLyric.visible, let lyric = model.musicText.line {
-                    DialogueTypeface(text: lyric, speaker: .musicLyric)
-                        .foregroundStyle(ConsolePalette.muted)
-                        .lineLimit(3).minimumScaleFactor(0.74)
-                }
-            }
-            .animation(transitionTiming, value: state.caption)
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: 680)
-        .padding(.horizontal, 28)
-        .textSelection(.enabled)
-    }
 }
 
 struct TranscriptLamp: View {

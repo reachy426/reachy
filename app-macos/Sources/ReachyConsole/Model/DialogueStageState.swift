@@ -31,6 +31,7 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
     private(set) var heardEmotion = ""
     private(set) var heardAt: Date?
     private(set) var heardUntil: Date?
+    private(set) var transcriptDimmed = false
 
     mutating func apply(_ event: String, text: String? = nil, level: Double = 0,
                         pitch: Double = 0, accent: Double? = nil, emotion: String? = nil, at time: Date = .now) {
@@ -44,10 +45,12 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
             guard let text, !text.isEmpty else { return }
             phase = .speaking
             caption = text
+            if transcript(at: time) != nil { transcriptDimmed = true }
         case "transcript":
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             heard = text
             heardID = UUID()
+            transcriptDimmed = false
             heardEnergy = level.isFinite ? min(1, max(0, level)) : 0
             heardEmotion = emotion ?? ""
             heardAt = time
@@ -99,6 +102,7 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
         heard = nil
         heardAt = nil
         heardUntil = nil
+        transcriptDimmed = false
     }
 
     func transcript(at time: Date) -> String? {

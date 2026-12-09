@@ -95,18 +95,27 @@ struct DialogueRenderTests {
         #expect(StageEffects.strength(at: 1.27, signal: 0.8, reduced: true) == 0)
     }
 
-    enum Screen: String, CaseIterable, Sendable { case startup, window, fullScreen, listening, speaking, settings, voiceSettings }
+    enum Screen: String, CaseIterable, Sendable {
+        case startup, window, fullScreen, listening, speaking, settings, voiceSettings, musicSettings, appearance
+    }
 
     @Test(arguments: Screen.allCases) @MainActor
     func consoleRendersWithReachyPalette(screen: Screen) throws {
         let speaking = screen == .speaking
         let listening = screen == .listening
-        let settings = screen == .settings || screen == .voiceSettings
+        let panel: Panel? = switch screen {
+        case .settings: .overview
+        case .voiceSettings: .voice
+        case .musicSettings: .music
+        case .appearance: .appearance
+        default: nil
+        }
+        let settings = panel != nil
         let fullScreen = screen == .fullScreen || speaking || listening
         let model = AppModel(preferences: .init())
         model.stage = "connected"
         model.connected = true
-        if screen == .voiceSettings {
+        if settings {
             model.settings = try JSONDecoder().decode(SettingsCatalog.self, from: fixture("settings"))
         }
         model.session.active = speaking || listening
@@ -127,7 +136,7 @@ struct DialogueRenderTests {
                 }
             } else {
                 ConsoleSurface(showSettings: .constant(settings),
-                               selection: .constant(screen == .voiceSettings ? .voice : .overview),
+                               selection: .constant(panel ?? .overview),
                                fullScreen: fullScreen, reduceTransparency: true)
             }
         }

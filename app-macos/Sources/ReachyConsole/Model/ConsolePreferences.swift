@@ -51,7 +51,10 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var stageDisplayMode: StageDisplayMode?
     var stageOLED: Bool?
     var stageAutoHide: Bool?
-    var transcriptMotion: String?
+    var transcriptMotion: String? // Legacy transcript entrance preset.
+    var savedTranscriptMotion: CaptionMotion?
+    var savedReplyMotion: CaptionMotion?
+    var savedLyricMotion: CaptionMotion?
     var glyphAccent: UInt32?
     var reachyOffColor: UInt32?
     var reachyOffHaloTint: UInt32?
@@ -132,7 +135,24 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     }
     var oledBlack: Bool { get { stageOLED ?? false } set { stageOLED = newValue } }
     var hideControls: Bool { get { stageAutoHide ?? false } set { stageAutoHide = newValue } }
-    var transcriptStyle: String { get { transcriptMotion ?? "voice" } set { transcriptMotion = newValue } }
+    var transcriptCueMotion: CaptionMotion {
+        get { savedTranscriptMotion ?? .init() }
+        set { savedTranscriptMotion = newValue }
+    }
+    var replyCueMotion: CaptionMotion {
+        get { savedReplyMotion ?? .init() }
+        set { savedReplyMotion = newValue }
+    }
+    var lyricCueMotion: CaptionMotion {
+        get { savedLyricMotion ?? .init() }
+        set { savedLyricMotion = newValue }
+    }
+
+    mutating func restoreCaptionDefaults() {
+        savedTranscriptMotion = nil
+        savedReplyMotion = nil
+        savedLyricMotion = nil
+    }
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: "consoleAppearance"),

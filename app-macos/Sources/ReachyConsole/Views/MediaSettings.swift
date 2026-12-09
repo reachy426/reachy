@@ -22,20 +22,22 @@ struct MediaSettings: View {
         let items = model.settings?.items.filter { $0.group == "media" } ?? []
         if !items.isEmpty {
             Card(title: locale.ui("音视频设备"), subtitle: locale.ui("应用设备改动会重启后端并中断当前互动；音量即时生效")) {
-                VStack(spacing: 4) {
-                    ForEach(items) { item in
-                        SettingRow(item: item, draft: $draft, devices: choices(for: item.env))
+                ForEach(SettingsCluster.partition(items, group: "media")) { cluster in
+                    if let title = cluster.title {
+                        SettingsSubgroup(title: locale.ui(title)) { rows(cluster) }
+                    } else {
+                        rows(cluster)
                     }
-                    HStack {
-                        if loadFailed {
-                            Text(locale.ui("设备列表读取失败")).foregroundStyle(.orange)
-                        }
-                        Spacer()
-                        Button(locale.ui("刷新设备")) { refresh += 1 }
-                            .disabled(loading || model.client == nil)
-                    }
-                    .font(.caption)
                 }
+                HStack {
+                    if loadFailed {
+                        Text(locale.ui("设备列表读取失败")).foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    Button(locale.ui("刷新设备")) { refresh += 1 }
+                        .disabled(loading || model.client == nil)
+                }
+                .font(.caption)
             }
             .task(id: DeviceRequest(token: model.client?.token, refresh: refresh)) {
                 guard let client = model.client else { return }
@@ -47,6 +49,14 @@ struct MediaSettings: View {
                 loading = false
                 loadFailed = result == nil
                 if let result { devices["REACHY_CAMERA_DEVICE"] = result.cameras }
+            }
+        }
+    }
+
+    private func rows(_ cluster: SettingsCluster) -> some View {
+        VStack(spacing: 4) {
+            ForEach(cluster.items) { item in
+                SettingRow(item: item, draft: $draft, devices: choices(for: item.env))
             }
         }
     }

@@ -13,7 +13,8 @@ struct VoiceView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    SettingsSection(groups: ["tts_provider"], draft: $draft)
+                    SettingsSection(groups: ["voice", "stt", "tts_provider"], draft: $draft,
+                                    excluding: ["TTS_SPEAKER"])
                     if model.session.llmEngine == "qwen_live" {
                         Text(locale.ui("千问 Live 不使用本地 TTS 或声线特效。"))
                             .font(.caption).foregroundStyle(.secondary)
@@ -23,7 +24,6 @@ struct VoiceView: View {
                         fxCard
                     }
                     transcriptCard
-                    SettingsSection(groups: ["voice", "stt"], draft: $draft, excluding: ["TTS_SPEAKER"])
                 }
                 .padding(16)
             }
@@ -59,32 +59,38 @@ struct VoiceView: View {
                 }
             }
             if !fxParams.isEmpty {
-                VStack(spacing: 2) {
-                    ForEach(fxParams.keys.sorted(), id: \.self) { key in
-                        HStack {
-                            Text(key).consoleFont(12)
-                            Spacer()
-                            let limits = range(for: key)
-                            Slider(value: Binding(
-                                get: { fxParams[key] ?? 0 },
-                                set: { fxParams[key] = $0 }
-                            ).quantized(in: limits, step: 0.01), in: limits, onEditingChanged: { editing in
-                                editingFXParams = editing
-                                if !editing {
-                                    let values = fxParams
-                                    Task { await applyFX { await model.setFXParams(values) } }
-                                }
-                            })
-                            .disabled(applyingFX)
-                            .frame(width: 170)
-                            Text(String(format: "%.2f", fxParams[key] ?? 0))
-                                .consoleFont(12).monospacedDigit().frame(width: 44, alignment: .trailing)
-                        }
-                    }
+                DisclosureGroup(locale.ui("声线细调")) {
+                    fxSliders
                 }
-                .padding(.top, 8)
             }
         }
+    }
+
+    private var fxSliders: some View {
+        VStack(spacing: 2) {
+            ForEach(fxParams.keys.sorted(), id: \.self) { key in
+                HStack {
+                    Text(key).consoleFont(12)
+                    Spacer()
+                    let limits = range(for: key)
+                    Slider(value: Binding(
+                        get: { fxParams[key] ?? 0 },
+                        set: { fxParams[key] = $0 }
+                    ).quantized(in: limits, step: 0.01), in: limits, onEditingChanged: { editing in
+                        editingFXParams = editing
+                        if !editing {
+                            let values = fxParams
+                            Task { await applyFX { await model.setFXParams(values) } }
+                        }
+                    })
+                    .disabled(applyingFX)
+                    .frame(width: 170)
+                    Text(String(format: "%.2f", fxParams[key] ?? 0))
+                        .consoleFont(12).monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func applyFX(_ operation: () async -> Void) async {

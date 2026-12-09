@@ -3,85 +3,139 @@ import SwiftUI
 struct AppearanceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
+    @State private var page = Page.stage
+
+    private enum Page: String, CaseIterable, Identifiable {
+        case stage = "舞台", dialogue = "对话字幕", music = "音乐文字", interface = "界面"
+        var id: Self { self }
+    }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker(locale.ui("外观分类"), selection: $page) {
+                ForEach(Page.allCases) { Text(locale.ui($0.rawValue)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 17) {
+                    switch page {
+                    case .stage: stage
+                    case .dialogue: dialogue
+                    case .music: music
+                    case .interface: interface
+                    }
+                    if page == .dialogue || page == .music {
+                        Button(locale.ui("恢复默认字效")) { model.preferences.restoreCaptionDefaults() }
+                            .disabled(!hasCustomEffects)
+                    }
+                }
+                .padding(16)
+            }
+            .id(page)
+        }
+    }
+
+    private var hasCustomEffects: Bool {
+        let prefs = model.preferences
+        return [prefs.transcriptCueMotion, prefs.replyCueMotion, prefs.lyricCueMotion].contains { $0 != .init() }
+    }
+
+    private var stage: some View {
         @Bindable var model = model
-        ScrollView {
-            VStack(alignment: .leading, spacing: 17) {
-                Card(title: locale.ui("语言")) {
-                    Picker(locale.ui("界面语言"), selection: $model.preferences.language) {
-                        Text(locale.ui("跟随系统")).tag(ConsolePreferences.Language.system)
-                        Text(verbatim: "简体中文").tag(ConsolePreferences.Language.zh)
-                        Text(verbatim: "English").tag(ConsolePreferences.Language.en)
-                    }
-                    .pickerStyle(.segmented)
+        return Group {
+            GlyphAppearance()
+            Card(title: locale.ui("舞台显示")) {
+                Picker(locale.ui("舞台屏幕效果"), selection: $model.preferences.displayMode) {
+                    ForEach(StageDisplayMode.allCases) { mode in Text(locale.ui(mode.title)).tag(mode) }
                 }
-                GlassControls()
-                Card(title: locale.ui("舞台控件"), subtitle: locale.ui("右上角打开设置。")) {
-                    Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
-                    Picker(locale.ui("舞台屏幕效果"), selection: $model.preferences.displayMode) {
-                        ForEach(StageDisplayMode.allCases) { mode in Text(locale.ui(mode.title)).tag(mode) }
-                    }
-                    .pickerStyle(.menu)
-                    Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
-                    Text(locale.ui("仅在全屏对话舞台生效；关闭后使用静态玻璃色。"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Picker(locale.ui("未连接时的顶部文字"), selection: $model.preferences.offLabel) {
-                        ForEach(OffStageLabel.allCases) { option in Text(locale.ui(option.title)).tag(option) }
-                    }
-                    if model.preferences.offLabel == .custom {
-                        TextField(locale.ui("自定义顶部文字"), text: $model.preferences.offLabelText)
-                    }
+                .pickerStyle(.menu)
+                Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
+                    .help(locale.ui("仅在全屏对话舞台生效；关闭后使用静态玻璃色。"))
+                Picker(locale.ui("未连接时的顶部文字"), selection: $model.preferences.offLabel) {
+                    ForEach(OffStageLabel.allCases) { option in Text(locale.ui(option.title)).tag(option) }
                 }
-                Card(title: locale.ui("我的转录")) {
-                    InstalledFontPicker(title: "中文字体", selection: $model.preferences.transcriptTypefaces.han)
-                    InstalledFontPicker(title: "英文字体", selection: $model.preferences.transcriptTypefaces.latin)
-                    fontSize($model.preferences.transcriptSize)
-                    Picker(locale.ui("我的转录动画"), selection: $model.preferences.transcriptStyle) {
-                        Text(locale.ui("随声音")).tag("voice")
-                        Text(locale.ui("随机入场")).tag("random")
-                        Text(locale.ui("关闭动画")).tag("off")
-                    }
-                    DialogueTypeface(text: "你好，小瑞。 Hello, Reachy!", speaker: .user)
-                        .foregroundStyle(ConsolePalette.muted)
-                }
-                Card(title: locale.ui("小瑞字幕")) {
-                    InstalledFontPicker(title: "中文字体", selection: $model.preferences.replyTypefaces.han)
-                    InstalledFontPicker(title: "英文字体", selection: $model.preferences.replyTypefaces.latin)
-                    fontSize($model.preferences.replySize)
-                    DialogueTypeface(text: "你好，我是小瑞。 Hello, I’m Reachy!", speaker: .robot)
-                }
-                Card(title: locale.ui("音乐文字")) {
-                    musicText("显示歌名", style: $model.preferences.musicTitle)
-                    Divider()
-                    musicText("显示歌词", style: $model.preferences.musicLyric)
-                }
-                Card(title: locale.ui("颜色")) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                        swatch("玻璃颜色", $model.preferences.windowTint)
-                        swatch("我的光晕", $model.preferences.listenTint)
-                        swatch("小瑞的光晕", $model.preferences.speakTint)
-                        swatch("转录底光", $model.preferences.transcriptTint)
-                        swatch("图形强调色", $model.preferences.accentRGB)
-                        swatch("Reachy Off", $model.preferences.offRGB)
-                    }
-                    TranscriptLamp(reduceMotion: true, start: nil).frame(height: 22)
-                }
-                GlyphAppearance()
-                Button(locale.ui("恢复默认外观")) {
-                    let language = model.preferences.language
-                    model.preferences = ConsolePreferences(language: language)
+                if model.preferences.offLabel == .custom {
+                    TextField(locale.ui("自定义顶部文字"), text: $model.preferences.offLabelText)
                 }
             }
-            .padding(16)
+            Card(title: locale.ui("颜色")) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                    swatch("我的光晕", $model.preferences.listenTint)
+                    swatch("小瑞的光晕", $model.preferences.speakTint)
+                    swatch("转录底光", $model.preferences.transcriptTint)
+                    swatch("图形强调色", $model.preferences.accentRGB)
+                    swatch("Reachy Off", $model.preferences.offRGB)
+                }
+                TranscriptLamp(reduceMotion: true, start: nil).frame(height: 22)
+            }
+        }
+    }
+
+    private var dialogue: some View {
+        @Bindable var model = model
+        return Group {
+            Card(title: locale.ui("我的转录")) {
+                fontControls($model.preferences.transcriptTypefaces, size: $model.preferences.transcriptSize)
+                CaptionMotionSettings(motion: $model.preferences.transcriptCueMotion, speaker: .user,
+                                      sample: "你好，小瑞。 Hello, Reachy!")
+            }
+            Card(title: locale.ui("小瑞字幕")) {
+                fontControls($model.preferences.replyTypefaces, size: $model.preferences.replySize)
+                CaptionMotionSettings(motion: $model.preferences.replyCueMotion, speaker: .robot,
+                                      sample: "你好，我是小瑞。 Hello, I’m Reachy!")
+            }
+        }
+    }
+
+    private var music: some View {
+        @Bindable var model = model
+        return Group {
+            Card(title: locale.ui("歌名")) {
+                musicText("显示歌名", style: $model.preferences.musicTitle)
+            }
+            Card(title: locale.ui("歌词")) {
+                musicText("显示歌词", style: $model.preferences.musicLyric)
+                CaptionMotionSettings(motion: $model.preferences.lyricCueMotion, speaker: .musicLyric,
+                                      sample: "晚风吹过 · The evening wind")
+            }
+        }
+    }
+
+    private var interface: some View {
+        @Bindable var model = model
+        return Group {
+            Card(title: locale.ui("界面与控件")) {
+                Picker(locale.ui("界面语言"), selection: $model.preferences.language) {
+                    Text(locale.ui("跟随系统")).tag(ConsolePreferences.Language.system)
+                    Text(verbatim: "简体中文").tag(ConsolePreferences.Language.zh)
+                    Text(verbatim: "English").tag(ConsolePreferences.Language.en)
+                }
+                .pickerStyle(.segmented)
+                Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
+                    .help(locale.ui("右上角打开设置。"))
+            }
+            GlassControls()
+            swatch("玻璃颜色", $model.preferences.windowTint)
+            Button(locale.ui("恢复默认外观")) {
+                let language = model.preferences.language
+                model.preferences = ConsolePreferences(language: language)
+            }
         }
     }
 
     @ViewBuilder private func musicText(_ title: String, style: Binding<MusicTextStyle>) -> some View {
         Toggle(locale.ui(title), isOn: style.visible).toggleStyle(.switch)
-        InstalledFontPicker(title: "中文字体", selection: style.fonts.han)
-        InstalledFontPicker(title: "英文字体", selection: style.fonts.latin)
-        fontSize(style.size)
+        fontControls(style.fonts, size: style.size)
+    }
+
+    private func fontControls(_ fonts: Binding<DialogueFonts>, size: Binding<Double>) -> some View {
+        VStack(spacing: 8) {
+            InstalledFontPicker(title: "中文字体", selection: fonts.han)
+            InstalledFontPicker(title: "英文字体", selection: fonts.latin)
+            fontSize(size)
+        }
     }
 
     private func fontSize(_ size: Binding<Double>) -> some View {

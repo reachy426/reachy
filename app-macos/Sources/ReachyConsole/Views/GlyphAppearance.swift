@@ -18,6 +18,17 @@ struct GlyphAppearance: View {
                 Text(verbatim: "Reachy Off").tag(true)
             }
             .pickerStyle(.segmented)
+            haloControls(profile, offColor: reachyOff ? $model.preferences.offHaloRGB : nil)
+            motionControls(profile)
+            glyphPicker(profile)
+        }
+        .onChange(of: profile.mark.wrappedValue, initial: true) { _, mark in category = mark.category }
+        .onChange(of: reachyOff) { _, _ in category = profile.mark.wrappedValue.category }
+        .onDisappear { editingOff = nil }
+    }
+
+    private func haloControls(_ profile: Binding<GlyphProfile>, offColor: Binding<UInt32>?) -> some View {
+        SettingsSubgroup(title: locale.ui("光晕")) {
             Picker(locale.ui("光晕样式"), selection: profile.halo) {
                 ForEach(HaloStyle.Category.allCases) { category in
                     Section(locale.ui(category.rawValue)) {
@@ -28,11 +39,16 @@ struct GlyphAppearance: View {
                 }
             }
             .pickerStyle(.menu)
-            HaloColorSettings(color: reachyOff ? $model.preferences.offHaloRGB : nil, effect: profile.haloEffect)
+            HaloColorSettings(color: offColor, effect: profile.haloEffect)
             if profile.halo.wrappedValue == .random {
                 Text(locale.ui("开始倾听或播报时换样式，预览为示例。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func motionControls(_ profile: Binding<GlyphProfile>) -> some View {
+        SettingsSubgroup(title: locale.ui("图形动画与特效")) {
             if profile.mark.wrappedValue.usesSharedPose {
                 Picker(locale.ui("变化逻辑"), selection: profile.motion) {
                     Text(locale.ui("随声音")).tag(ConsolePreferences.MarkMotion.voice)
@@ -52,6 +68,11 @@ struct GlyphAppearance: View {
             }
             Toggle(locale.ui("Glitch 撕裂效果"), isOn: profile.glitch).toggleStyle(.switch)
             Toggle(locale.ui("Stripe 图形条纹"), isOn: profile.stripe).toggleStyle(.switch)
+        }
+    }
+
+    private func glyphPicker(_ profile: Binding<GlyphProfile>) -> some View {
+        SettingsSubgroup(title: locale.ui("图形与预览")) {
             preview
             Picker(locale.ui("图形分类"), selection: $category) {
                 ForEach(ConsolePreferences.Mark.Category.allCases) { group in
@@ -78,9 +99,6 @@ struct GlyphAppearance: View {
                 }
             }
         }
-        .onChange(of: profile.mark.wrappedValue, initial: true) { _, mark in category = mark.category }
-        .onChange(of: reachyOff) { _, _ in category = profile.mark.wrappedValue.category }
-        .onDisappear { editingOff = nil }
     }
 
     private var preview: some View {

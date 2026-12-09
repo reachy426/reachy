@@ -70,6 +70,19 @@ struct Card<Content: View>: View {
     }
 }
 
+struct SettingsSubgroup<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).consoleFont(12, medium: true).foregroundStyle(ConsolePalette.muted)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
+    }
+}
+
 struct ErrorBanner: View {
     @Environment(\.locale) private var locale
     let message: String

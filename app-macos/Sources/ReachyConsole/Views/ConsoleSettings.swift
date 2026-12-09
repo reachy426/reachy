@@ -8,9 +8,10 @@ struct ConsoleSettings: View {
     let close: () -> Void
 
     private let groups: [(title: String, panels: [Panel])] = [
-        ("设备", [.overview, .vision]),
-        ("互动", [.voice, .motion, .music, .models]),
-        ("工具", [.appearance, .shortcuts, .monitor, .lab, .logs, .settings]),
+        ("设备与系统", [.overview, .settings]),
+        ("互动", [.voice, .vision, .motion, .music, .models]),
+        ("外观与操作", [.appearance, .shortcuts]),
+        ("诊断", [.monitor, .logs, .lab]),
     ]
 
     var body: some View {
@@ -18,7 +19,7 @@ struct ConsoleSettings: View {
             rail
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(locale.ui(selection.rawValue))
+                    Text(label(selection))
                         .consoleFont(32, medium: true, relativeTo: .title)
                         .accessibilityAddTraits(.isHeader)
                     StatusBar()
@@ -80,7 +81,7 @@ struct ConsoleSettings: View {
                             .font(.system(size: 13, weight: .medium))
                             .frame(width: 20, height: 20)
                             .accessibilityHidden(true)
-                        Text(locale.ui(panel.rawValue))
+                        Text(label(panel))
                             .underline(focusedPanel == panel)
                             .consoleFont(14, medium: selection == panel)
                             .lineLimit(1)
@@ -95,6 +96,10 @@ struct ConsoleSettings: View {
                 .accessibilityAddTraits(selection == panel ? .isSelected : [])
             }
         }
+    }
+
+    private func label(_ panel: Panel) -> String {
+        locale.ui(panel == .settings ? "本机设置" : panel.rawValue)
     }
 
     @ViewBuilder private var content: some View {

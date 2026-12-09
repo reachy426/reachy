@@ -31,6 +31,25 @@ struct DialogueStageTests {
         #expect(stage.transcript(at: start) == nil && stage.heardAt == nil)
     }
 
+    @Test func onlyAnAudibleReplyDimsTheLiveTranscript() {
+        var state = DialogueStageState()
+        let at = Date(timeIntervalSince1970: 10)
+        state.apply("transcript", text: "小瑞", at: at)
+        let until = state.heardUntil
+        state.apply("thinking", at: at)
+        state.apply("output", level: 1, at: at)
+        #expect(!state.transcriptDimmed)
+        state.apply("caption", text: "我在。", at: at.addingTimeInterval(1))
+        #expect(state.transcriptDimmed && state.heardUntil == until)
+        state.apply("ready", at: at.addingTimeInterval(2))
+        #expect(state.transcriptDimmed && state.transcript(at: at.addingTimeInterval(2)) == "小瑞")
+        state.apply("listening", at: at.addingTimeInterval(3))
+        #expect(!state.transcriptDimmed && state.heard == nil)
+        state.apply("transcript", text: "小瑞", at: at.addingTimeInterval(3))
+        state.apply("caption", text: "迟到的回答", at: at.addingTimeInterval(6))
+        #expect(!state.transcriptDimmed && state.transcript(at: at.addingTimeInterval(6)) == nil)
+    }
+
     @Test @MainActor func microphoneAccentsDriveCadenceIndependentlyOfLoudness() {
         let model = AppModel()
         var sequence = 0

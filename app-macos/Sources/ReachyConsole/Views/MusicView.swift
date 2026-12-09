@@ -26,7 +26,14 @@ struct MusicView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     statusCard
                     presetsCard
-                    SettingsSection(groups: ["music", "drums"], draft: $draft)
+                    SettingsSection(groups: ["music"], draft: $draft)
+                    DisclosureGroup(locale.ui("鼓点调试")) {
+                        SettingsSection(groups: ["drums"], draft: $draft)
+                        Button(locale.ui("打开鼓点调试台")) {
+                            if let url = URL(string: "http://127.0.0.1:8765") { NSWorkspace.shared.open(url) }
+                        }
+                        .help(locale.ui("启用调试台后重启后端。"))
+                    }
                 }
                 .padding(16)
             }
@@ -35,7 +42,7 @@ struct MusicView: View {
     }
 
     private var statusCard: some View {
-        Card(title: locale.ui("听歌模式"), subtitle: model.musicLine.isEmpty
+        Card(title: locale.ui("播放状态"), subtitle: model.musicLine.isEmpty
              ? locale.ui("播放音乐时按元数据自动进入；也可手动开启") : model.musicLine) {
             HStack(spacing: 12) {
                 Toggle(locale.ui("听歌模式"), isOn: Binding(
@@ -52,12 +59,6 @@ struct MusicView: View {
                     }.buttonStyle(.link)
                 }
                 Spacer()
-                Button(locale.ui("打开鼓点调试台")) {
-                    if let url = URL(string: "http://127.0.0.1:8765") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .help(locale.ui("需要 DRUM_DEBUG_UI=1（设置里打开后重启后端）"))
             }
             if let status = model.tapStatus {
                 Text(locale.ui(status.message)).font(.caption).foregroundStyle(.secondary)
