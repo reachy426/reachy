@@ -31,12 +31,16 @@ struct DialogueTypeface: View {
 
     let text: String
     let speaker: Speaker
+    let ink: CaptionInk
     @Environment(\.stageAppearance) private var appearance
+    @Environment(\.captionProgress) private var captionProgress
+    @Environment(\.captionNeedsGlyphs) private var needsGlyphs
     @ScaledMetric private var scale: CGFloat
 
-    init(text: String, speaker: Speaker) {
+    init(text: String, speaker: Speaker, ink: CaptionInk = .original) {
         self.text = text
         self.speaker = speaker
+        self.ink = ink
         _scale = ScaledMetric(wrappedValue: 1, relativeTo: speaker == .robot || speaker == .musicLyric ? .title : .body)
     }
 
@@ -51,11 +55,11 @@ struct DialogueTypeface: View {
 
     private var size: CGFloat { scale * style.size }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         let typefaces = style.fonts
         let han = font(typefaces.han)
         let latin = font(typefaces.latin)
-        return Group {
+        let face = Group {
             if han == nil && latin == nil {
                 Text(text)
             } else {
@@ -63,6 +67,15 @@ struct DialogueTypeface: View {
             }
         }
         .font(.system(size: size, weight: speaker == .user ? .regular : .medium))
+        if ink == .original && !needsGlyphs {
+            face
+        } else {
+            // Native text still measures, selects, and exposes the full cue to VoiceOver.
+            face.foregroundStyle(Color.clear).overlay {
+                CaptionGlyphCanvas(text: text, fonts: typefaces, size: size, speaker: speaker,
+                                   ink: ink, motion: captionProgress)
+            }
+        }
     }
 
     private func styled(han: Font?, latin: Font?) -> AttributedString {

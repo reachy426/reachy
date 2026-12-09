@@ -55,6 +55,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var savedTranscriptMotion: CaptionMotion?
     var savedReplyMotion: CaptionMotion?
     var savedLyricMotion: CaptionMotion?
+    var savedCaptionLooks: CaptionLooks?
     var glyphAccent: UInt32?
     var reachyOffColor: UInt32?
     var reachyOffHaloTint: UInt32?
@@ -152,6 +153,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
         savedTranscriptMotion = nil
         savedReplyMotion = nil
         savedLyricMotion = nil
+        savedCaptionLooks = nil
     }
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {

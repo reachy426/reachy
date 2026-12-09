@@ -39,7 +39,8 @@ struct AppearanceView: View {
 
     private var hasCustomEffects: Bool {
         let prefs = model.preferences
-        return [prefs.transcriptCueMotion, prefs.replyCueMotion, prefs.lyricCueMotion].contains { $0 != .init() }
+        return prefs.captionLooks != .init() ||
+            [prefs.transcriptCueMotion, prefs.replyCueMotion, prefs.lyricCueMotion].contains { $0 != .init() }
     }
 
     private var stage: some View {
@@ -78,12 +79,14 @@ struct AppearanceView: View {
         return Group {
             Card(title: locale.ui("我的转录")) {
                 fontControls($model.preferences.transcriptTypefaces, size: $model.preferences.transcriptSize)
-                CaptionMotionSettings(motion: $model.preferences.transcriptCueMotion, speaker: .user,
+                CaptionMotionSettings(motion: $model.preferences.transcriptCueMotion,
+                                      look: $model.preferences.captionLooks.transcript, speaker: .user,
                                       sample: "你好，小瑞。 Hello, Reachy!")
             }
             Card(title: locale.ui("小瑞字幕")) {
                 fontControls($model.preferences.replyTypefaces, size: $model.preferences.replySize)
-                CaptionMotionSettings(motion: $model.preferences.replyCueMotion, speaker: .robot,
+                CaptionMotionSettings(motion: $model.preferences.replyCueMotion,
+                                      look: $model.preferences.captionLooks.reply, speaker: .robot,
                                       sample: "你好，我是小瑞。 Hello, I’m Reachy!")
             }
         }
@@ -97,7 +100,8 @@ struct AppearanceView: View {
             }
             Card(title: locale.ui("歌词")) {
                 musicText("显示歌词", style: $model.preferences.musicLyric)
-                CaptionMotionSettings(motion: $model.preferences.lyricCueMotion, speaker: .musicLyric,
+                CaptionMotionSettings(motion: $model.preferences.lyricCueMotion,
+                                      look: $model.preferences.captionLooks.lyric, speaker: .musicLyric,
                                       sample: "晚风吹过 · The evening wind")
             }
         }
