@@ -38,6 +38,7 @@ final class AppModel {
     var audioIssue: String?
     var audioWaiting: Bool { state?.audioWaiting == true }
     var sessionStarting = false
+    var mutePending = false
     let audioMonitor = AudioDeviceMonitor()
     var audioTask: Task<Void, Never>?
     var audioReportTask: Task<Void, Never>?

@@ -122,7 +122,8 @@ extension AppModel {
             ttsEngine: event.data["ttsEngine"]?.string,
             llmEngine: event.data["llmEngine"]?.string,
             vision: event.data["vision"]?.bool ?? false,
-            error: event.data["error"]?.string ?? ""
+            error: event.data["error"]?.string ?? "",
+            muted: event.data["muted"]?.bool
         )
         if let value = event.data["offline"]?.bool { offline = value }
         if let error = event.data["error"]?.string, !error.isEmpty { errorText = error }

@@ -25,6 +25,23 @@ struct ShortcutSettingsTests {
         #expect(ConsoleShortcuts.load(defaults)[.pin].display == "⌥⌘T")
     }
 
+    @Test func stageShortcutsDefaultAndPreserveOlderCustomChords() throws {
+        let suite = "reachy.shortcuts.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var shortcuts = ConsoleShortcuts()
+        #expect(shortcuts[.fullScreen].display == "⇧⌘F")
+        #expect(shortcuts[.textInput].display == "⇧⌘I")
+        #expect(shortcuts[.mute].display == "⇧⌘U")
+        let previouslyAssigned = shortcuts[.textInput]
+        shortcuts.assign(previouslyAssigned, to: .pin)
+        shortcuts.save(defaults)
+        let loaded = ConsoleShortcuts.load(defaults)
+        #expect(loaded[.pin] == previouslyAssigned)
+        #expect(loaded[.textInput] != previouslyAssigned)
+        #expect(loaded.conflict(for: loaded[.textInput], except: .textInput) == nil)
+    }
+
     @Test func detectsNativeMenuConflictsInSubmenus() {
         let root = NSMenu(), submenu = NSMenu()
         let parent = root.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")

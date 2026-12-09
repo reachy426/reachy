@@ -134,4 +134,5 @@ struct FullScreenObserver: NSViewRepresentable {
 extension FocusedValues {
     @Entry var consoleSettings: Binding<Bool>?
     @Entry var consolePinned: Binding<Bool>?
+    @Entry var consoleInput: Binding<Bool>?
 }

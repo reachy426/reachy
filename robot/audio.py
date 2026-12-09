@@ -45,6 +45,7 @@ class DuplexAudio:
         self.device = (mic, speaker)
         self.gain = gain
         self.output_volume = output_volume()
+        self.muted = False
         self._output_current = self.output_volume
         self._loop = asyncio.get_running_loop()
         self._mic: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
@@ -73,7 +74,10 @@ class DuplexAudio:
         starts: list[Callable[[], None]] = []
         out = self._read_spk(frames, starts)
         volume = self.output_volume
-        if volume != self._output_current:
+        if self.muted:  # Consume PCM and its caption markers even with the speaker muted.
+            out.fill(0)
+            self._output_current = 0.0
+        elif volume != self._output_current:
             out *= volume if frames == 1 else np.linspace(self._output_current, volume, frames, dtype=np.float32)
             self._output_current = volume
         elif volume != 1:

@@ -4,6 +4,9 @@ import SwiftUI
 enum ConsoleShortcut: String, CaseIterable, Codable, Identifiable {
     case settings = "展开设置"
     case pin = "窗口置顶"
+    case fullScreen = "切换全屏"
+    case textInput = "文字输入模式"
+    case mute = "静音模式"
     case start = "开始互动"
     case stop = "停止并归位"
     case panic = "急停并归位"
@@ -15,6 +18,9 @@ enum ConsoleShortcut: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .settings: ShortcutChord(",")
         case .pin: ShortcutChord("t", [.command, .option])
+        case .fullScreen: ShortcutChord("f", [.command, .shift])
+        case .textInput: ShortcutChord("i", [.command, .shift])
+        case .mute: ShortcutChord("u", [.command, .shift])
         case .start: ShortcutChord("r")
         case .stop: ShortcutChord("s", [.command, .shift])
         case .panic: ShortcutChord(".")
@@ -88,7 +94,14 @@ struct ConsoleShortcuts: Codable {
 
     static func load(_ defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: storageKey),
-              let shortcuts = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
+              var shortcuts = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
+        // Keep older custom shortcuts if they already use a new default.
+        for action in [ConsoleShortcut.fullScreen, .textInput, .mute] where shortcuts.overrides[action] == nil {
+            guard shortcuts.conflict(for: action.defaultChord, except: action) != nil else { continue }
+            let free = "abcdefghijklmnopqrstuvwxyz".lazy.map { ShortcutChord(String($0), [.control, .shift, .command]) }
+                .first { shortcuts.conflict(for: $0, except: action) == nil }
+            if let free { shortcuts.assign(free, to: action) }
+        }
         return shortcuts
     }
 

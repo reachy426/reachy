@@ -135,6 +135,15 @@ class ReachyFSM:
         self._interrupt.set(); duplex.clear_spk(); self.body.reset(); self._reset_cues()
         self.dialogue_event("interrupted")
 
+    def submit_text(self, text: str, duplex) -> bool:
+        if self.state is State.DANCING or music.enabled:
+            return False
+        self.stop_speaking(duplex)
+        self.dialogue_event("transcript", text=text)
+        self.affect.on_speech(time.monotonic())
+        self.transcripts.put_nowait((self.turn_id, text))
+        return True
+
     def stop_speaking(self, duplex) -> None:
         self._speech_stop += 1
         self.turn_id += 1

@@ -42,16 +42,17 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
 
     fsm.pet_audio = session.pet
     session.stt, session.tts = stt or session.stt, tts or session.tts
-    if not getattr(duplex, "capture_enabled", True):
-        await load_tts()  # Keep manual playback without loading a listener or STT.
-        return
-    fsm.vads = (vad_listen or session._factory["vad"](energy_threshold=0.013),
-                vad_speak or session._factory["vad"](energy_threshold=0.048))
-    # Keep beat detection fed while voice models warm up, but never have two mic readers.
-    reader = asyncio.create_task(session._read_music(fsm, duplex))
+    capture = getattr(duplex, "capture_enabled", True)
+    reader = None
+    if capture:
+        fsm.vads = (vad_listen or session._factory["vad"](energy_threshold=0.013),
+                    vad_speak or session._factory["vad"](energy_threshold=0.048))
+        # Keep beat detection fed during warmup without starting two mic readers.
+        reader = asyncio.create_task(session._read_music(fsm, duplex))
     try:
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(load_stt())
+            if capture:
+                tasks.create_task(load_stt())
             tasks.create_task(load_tts())
             tasks.create_task(load_chat())
     except ExceptionGroup as exc:
@@ -59,10 +60,10 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
             raise exc.exceptions[0] from None
         raise
     finally:
-        reader.cancel()
-        await asyncio.gather(reader, return_exceptions=True)
-    duplex.drain()
-    session._tasks.extend((
-        asyncio.create_task(fsm.listen_loop(duplex, *fsm.vads, session.stt, session._stop)),
-        asyncio.create_task(fsm.respond_loop(duplex, session.llm, session.tts, session._stop)),
-    ))
+        if reader is not None:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+    if capture:
+        duplex.drain()
+        session._tasks.append(asyncio.create_task(fsm.listen_loop(duplex, *fsm.vads, session.stt, session._stop)))
+    session._tasks.append(asyncio.create_task(fsm.respond_loop(duplex, session.llm, session.tts, session._stop)))

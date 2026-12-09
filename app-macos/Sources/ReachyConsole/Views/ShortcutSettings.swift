@@ -32,7 +32,7 @@ struct ShortcutSettings: View {
                         chordLabel("Esc").foregroundStyle(ConsolePalette.muted)
                     }
                 }
-                Text(message ?? locale.ui(recording == nil ? "Esc 固定用于退出设置。" : "按下包含 ⌘ 或 ⌃ 的组合键；Esc 取消录入。"))
+                Text(message ?? locale.ui(recording == nil ? "Esc 固定用于退出设置或文字输入。" : "按下包含 ⌘ 或 ⌃ 的组合键；Esc 取消录入。"))
                     .consoleFont(13)
                     .foregroundStyle(message == nil ? ConsolePalette.muted : .orange)
                     .accessibilityAddTraits(.updatesFrequently)

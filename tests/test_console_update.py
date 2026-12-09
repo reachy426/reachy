@@ -59,6 +59,32 @@ def test_output_ramp_to_mute_does_not_attenuate_mic():
     asyncio.run(run())
 
 
+def test_speaker_mute_keeps_mic_and_playback_markers():
+    async def run():
+        duplex = DuplexAudio(device=0, gain=0.5)
+        duplex.output_volume = duplex._output_current = 0.4
+        duplex.muted = True
+        mic = np.ones((4, 1), dtype=np.float32)
+        out = np.empty_like(mic)
+        played = []
+        await duplex.write_marked(np.ones(3, dtype=np.float32), lambda: played.append("caption"))
+        await duplex.write_boundary(lambda: played.append("end"))
+        duplex._on_audio(mic, out, 4, None, None)
+        assert not out.any()
+        frame = await duplex.read(timeout=1)
+        assert frame is not None
+        np.testing.assert_allclose(frame, [0.5] * 4)
+        assert played == ["caption", "end"]
+        assert duplex.output_volume == 0.4
+
+        duplex.muted = False
+        await duplex.write(np.ones(4, dtype=np.float32))
+        duplex._on_output(out, 4, None, None)
+        np.testing.assert_allclose(out[:, 0], np.linspace(0, 0.4, 4))
+
+    asyncio.run(run())
+
+
 def test_agent_requires_matching_confirmation_and_cancels_on_offline(monkeypatch):
     monkeypatch.setenv("REACHY_AGENT_ENABLED", "1")
     monkeypatch.setenv("REACHY_OFFLINE", "0")

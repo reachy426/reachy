@@ -83,6 +83,8 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 
 「窗口 → 窗口置顶」或 `⌥⌘T` 切换当前窗口置顶，不跨空间，也不在重启后保留。右上角或 `⌘,` 打开设置；「快捷键」可查看默认值、更改快捷键和恢复默认。开启自动隐藏后，移入对应角落即显示，移出 700 ms 后隐藏；全屏交通灯由 macOS 管理。「外观」里的「我的转录」和「小瑞字幕」分别设置中英文字体和字号（8～40 pt），支持搜索 macOS 已安装并启用的字体，即时预览。字体不可用时回退到系统字体。
 
+`⇧⌘F` 切换全屏，`⇧⌘I` 切换舞台文字输入（回车发送，Esc 收起），`⇧⌘U` 静音或恢复 Reachy。文字与麦克风共用默认语音对话；千问 Live 不接文字。静音保留麦克风、动作与字幕，不改变 Mac 系统音量。
+
 新图形参考 [《2001》狭缝扫描](https://airandspace.si.edu/stories/editorial/making-2001s-star-gate-sequence)、[《遗落战境》光台](https://gmunk.com/OBLIVION-GFX/Print)、[《星际穿越》仪表](https://www.chriskieffer.com/work/interstellar)、[《火星救援》](https://territorystudio.com/project/the-martian/)、[《星际探索》](https://territorystudio.com/project/adastra/)、[《普罗米修斯》](https://territorystudio.com/project/prometheus/)、[《机械姬》](https://territorystudio.com/project/ex_machina/)、[《月球》](https://ilikeinterfaces.com/2015/04/07/ui-review-moon/)及《千钧一发》。另有 Nothing OS × Apple 点阵焦点和《超时空要塞》启发的赛璐珞座舱；不包含片中素材或品牌标志。
 「音乐」的 Process Tap 支持 Spotify、Apple Music、Cog、foobar2000、IINA 和网易云音乐（含网易云音频子进程）。首次抓音需 macOS「系统音频录制」权限，与麦克风权限不同；若此前拒绝，使用「打开系统音频录制权限」允许控制台，再退出并重开。Tap 连续收到 4 秒静音时显示未收到有效音频。
 

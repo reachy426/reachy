@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,10 +39,13 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=40.0)
     args = parser.parse_args()
 
-    handshake = Path(tempfile.mkdtemp(prefix="reachy-bridge-")) / "handshake.json"
+    scratch = tempfile.TemporaryDirectory(prefix="reachy-bridge-")
+    handshake = Path(scratch.name) / "handshake.json"
+    env = os.environ | {"DIALOGUE_LOG": str(handshake.with_name("dialogue.jsonl")),
+                        "DIALOGUE_MD": str(handshake.with_name("dialogue.md"))}
     proc = subprocess.Popen(
         [args.python, "-u", "-m", "app.bridge", "--handshake", str(handshake), "--fake-mini"],
-        cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     checks: list[str] = []
     try:
@@ -101,6 +105,31 @@ def main() -> int:
         assert client.post("/api/actions/say", json={"text": "冒烟测试"}).json()["ok"], "试听失败"
         checks.append("say")
 
+        mute = "/api/actions/mute"
+        chat = "/api/actions/chat"
+        assert httpx.post(base + mute, json={"muted": True}).status_code == 401
+        assert httpx.post(base + chat, json={"text": "你好"}).status_code == 401
+        assert client.post(mute, json={"muted": "true"}).status_code == 422
+        assert client.post(chat, json={"text": "   "}).status_code == 400
+        assert client.post(chat, json={"text": "好" * 601}).status_code == 422
+        assert client.post(mute, json={"muted": True}).json()["ok"]
+        assert client.get("/api/state").json()["session"]["muted"] is True
+        before = client.get("/api/logs").json()["last"]
+        assert client.post(chat, json={"text": "  现在几点？  "}).json()["ok"]
+        deadline = time.monotonic() + args.timeout
+        while time.monotonic() < deadline:
+            turns = client.get("/api/logs", params={"since": before}).json()["events"]
+            cues = [e["data"] for e in turns if e["type"] == "dialogue"]
+            if any(c["phase"] == "caption" and c["text"].startswith("现在是") for c in cues):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("静音文字对话没有生成回复字幕")
+        assert any(c["phase"] == "transcript" and c["text"] == "现在几点？" for c in cues)
+        assert client.post(mute, json={"muted": False}).json()["ok"]
+        assert client.get("/api/state").json()["session"]["muted"] is False
+        checks.extend(("chat", "mute"))
+
         assert client.post("/api/actions/fx", json={"preset": "tiny_spk"}).json()["ok"], "FX 切换失败"
         checks.append("fx")
 
@@ -140,6 +169,8 @@ def main() -> int:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
+        scratch.cleanup()
 
 
 if __name__ == "__main__":

@@ -58,6 +58,21 @@ extension AppModel {
         }
     }
 
+    func sendStageText(_ text: String) async -> Bool {
+        await call { client in
+            try await client.action("/api/actions/chat", body: ["text": text], denied: "未能发送，请重试。")
+        } != nil
+    }
+
+    func setOutputMuted(_ muted: Bool) async {
+        guard !mutePending else { return }
+        mutePending = true
+        defer { mutePending = false }
+        await call { client in
+            try await client.action("/api/actions/mute", body: ["muted": muted], denied: "未能切换静音。")
+        }
+    }
+
     func setFX(_ preset: String) async {
         guard await call({ client in
             try await client.action("/api/actions/fx", body: ["preset": preset],

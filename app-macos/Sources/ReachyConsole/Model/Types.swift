@@ -23,6 +23,7 @@ nonisolated struct SessionSnapshot: Codable, Sendable {
     var llmEngine: String?
     var vision: Bool
     var error: String
+    var muted: Bool? = nil
 
     static let idle = SessionSnapshot(mode: nil, active: false, state: "OFF", rms: 0, music: false,
                                       moveParts: [], fx: nil, fxParams: [:], ttsReady: false,

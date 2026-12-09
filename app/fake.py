@@ -77,6 +77,14 @@ class FakeDuplex:
     async def write(self, chunk: np.ndarray) -> None:
         self.played += int(chunk.size)
 
+    async def write_marked(self, chunk: np.ndarray, on_first_pcm) -> None:
+        await self.write(chunk)
+        if on_first_pcm is not None:
+            on_first_pcm()
+
+    async def write_boundary(self, callback) -> None:
+        callback()
+
     def drain(self) -> None:
         return None
 

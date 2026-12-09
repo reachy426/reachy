@@ -43,6 +43,7 @@ struct RootView: View {
     @State private var showSettings = RootView.opensVoiceSettings
     @State private var fullScreen = false
     @State private var pinned = false
+    @State private var inputMode = false
     @State private var visibleCorners: Set<StageCorner> = []
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
@@ -51,13 +52,17 @@ struct RootView: View {
     var body: some View {
         ConsoleSurface(showSettings: $showSettings, selection: $selection,
                        fullScreen: fullScreen, reduceTransparency: reduceTransparency, startupAt: startupAt,
-                       visibleCorners: visibleCorners)
+                       visibleCorners: visibleCorners, inputMode: $inputMode)
             .background(WindowControlHover(enabled: model.preferences.hideControls && !accessibilityEnabled && !showSettings,
                                            visible: $visibleCorners))
             .background(FullScreenObserver(fullScreen: $fullScreen, launchFullScreen: $launchFullScreen,
                                            pinned: pinned).frame(width: 0, height: 0))
             .focusedSceneValue(\.consoleSettings, $showSettings)
             .focusedSceneValue(\.consolePinned, $pinned)
+            .focusedSceneValue(\.consoleInput, Binding(get: { inputMode && !showSettings }, set: { visible in
+                if visible { showSettings = false }
+                inputMode = visible
+            }))
     }
 }
 
@@ -70,6 +75,7 @@ struct ConsoleSurface: View {
     let reduceTransparency: Bool
     var startupAt: Date? = nil
     var visibleCorners: Set<StageCorner> = []
+    var inputMode: Binding<Bool> = .constant(false)
 
     var body: some View {
         ZStack {
@@ -98,6 +104,21 @@ struct ConsoleSurface: View {
                           : "\(locale.ui("展开设置")) (\(model.shortcuts[.settings].display))")
                     .padding(.top, 4)
                     .padding(.trailing, 12)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            StageTextInput(isPresented: inputMode, stageVisible: !showSettings)
+                .padding(.horizontal, 80).padding(.bottom, 26)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !showSettings, model.session.muted == true {
+                let label = model.preferences.language.locale.ui("Reachy 已静音")
+                Image(systemName: "speaker.slash")
+                    .font(.system(size: 14))
+                    .foregroundStyle(ConsolePalette.muted)
+                    .accessibilityLabel(label)
+                    .help("\(label) (\(model.shortcuts[.mute].display))")
+                    .padding(24)
             }
         }
         .ignoresSafeArea()

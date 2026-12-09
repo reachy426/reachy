@@ -33,6 +33,11 @@ struct ReachyConsoleApp: App {
                     .keyboardShortcut(model.shortcuts[.start].keyboardShortcut)
                 Button(locale.ui(ConsoleShortcut.stop.rawValue)) { Task { await model.stopSession() } }
                     .keyboardShortcut(model.shortcuts[.stop].keyboardShortcut)
+                Toggle(locale.ui(ConsoleShortcut.mute.rawValue), isOn: Binding(
+                    get: { model.session.muted == true },
+                    set: { muted in Task { await model.setOutputMuted(muted) } }))
+                    .keyboardShortcut(model.shortcuts[.mute].keyboardShortcut)
+                    .disabled(model.client == nil || model.mutePending)
                 Divider()
                 Button(locale.ui(ConsoleShortcut.panic.rawValue)) { Task { await model.panic() } }
                     .keyboardShortcut(model.shortcuts[.panic].keyboardShortcut)
@@ -46,6 +51,7 @@ private struct ConsoleSettingsCommand: Commands {
     let shortcuts: ConsoleShortcuts
     @FocusedValue(\.consoleSettings) private var showSettings
     @FocusedValue(\.consolePinned) private var pinned
+    @FocusedValue(\.consoleInput) private var inputMode
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
@@ -57,6 +63,12 @@ private struct ConsoleSettingsCommand: Commands {
             Toggle(locale.ui(ConsoleShortcut.pin.rawValue), isOn: pinned ?? .constant(false))
                 .keyboardShortcut(shortcuts[.pin].keyboardShortcut)
                 .disabled(pinned == nil)
+            Button(locale.ui(ConsoleShortcut.fullScreen.rawValue)) { NSApp.keyWindow?.toggleFullScreen(nil) }
+                .keyboardShortcut(shortcuts[.fullScreen].keyboardShortcut)
+                .disabled(showSettings == nil)
+            Toggle(locale.ui(ConsoleShortcut.textInput.rawValue), isOn: inputMode ?? .constant(false))
+                .keyboardShortcut(shortcuts[.textInput].keyboardShortcut)
+                .disabled(inputMode == nil)
         }
     }
 }

@@ -16,6 +16,7 @@ from config import config
 async def open_io(session, duplex) -> None:
     session.duplex = duplex
     if duplex is not None:
+        duplex.muted = session.muted
         duplex.start()
     fsm = session.fsm = ReachyFSM(session.mini)
     fsm.facts.delegate = session._factory.get("agent")

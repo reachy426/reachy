@@ -43,6 +43,36 @@ struct ConsoleActionTests {
         #expect(playedSound)
     }
 
+    @Test func stageTextAndMuteUseDedicatedActions() async throws {
+        let model = AppModel()
+        let wire = try fixture("state")
+        var snapshot = try #require(JSONSerialization.jsonObject(with: wire) as? [String: Any])
+        var session = try #require(snapshot["session"] as? [String: Any])
+        session["muted"] = true
+        snapshot["session"] = session
+        let mutedState = try JSONSerialization.data(withJSONObject: snapshot)
+        let base = try #require(URL(string: "http://127.0.0.1:1/"))
+        model.client = BridgeClient(base: base, token: "test") { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            if url.path == "/api/state" { return (mutedState, response) }
+            let body = try #require(request.httpBody)
+            let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            switch url.path {
+            case "/api/actions/chat": #expect(payload["text"] as? String == "你好")
+            case "/api/actions/mute": #expect(payload["muted"] as? Bool == true)
+            default: Issue.record("Unexpected endpoint: \(url.path)")
+            }
+            return (Data(#"{"ok":true}"#.utf8), response)
+        }
+        #expect(await model.sendStageText("你好"))
+        await model.setOutputMuted(true)
+        #expect(model.session.muted == true)
+        #expect(!model.mutePending)
+        model.client = client(action: #"{"ok":false}"#)
+        #expect(!(await model.sendStageText("重试")))
+    }
+
     @Test func stateDecodesQueuedAudioForStopControl() throws {
         let wire = try fixture("state")
         var snapshot = try #require(JSONSerialization.jsonObject(with: wire) as? [String: Any])

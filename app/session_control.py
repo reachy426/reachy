@@ -35,6 +35,7 @@ class SessionControl:
     pet: Any
     mode: str | None
     voice_backend: str
+    muted: bool
     last_error: str
     _preview: asyncio.Task | None
     _stop: asyncio.Event
@@ -87,6 +88,12 @@ class SessionControl:
             return False
         finally:
             self._preview = None
+
+    def submit_text(self, text: str) -> bool:
+        if (not self.active or self.mode != "voice" or self.voice_backend != "local"
+                or self.fsm is None or self.tts is None or self.duplex is None):
+            return False
+        return self.fsm.submit_text(text, self.duplex)
 
     async def _read_music(self, fsm, duplex) -> None:
         while not self._stop.is_set():
@@ -176,6 +183,7 @@ class SessionControl:
             "state": state,
             "rms": round(float(getattr(fsm, "current_rms", 0.0) or 0.0), 4) if fsm else 0.0,
             "music": music_mode.enabled,
+            "muted": self.muted,
             "moveParts": parts,
             "fx": getattr(getattr(self.duplex, "fx", None), "preset", None),
             "fxParams": self.fx_params() if self.mode == "voice" and not is_live else {},

@@ -33,6 +33,7 @@ class RobotSession(SessionControl):
         self._factory.update(factories or {})
         self.mode: str | None = None
         self.voice_backend = "local"
+        self.muted = False
         self.fsm: ReachyFSM | None = None
         self.duplex: DuplexAudio | None = None
         self.tts = self.llm = self.stt = None
@@ -52,6 +53,11 @@ class RobotSession(SessionControl):
 
     def request_stop(self) -> None:
         self._stop.set()
+
+    def set_muted(self, muted: bool) -> None:
+        self.muted = muted
+        if self.duplex is not None:
+            self.duplex.muted = muted
 
     def set_mini(self, mini) -> None:
         self.mini = mini
