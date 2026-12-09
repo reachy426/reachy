@@ -14,6 +14,13 @@ from config import move_parts, output_volume
 HOME_DURATION = 1.5
 
 
+async def home_mini(mini) -> None:
+    from reachy_mini.reachy_mini import INIT_ANTENNAS_JOINT_POSITIONS, INIT_HEAD_POSE
+
+    await asyncio.to_thread(mini.goto_target, INIT_HEAD_POSE,
+                            antennas=INIT_ANTENNAS_JOINT_POSITIONS, duration=HOME_DURATION)
+
+
 class SessionControl:
     """Mixin：属性与 `_emit` 由 `RobotSession` 提供（这里只声明供类型检查）。"""
 
@@ -27,6 +34,7 @@ class SessionControl:
     fx: Any
     pet: Any
     mode: str | None
+    voice_backend: str
     last_error: str
     _preview: asyncio.Task | None
     _stop: asyncio.Event
@@ -44,9 +52,11 @@ class SessionControl:
 
     async def play(self, kind: str, name: str, replace: bool = True) -> bool:
         fsm = self.fsm
-        if fsm is None or self.mode is None:
+        if not self.active or fsm is None:
             return False
         if kind in ("emotion", "dance"):
+            if self.mini is None:
+                return False
             from brain.music import music as music_mode
 
             if music_mode.enabled:
@@ -64,8 +74,8 @@ class SessionControl:
         return False
 
     async def say(self, text: str) -> bool:
-        if (not self.active or self.mode != "voice" or self.tts is None or self.duplex is None
-                or self._preview is not None or not text.strip()):
+        if (not self.active or self.mode != "voice" or self.voice_backend != "local" or self.tts is None
+                or self.duplex is None or self._preview is not None or not text.strip()):
             return False
         from brain.turn import speak_fixed
 
@@ -110,7 +120,7 @@ class SessionControl:
         self.duplex.fx = self.fx
 
     def set_fx(self, preset: str) -> bool:
-        if not self.active or self.mode != "voice" or self.fx is None:
+        if not self.active or self.mode != "voice" or self.voice_backend != "local" or self.fx is None:
             return False
         ok = self.fx.set_preset(preset)
         if ok:
@@ -122,7 +132,7 @@ class SessionControl:
         return self.fx.params() if self.fx is not None else {}
 
     def set_fx_params(self, params: dict[str, float]) -> bool:
-        if not self.active or self.mode != "voice" or self.fx is None:
+        if not self.active or self.mode != "voice" or self.voice_backend != "local" or self.fx is None:
             return False
         current = self.fx.params()
         merged = {**current, **{k: float(v) for k, v in params.items() if k in current}}
@@ -148,14 +158,9 @@ class SessionControl:
 
     async def panic(self) -> None:
         await self.stop()
-        from reachy_mini.reachy_mini import (
-            INIT_ANTENNAS_JOINT_POSITIONS,
-            INIT_HEAD_POSE,
-        )
-
-        await asyncio.to_thread(self.mini.goto_target, INIT_HEAD_POSE,
-                                antennas=INIT_ANTENNAS_JOINT_POSITIONS, duration=HOME_DURATION)
-        self._emit("stage", stage="homed")
+        if self.mini is not None:
+            await home_mini(self.mini)
+            self._emit("stage", stage="homed")
 
     def snapshot(self) -> dict[str, Any]:
         fsm = self.fsm
@@ -163,6 +168,8 @@ class SessionControl:
 
         state = fsm.state.name if fsm is not None else "OFF"
         parts = sorted(move_parts())
+        is_live = self.mode == "voice" and self.voice_backend == "qwen_live"
+        engine = "qwen_live" if is_live else getattr(self.llm, "engine", None)
         return {
             "mode": self.mode,
             "active": self.active,
@@ -171,9 +178,11 @@ class SessionControl:
             "music": music_mode.enabled,
             "moveParts": parts,
             "fx": getattr(getattr(self.duplex, "fx", None), "preset", None),
-            "fxParams": self.fx_params() if self.mode == "voice" else {},
-            "ttsReady": self.mode == "voice" and self.active and self.tts is not None,
-            "llmEngine": getattr(self.llm, "engine", None) if self.mode == "voice" else None,
+            "fxParams": self.fx_params() if self.mode == "voice" and not is_live else {},
+            "ttsReady": self.mode == "voice" and self.active and not is_live and self.tts is not None,
+            "ttsEngine": (getattr(self.tts, "engine", "local")
+                          if self.mode == "voice" and not is_live and self.tts is not None else None),
+            "llmEngine": engine if self.mode == "voice" else None,
             "vision": bool(self.vision is not None and self.vision.available),
             "error": self.last_error,
         }

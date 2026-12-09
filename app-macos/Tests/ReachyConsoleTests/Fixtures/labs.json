@@ -6,7 +6,8 @@
       "desc": "相机/人脸检测常驻内存增量与 CPU，跑完即退。",
       "long": false,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "vad",
@@ -14,7 +15,8 @@
       "desc": "Silero ONNX 帧级检测；可指定 16kHz 单声道 WAV。",
       "long": false,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "soak",
@@ -22,15 +24,17 @@
       "desc": "加载 STT/TTS/LLM 做真实解码，采样 RSS/Swap/CPU。需要 1 台空闲机器。",
       "long": true,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "bench_voice",
       "title": "语音双脑对照",
-      "desc": "cloud/local 各跑一轮，产出 bench_out/probe_*.json 的 TTFT/首声。",
+      "desc": "对照本地或云端语音；离线只允许本地语音和本地 LLM。",
       "long": true,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "bench_stt",
@@ -38,7 +42,8 @@
       "desc": "JSONL 清单，逐条计算 CER/WER 与时延。",
       "long": true,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "drum_eval",
@@ -46,7 +51,8 @@
       "desc": "四引擎对照：adtof / v2 / legacy / rt（需分轨目录）。",
       "long": true,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "tts_ab",
@@ -54,7 +60,8 @@
       "desc": "同一句走两套声线参数，出声对比。",
       "long": false,
       "running": false,
-      "needsNetwork": false
+      "needsNetwork": false,
+      "blocked": "演示模式不运行真实实验"
     },
     {
       "id": "vlm_probe",
@@ -62,7 +69,8 @@
       "desc": "对当前 VLM 端点打一枪，确认识别可用。",
       "long": false,
       "running": false,
-      "needsNetwork": true
+      "needsNetwork": true,
+      "blocked": "演示模式不运行真实实验"
     }
   ]
 }

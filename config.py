@@ -12,20 +12,16 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from app.settings_store import read_env
+
 _ENV_FILE = Path(__file__).parent / ".env"
 
 
 def _load_dotenv(path: Path) -> None:
-    """极简 .env 解析：KEY=VALUE 逐行，`setdefault` 不覆盖已有环境变量。"""
-    if not path.exists():
-        return
-    for raw in path.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, _, v = line.partition("=")
-        if not k.strip().endswith("_API_KEY"):
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    """Keep process values and load API keys only through their existing credential flow."""
+    for key, value in read_env(path).items():
+        if not key.endswith("_API_KEY"):
+            os.environ.setdefault(key, value)
 
 
 _load_dotenv(_ENV_FILE)

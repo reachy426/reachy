@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import unittest
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 
@@ -77,12 +79,52 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.session.active)
         self.assertIsNone(self.session.mode)
 
-    async def test_stop_is_idempotent(self) -> None:
+    async def test_stop_joins_supervisor_before_resetting_devices(self) -> None:
         await self._running()
+        entered, released = threading.Event(), threading.Event()
+
+        def close_capture():
+            entered.set()
+            self.assertTrue(released.wait(2))
+
+        capture = Mock(stop=Mock(side_effect=close_capture))
+        self.session.fsm.capture = capture
+        self.session._stop.set()
+        reset = None
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            reset = asyncio.create_task(self.session.reset_audio())
+            await asyncio.sleep(0)
+            self.assertFalse(reset.done())
+        finally:
+            released.set()
+            if reset is not None:
+                await asyncio.wait_for(reset, 1)
         await self.session.stop()
-        await self.session.stop()
+        capture.stop.assert_called_once()
         self.assertFalse(self.session.active)
-        self.assertEqual(self.session._tasks, [])
+
+    async def test_failed_chat_warmup_is_not_reused_by_a_retry(self) -> None:
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def warmup():
+            entered.set()
+            await release.wait()
+            raise RuntimeError("chat warmup failed")
+
+        cold = Mock(warmup=warmup, close=AsyncMock())
+        self.session._factory["chat"] = Mock(side_effect=[cold, fake.FakeLLM()])
+        first = asyncio.create_task(self.session.start(fx="none"))
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            self.assertIsNone(self.session.llm)
+        finally:
+            release.set()
+            with self.assertRaisesRegex(RuntimeError, "chat warmup failed"):
+                await first
+        cold.close.assert_awaited_once()
+        await self.session.start(fx="none")
+        self.assertTrue(self.session.active)
 
     async def test_actions_require_session(self) -> None:
         self.assertFalse(await self.session.play("emotion", "yes1"))

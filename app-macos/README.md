@@ -1,8 +1,11 @@
 # Reachy 控制台（macOS · SwiftUI）
 
-本仓库全部能力的单窗口控制台：打开即确保 daemon 在线并连上 USB 直连的 Reachy Mini Lite，
-然后在一个界面里玩声线、对话脑、动作/舞蹈库、音乐的律动、视觉与实验。
-机器人逻辑全在 Python（`app/` bridge），Swift 只做界面。
+默认语音后端打开控制台即使用 macOS 默认麦克风和扬声器启动对话，同时在后台连接 Reachy Mini Lite。可选的[千问 Live 实验后端](../VOICE_BENCH.md)必须手动启动，使用时会上传麦克风音频。
+无 daemon 或机器人时仍可转录、对话和听歌；只有电机动作需要连接真机。
+缺默认麦克风或扬声器（如未外接麦的 Mac mini）时等待 CoreAudio 设备变更，不轮询。
+首次需要麦克风授权；对话使用已配置的语音模型和 AI 服务。无麦克风也可用 Process Tap 或 BlackHole 听歌。
+
+「声音 → TTS 引擎」默认用本地 Qwen3-TTS，可换 Fish Audio Drama 3、S3 Pro Free 或 Seed TTS 3.0。填对应音色 ID 后点「应用」；「高级设置 → 密钥」保存 Fish 的 `FISH_AUDIO_API_KEY` 或火山引擎语音的 `SEED_TTS_API_KEY`，再重启后端。「声音 → 说一句」可试听当前引擎。云端 TTS 只发送待朗读文本。若开始合成 5 秒内未出声，或首声前已报错，当前句改由本地 Qwen3-TTS 播放，并保存本地引擎；手动重选云端并重启后端才再次联网。首声已开始后断流不重念。S3 Pro Free 受 Fish 公平用量限制；另外两款按供应商账号计费。离线使用本地引擎；千问 Live 自带语音输出，不受此选项影响。
 
 ## 快速开始
 
@@ -12,8 +15,8 @@ cd app-macos && swift run --build-system native ReachyConsole --demo
 # 演示只在 Mac 播放内置中英样本，不启动 Python、不联网、不使用麦克风。
 # 要联调动作库和设置，正常启动后在「设置」勾选「演示替身」并重启后端。
 
-# 2. 打包成本机 App（ad-hoc 签名；仅首次或更新代码后需要）
-cd app-macos && REACHY_CONSOLE_OUT=/Applications sh Scripts/bundle.sh
+# 2. 从仓库根目录打包本机 App（签名证书配置见下文）
+REACHY_CONSOLE_OUT=/Applications sh app-macos/Scripts/bundle.sh
 
 # 固定启动方式（任意目录可运行）：
 open /Applications/ReachyConsole.app
@@ -23,6 +26,14 @@ open /Applications/ReachyConsole.app --args --demo
 # 3. 后端契约冒烟（CI 用，无需硬件）
 python scripts/gui_smoke.py
 ```
+
+### 无硬件联调测试版
+
+从仓库根目录运行 `sh app-macos/Scripts/bundle.sh --test`。双击 `~/Library/Application Support/Reachy Console/Test Build/Reachy 控制台测试版.app`，或通过 `app-macos/build/Reachy 控制台测试版.app` 打开。
+
+测试版保留设置、HTTP/事件流和替身会话，固定使用 `--fake-mini`，不打开真实相机、麦克风、机器人或实验子进程。它使用独立的应用标识、偏好和可写后端副本；不会覆盖正式 App 或现有仓库的 `.env`。需要本机已有的 Python 运行环境；只体验内置舞台时也可传 `--demo`，完全不启动后端。
+
+本机打包默认使用钥匙串中的 `Apple Development` 签名身份，可在 Xcode → Settings → Accounts → Manage Certificates 创建；Personal Team 即可。有多个身份时，用 `REACHY_CONSOLE_SIGN_IDENTITY` 指定 `security find-identity -v -p codesigning` 列出的证书哈希。更新时保持同一 Apple 签名身份；临时签名和自签证书不能保留钥匙串授权。首次从旧版切换签名，如有提示，为各密钥条目选一次「始终允许」，不必删除或重填密钥。
 
 开发启动和打包统一使用 SwiftPM 的 `native` 后端，避免 [Swift Build 的 SDK 版本记录问题](https://github.com/swiftlang/swift-build/issues/1887)让 macOS 回退到会绘制默认焦点圈的旧版控件。
 
@@ -45,7 +56,7 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 ```
 
 - **退出即停止**：⌘Q 会停会话 → 平滑归位 → 关闭本次 App 拉起的 daemon；关窗口只是收起来。App 意外退出时 bridge 同样收尾。使用真机时，不同时运行 `main.py` 和 GUI。
-- **切换**：Voice / WALL·E 共用音频、相机和音乐抓音，切回 Voice 复用已加载模型。空闲时可直接开听歌，不加载语音模型。
+- **切换**：Voice / WALL·E 共用音频、相机和音乐抓音，切回 Voice 复用已加载模型。听歌不等语音模型。GUI 的麦克风和扬声器跟随系统默认设备；`AUDIO_DEVICE_*` 仍用于 CLI。
 - **⌘. 急停**：取消动作、清队列、静音、回中立位，不杀 daemon。
 - **设置**：`hot` 立即生效；`tts/stt/llm/vlm` 重建子系统；`session` 需重开会话；
   `process` 下次启动生效。写 `.env` 时保留注释与未知行（0600、临时文件 + rename）。
@@ -58,6 +69,7 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 **对话舞台**默认打开。右上角打开设置。需要启动即进全屏时，可加 `--fullscreen`。
 启动时光带播放一次并收成圆环。说话时的底光在「外观 → 光晕样式」选择：烟雾、经典光晕、游戏特效、自制矢量、极光薄纱、水波焦散、浮游星尘、镜头漏光、地形光纹。随机光晕在进入倾听或播报时选一种，不连续重复；烟雾、游戏特效和自制矢量还各有多张素材。用户默认青蓝、小瑞默认暖琥珀，可独立换色。窗口与全屏的舞台时钟都最多请求 60 Hz。
 「减少动态效果」跳过开场，并固定光晕位置、轮廓和亮度。
+「外观 → 颜色 → Reachy Off」设未连接时的图形与光晕颜色（默认低饱和浅灰）。「舞台图形」的 Reachy On / Reachy Off 分别编辑两套图形、动效与光晕；实际舞台随真机连接状态切换。「舞台控件」可选择、自定义或隐藏未连接时的顶部文字。
 窗口模式下，「窗体模糊」用同一条 0–100% 滑杆（也可输入数字）控制底色与窗后模糊的比例：0% 实色，100% 完全露出窗后模糊。默认使用 macOS 原生材质，开启「实时透底模糊」并授权后切换为 ScreenCaptureKit。全屏舞台仍使用静态背景，不启动窗后模糊。
 启用「实时透底模糊」需要 macOS 屏幕录制权限；窗后画面只在本机内存处理，不保存、不上传。未授权时用系统模糊，「减少透明度」改用不透明背景。按钮的原生 Liquid Glass 不受影响。
 「设备概览 → 对话舞台」提供「显示我的转录」和「底部氛围光」。转录默认关闭；开启后最近一句按长度显示 2.5～6 秒，下一句开始时清除。
@@ -65,7 +77,7 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 转录可见时，底光从整个下缘向上渐隐。「减少动态效果」保留静态底光并取消字幕位移。
 界面使用 macOS 系统字体；简体中文由系统回退到苹方，无需安装字体。
 设置区用留白分组；分类和预设的选中态为玻璃胶囊（旧系统或「减少透明度」时为实色胶囊）。
-「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。31 款舞台图形随音量、音高和重音变化；讲话节奏越密，图形运动越快。图形在两侧随机转向、漂移，支持预览、0.25～2.5 倍基础速度和「随声音／自由呼吸／随机形变」三种模式。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
+「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。41 款舞台图形（含 10 款眼形）随音量、音高和重音变化；讲话节奏越密，图形运动越快。图形在两侧随机转向、漂移，支持预览、0.25～2.5 倍基础速度和「随声音／自由呼吸／随机形变」三种模式。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
 
 「窗口 → 窗口置顶」或 `⌥⌘T` 切换当前窗口置顶，不跨空间，也不在重启后保留。右上角或 `⌘,` 打开设置；「快捷键」可查看默认值、更改快捷键和恢复默认。开启自动隐藏后，移入对应角落即显示，移出 700 ms 后隐藏；全屏交通灯由 macOS 管理。「外观」里的「我的转录」和「小瑞字幕」分别设置中英文字体和字号（8～40 pt），支持搜索 macOS 已安装并启用的字体，即时预览。字体不可用时回退到系统字体。
 

@@ -76,7 +76,7 @@ struct DialogueStageTests {
         model.apply(.init(seq: 2, t: 0, type: "dialogue", data: cue))
         #expect(model.dialogue.caption == nil)
         model.apply(.init(seq: 4, t: 0, type: "dialogue", data: cue))
-        model.apply(.init(seq: -1, t: 0, type: "socket", data: ["state": .string("disconnected")]))
+        model.clearLiveEvents()
         #expect(model.dialogue.caption == nil)
     }
 

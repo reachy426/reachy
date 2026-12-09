@@ -15,7 +15,7 @@ from music.delay import FeatureDelay
 from music.director import director
 from music.genre_lookup import lookup as genre_lookup
 from music.metadata import PlaybackWorker, build_source
-from music.presets import PRESETS, get, is_night, volume_gain
+from music.presets import get, is_night, volume_gain
 from music.spotify import SpotifyWebApi
 
 STATUS_SEC = 2.5
@@ -54,25 +54,23 @@ def format_status(preset: str, track: str, bpm: float, groove, features,
 class MusicRuntime:
     """持有后台 worker + 导演；每 tick 输出 (律动偏移, 机身附加角, 状态行)。"""
 
-    def __init__(self, dsp=None, *, stage_beat=None) -> None:
+    def __init__(self, dsp=None, *, stage_beat=None, metadata: bool = True) -> None:
         self.dsp = dsp                        # AudioDsp：切歌时热切换混音模板
         self.stage_beat = stage_beat
         self._dsp_key = ""
-        api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
-        if api is None:
-            print("[META] 未配置 SPOTIFY_CLIENT_ID：Spotify 控制降级 AppleScript；"
-                  "听歌模式仍按本机播放状态自动进入", flush=True)
-        self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm,
-                                     interval_fn=self._poll_interval,
-                                     genre_lookup=genre_lookup)
-        self.worker.start()
+        self.worker = None
+        if metadata and config.music_meta_source != "off":
+            api = SpotifyWebApi(config.spotify_client_id) if config.spotify_client_id else None
+            self.worker = PlaybackWorker(build_source(api=api), lookup=deezer_bpm,
+                                         interval_fn=self._poll_interval, genre_lookup=genre_lookup)
+            self.worker.start()
         self.preset_name, self._next_status, self._next_beat = "indie", 0.0, 0.0
         self.mic_music = False       # 无元数据时，麦克风稳定锁拍 ≥3s 后启用音乐态
         self._mic_since: float | None = None
         self.delay = FeatureDelay(config.music_audio_delay_ms)
         self._last_meta = self._prior_track = self._prior_logged = ""
         self.pulse = 0.0
-        if debug.ACTIVE:  # 标注瞬间用 AppleScript 位置修正轮询滞后
+        if metadata and debug.ACTIVE:  # 标注瞬间用 AppleScript 位置修正轮询滞后
             from music.applescript import position
 
             debug.bus.set_calibrator(position)
@@ -140,7 +138,8 @@ class MusicRuntime:
             music.exit("播放器暂停" if decision.paused else "播放器停止")
 
     def tick(self, now: float, t: float, features, groove) -> tuple[tuple, float, str]:
-        playback = self.worker.snapshot()
+        worker = self.worker
+        playback = worker.snapshot() if worker is not None else None
         features = self.delay.feed(features, now)  # AirPlay/HomePod 延迟补偿，0 时直通
         track_key = f"{playback.name}|{playback.artist}" if playback is not None else ""
         if track_key != self._prior_track:  # 切歌重置先验与延迟队列
@@ -162,8 +161,8 @@ class MusicRuntime:
         self._update_mic_music(playback, features, groove, now)
         if self.stage_beat is not None:
             self.stage_beat(features, now, active=music.enabled or self.mic_music)
-        if features is not None and features.level > 0.01 and self.worker.poll_sec > config.metadata_poll_sec:
-            self.worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
+        if worker is not None and features is not None and features.level > 0.01 and worker.poll_sec > config.metadata_poll_sec:
+            worker.poll_sec = config.metadata_poll_sec  # 有活跃音频：立刻恢复高频
         self.preset_name = decision.preset
         self.tom_bias = float(getattr(getattr(self.dsp, "last_frame", None), "tom_bias", 0.0))
         self._apply_template(decision.preset)
@@ -194,7 +193,5 @@ class MusicRuntime:
         return beat, body, status
 
     def close(self) -> None:
-        self.worker.stop()
-
-
-PRESET_NAMES = tuple(PRESETS)
+        if self.worker is not None:
+            self.worker.stop()

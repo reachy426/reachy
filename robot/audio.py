@@ -11,30 +11,17 @@ import asyncio
 import queue
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 
 import numpy as np
 import sounddevice as sd
 
 from config import config, output_volume
+from robot.audio_devices import reachy_device
 
 SAMPLE_RATE = 16000        # 采样率（麦克风与 TTS 统一）
 FRAME_SAMPLES = 480        # 30ms（webrtcvad 帧长）
 CHUNK_SAMPLES = 1600       # 100ms 播放块
-
-DEVICE_NAME = config.audio_device_keyword  # 麦克风+机载扬声器同一 UAC 设备（2ch in / 2ch out @16kHz）
-
-
-def _find_duplex_device() -> int | None:
-    """按名称关键字匹配（配置覆盖索引）找出同时具备输入与输出的音频设备。"""
-    if config.audio_device_index is not None:
-        return config.audio_device_index
-    kw = config.audio_device_keyword.lower()
-    for idx, dev in enumerate(sd.query_devices()):
-        name = dev["name"] or ""
-        if kw in name.lower() and dev["max_input_channels"] > 0 and dev["max_output_channels"] > 0:
-            return idx
-    return None
-
 
 def rms(x: np.ndarray) -> float:
     """音频帧的均方根幅度（用于说话微动包络）。"""
@@ -46,10 +33,12 @@ def rms(x: np.ndarray) -> float:
 class DuplexAudio:
     """单一全双工 sd.Stream：一个设备句柄、一个回调，同时采集与播放。"""
 
-    def __init__(self, device: int | None = None, gain: float = 2.0) -> None:
-        self.device = device if device is not None else _find_duplex_device()
+    def __init__(self, device: int | tuple[int | None, int | None] | None = None, gain: float = 2.0) -> None:
+        self.device = device if device is not None else reachy_device()
         if self.device is None:
-            raise RuntimeError(f"未找到全双工设备：{DEVICE_NAME}")
+            raise RuntimeError(f"未找到全双工设备：{config.audio_device_keyword}")
+        if isinstance(self.device, tuple) and any(idx is None or idx < 0 for idx in self.device):
+            raise RuntimeError("Mac 需要可用的默认麦克风和扬声器")
         self.gain = gain
         self.output_volume = output_volume()
         self._output_current = self.output_volume
@@ -135,7 +124,7 @@ class DuplexAudio:
 
     def start(self) -> None:
         self._stream = sd.Stream(
-            device=(self.device, self.device),
+            device=self.device if isinstance(self.device, tuple) else (self.device, self.device),
             samplerate=SAMPLE_RATE,
             channels=(1, 1),
             dtype="float32",
@@ -198,7 +187,8 @@ class DuplexAudio:
                 await asyncio.sleep(0.005)
 
     def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+        if (stream := self._stream) is not None:
             self._stream = None
+            with suppress(sd.PortAudioError):
+                stream.stop()
+            stream.close()

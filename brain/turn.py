@@ -9,6 +9,7 @@ from brain.dialogue_log import append_turn
 from brain.music import music
 from brain.runtime import SPEAK_HANGOVER, State
 from brain.speak import stream_speak
+from brain.tts import TTSServiceError
 from motion.player import catalog_tag
 
 
@@ -76,6 +77,11 @@ async def generate_and_speak(fsm, turn, text, llm, tts, duplex, stop_event) -> N
                            on_visible=fsm._reset_cues, on_thinking=thinking,
                            on_playback=fsm.dialogue_event if fsm.dialogue is not None else None,
                            interrupt=fsm._interrupt, lookup=fsm.facts.answer, await_playback=True)
+    except TTSServiceError as exc:
+        fsm.interrupt_turn(duplex)
+        if fsm.dialogue is not None:
+            fsm.dialogue("error", where="tts", message=str(exc))
+        print(f"[TTS] 合成失败：{exc}", flush=True)
     except asyncio.CancelledError:
         if not fsm._interrupt.is_set():
             fsm.interrupt_turn(duplex)

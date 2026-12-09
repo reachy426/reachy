@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 struct ModelsView: View {
     @Environment(\.locale) private var locale
@@ -60,8 +61,9 @@ struct VisionView: View {
     @Environment(\.locale) private var locale
     @Environment(AppModel.self) private var model
     @State private var draft: [String: String?] = [:]
-    @State private var snapshot: NSImage?
+    @State private var snapshot: CGImage?
     @State private var snapshotError: String?
+    @State private var capturing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,7 +74,7 @@ struct VisionView: View {
                         HStack(alignment: .top, spacing: 14) {
                             Group {
                                 if let snapshot {
-                                    Image(nsImage: snapshot)
+                                    Image(decorative: snapshot, scale: 1)
                                         .resizable()
                                         .scaledToFit()
                                         .frame(maxWidth: 360, maxHeight: 260)
@@ -81,14 +83,18 @@ struct VisionView: View {
                                     RoundedRectangle(cornerRadius: 8)
                                         .fill(.quaternary.opacity(0.32))
                                         .frame(width: 320, height: 220)
-                                        .overlay(Text(snapshotError ?? locale.ui("还没有抓拍"))
+                                        .overlay(Text(locale.ui("还没有抓拍"))
                                             .consoleFont(12)
                                             .foregroundStyle(.secondary)
                                             .padding(8))
                                 }
                             }
                             VStack(alignment: .leading, spacing: 8) {
-                                Button(locale.ui("抓一张")) { Task { await capture() } }
+                                Button(locale.ui(capturing ? "正在抓拍" : "抓一张")) { capturing = true }
+                                    .disabled(capturing || model.client == nil)
+                                if let snapshotError {
+                                    Text(snapshotError).consoleFont(12).foregroundStyle(.orange)
+                                }
                             }
                             Spacer()
                         }
@@ -99,21 +105,43 @@ struct VisionView: View {
             }
             SettingsApplyBar(draft: $draft)
         }
+        .task(id: capturing) {
+            if capturing { await capture() }
+        }
     }
 
     private func capture() async {
-        guard let client = model.client else { return }
+        guard let client = model.client else {
+            capturing = false
+            return
+        }
+        defer { capturing = false }
         snapshotError = nil
-        struct Reply: Codable { var jpeg: String; var bytes: Int }
         do {
-            let reply = try await client.post("/api/vision/snapshot", as: Reply.self)
-            if let data = Data(base64Encoded: reply.jpeg), let image = NSImage(data: data) {
+            let reply = try await client.post("/api/vision/snapshot", as: SnapshotReply.self)
+            guard model.isCurrent(client), !Task.isCancelled else { return }
+            let image = await Self.decodeSnapshot(reply.jpeg)
+            guard model.isCurrent(client), !Task.isCancelled else { return }
+            if let image {
                 snapshot = image
             } else {
                 snapshotError = locale.ui("画面解码失败")
             }
         } catch {
-            snapshotError = (error as? LocalizedError)?.errorDescription ?? locale.ui("抓拍失败")
+            guard model.isCurrent(client), !Task.isCancelled else { return }
+            snapshotError = locale.ui((error as? LocalizedError)?.errorDescription ?? "抓拍失败")
         }
+    }
+
+    private nonisolated struct SnapshotReply: Decodable {
+        let jpeg: String
+    }
+
+    @concurrent
+    nonisolated private static func decodeSnapshot(_ jpeg: String) async -> CGImage? {
+        guard let data = Data(base64Encoded: jpeg),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0,
+            [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 }

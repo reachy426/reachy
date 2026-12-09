@@ -2,7 +2,7 @@
   "events": [
     {
       "seq": 1,
-      "t": 1796759901.187707,
+      "t": 1796782761.128455,
       "type": "stage",
       "data": {
         "stage": "daemon_probe",
@@ -12,7 +12,7 @@
     },
     {
       "seq": 2,
-      "t": 1796759901.1877089,
+      "t": 1796782761.128457,
       "type": "stage",
       "data": {
         "stage": "daemon_ready",
@@ -21,7 +21,7 @@
     },
     {
       "seq": 3,
-      "t": 1796759901.187711,
+      "t": 1796782761.128459,
       "type": "stage",
       "data": {
         "stage": "motors_enabled"
@@ -29,7 +29,7 @@
     },
     {
       "seq": 4,
-      "t": 1796759901.187712,
+      "t": 1796782761.128459,
       "type": "stage",
       "data": {
         "stage": "neutral_pose"
@@ -37,17 +37,16 @@
     },
     {
       "seq": 5,
-      "t": 1796759901.1877189,
+      "t": 1796782761.128466,
       "type": "stage",
       "data": {
         "stage": "connected",
-        "mode": null,
         "fake": true
       }
     },
     {
       "seq": 6,
-      "t": 1796759901.187925,
+      "t": 1796782761.128597,
       "type": "telemetry",
       "data": {
         "mode": null,
@@ -61,18 +60,19 @@
         "fx": null,
         "fxParams": {},
         "ttsReady": false,
+        "ttsEngine": null,
         "llmEngine": null,
         "vision": false,
         "error": "",
-        "t": 1796759901.187917,
+        "t": 1796782761.128591,
         "stage": "connected",
         "offline": false,
-        "rssMb": 301
+        "rssMb": 306
       }
     },
     {
       "seq": 7,
-      "t": 1796759901.189687,
+      "t": 1796782761.130432,
       "type": "stage",
       "data": {
         "stage": "session_start",
@@ -81,7 +81,7 @@
     },
     {
       "seq": 8,
-      "t": 1796759901.1903539,
+      "t": 1796782761.131419,
       "type": "stage",
       "data": {
         "stage": "stt_load"
@@ -89,7 +89,7 @@
     },
     {
       "seq": 9,
-      "t": 1796759901.190547,
+      "t": 1796782761.131487,
       "type": "stage",
       "data": {
         "stage": "tts_load"
@@ -97,7 +97,7 @@
     },
     {
       "seq": 10,
-      "t": 1796759901.190737,
+      "t": 1796782761.131996,
       "type": "stage",
       "data": {
         "stage": "session_ready",

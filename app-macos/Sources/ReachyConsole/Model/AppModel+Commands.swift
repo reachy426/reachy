@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// 命令面：全部经 `call` 统一错误处理，成功后刷新一次状态。
 extension AppModel {
@@ -7,17 +8,18 @@ extension AppModel {
         else { await call { try await $0.connect() } }
     }
 
-    func startSession(mode: String? = nil) async {
-        guard !launchWithoutRobot else { return }
+    @discardableResult
+    func startSession(mode: String? = nil) async -> Bool {
+        guard !launchWithoutRobot else { return false }
         if demo.running { demo.stop() }
         stageSpeechSuppressed = false
         let chosen = mode ?? lastMode
-        lastMode = chosen
-        await call { client in
-            _ = try await client.post("/api/session/start",
-                                      body: ["mode": chosen, "fx": self.fxPreset], as: EmptyReply.self)
-            return true
-        }
+        let accepted = await call { client in
+            try await client.post("/api/session/start",
+                                  body: ["mode": chosen, "fx": self.fxPreset], as: EmptyReply.self)
+        } != nil
+        if accepted, mode != nil { lastMode = chosen }
+        return accepted
     }
 
     func stopSession() async {
@@ -36,33 +38,38 @@ extension AppModel {
         await call { try await $0.panic() }
     }
 
-    func play(kind: String, name: String) async {
-        await call { client in
-            _ = try await client.post("/api/actions/play",
-                                      body: ["kind": kind, "name": name], as: EmptyReply.self)
-            return true
+    var canPlayMotorMoves: Bool { session.active && connected && state?.fake == false }
+
+    func play(kind: String, name: String) async -> Bool {
+        if kind == "emotion" || kind == "dance", !canPlayMotorMoves {
+            errorText = "连接真机并开始互动后可播放动作"
+            return false
         }
+        return await call { client in
+            try await client.action("/api/actions/play", body: ["kind": kind, "name": name],
+                                    denied: "未能播放该动作，请检查互动模式后重试")
+        } != nil
     }
 
     func say(_ text: String) async {
         await call { client in
-            _ = try await client.post("/api/actions/say", body: ["text": text], as: EmptyReply.self)
-            return true
+            try await client.action("/api/actions/say", body: ["text": text],
+                                    denied: "未能试听，请确认语音对话已就绪后重试")
         }
     }
 
     func setFX(_ preset: String) async {
-        await call { client in
-            _ = try await client.post("/api/actions/fx", body: ["preset": preset], as: EmptyReply.self)
-            return true
-        }
+        guard await call({ client in
+            try await client.action("/api/actions/fx", body: ["preset": preset],
+                                    denied: "未能切换声线，请确认语音对话已就绪后重试")
+        }) != nil else { return }
         selectedFX = preset
     }
 
     func setFXParams(_ params: [String: Double]) async {
         await call { client in
-            _ = try await client.post("/api/actions/fx", body: ["params": params], as: EmptyReply.self)
-            return true
+            try await client.action("/api/actions/fx", body: ["params": params],
+                                    denied: "未能更新声线参数，请确认语音对话已就绪后重试")
         }
     }
 
@@ -100,21 +107,25 @@ extension AppModel {
 
     @discardableResult
     func applySettings(_ values: [String: String?], persist: Bool, restart: Bool) async -> Bool {
-        var accepted = false
-        await call { client in
+        let result: SettingsPatchResult? = await call { client in
             let body: [String: Any] = ["values": values, "persist": persist, "restart": restart]
-            let result = try await client.patch("/api/settings", body: body,
-                                                as: SettingsPatchResult.self)
-            self.lastPatch = result
-            accepted = true
-            return result
+            return try await client.patch("/api/settings", body: body)
         }
-        if accepted { await loadCatalogs() }
-        return accepted
+        guard let result, let client else { return false }
+        let bridgeId = state?.bridgeId
+        await loadCatalogs()
+        guard isCurrent(client), state?.bridgeId == bridgeId, !Task.isCancelled else { return false }
+        lastPatch = result
+        return true
     }
 
-    func saveSecrets(_ values: [String: String]) {
-        for (key, value) in values { Keychain.save(value, for: key) }
+    func saveSecrets(_ values: [String: String]) -> [String: OSStatus] {
+        var failures: [String: OSStatus] = [:]
+        for (key, value) in values {
+            let status = Keychain.save(value, for: key)
+            if status != errSecSuccess { failures[key] = status }
+        }
+        return failures
     }
 
     var secrets: [String: String] { Keychain.all() }
@@ -122,16 +133,20 @@ extension AppModel {
     var processRunning: Bool { process != nil }
 
 
-    func call<T>(_ body: (BridgeClient) async throws -> T) async {
+    @discardableResult
+    func call<T>(_ body: (BridgeClient) async throws -> T) async -> T? {
         guard let client else {
             errorText = "后端未就绪"
-            return
+            return nil
         }
         do {
-            _ = try await body(client)
+            let result = try await body(client)
+            guard isCurrent(client), !Task.isCancelled else { return nil }
             await refreshState()
+            return isCurrent(client) && !Task.isCancelled ? result : nil
         } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            if isCurrent(client), !Task.isCancelled { errorText = error.localizedDescription }
+            return nil
         }
     }
 }

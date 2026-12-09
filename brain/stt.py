@@ -50,6 +50,15 @@ class STT:
         self.last_language_rejected = False
         self.last_emotion = None
 
+    async def warmup(self) -> None:
+        if self.engine == "mlx_whisper":
+            await asyncio.get_running_loop().run_in_executor(
+                _MLX_WORKER, _decode_mlx, np.zeros(16_000, dtype=np.float32), self.mlx_model, "zh")
+        elif self.engine == "sensevoice" and self._sense is None:
+            from brain.stt_sensevoice import SenseVoiceSTT
+
+            self._sense = await asyncio.to_thread(SenseVoiceSTT)
+
     @staticmethod
     def _prompt() -> str | None:
         return os.getenv("STT_INITIAL_PROMPT", config.stt_initial_prompt).strip() or None

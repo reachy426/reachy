@@ -7,6 +7,6 @@
     <key>CFBundleName</key>
     <string>Reachy Audio Tap</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>仅采集本机 Spotify 和音乐 App 的播放音频，在本机检测节拍以驱动 Reachy Mini 律动。</string>
+    <string>仅采集受支持播放器的播放音频，在本机检测节拍以驱动 Reachy Mini 律动。</string>
 </dict>
 </plist>

@@ -1,2 +1,2 @@
-# Optional dependency for scripts/bench_voice.py --mode live
+# Optional dependency for the qwen_live voice backend and Live WAV replay
 websockets>=15,<16

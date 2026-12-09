@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
+from app.finish_task import finish
+from app.live_settings import LiveConfigurationError, live_enabled, preflight_live
 from app.session_control import SessionControl
-from app.session_io import close_io, open_io
+from app.session_io import close_chat, close_session, halt, open_io, reset_io
+from app.session_voice import start_voice
 from brain.chat_api import make_chat
 from brain.runtime import ReachyFSM, State
 from brain.stt import STT
@@ -27,6 +31,7 @@ class RobotSession(SessionControl):
                                          "tts": make_tts, "vad": VAD, "vision": FaceTracker}
         self._factory.update(factories or {})
         self.mode: str | None = None
+        self.voice_backend = "local"
         self.fsm: ReachyFSM | None = None
         self.duplex: DuplexAudio | None = None
         self.tts = self.llm = self.stt = None
@@ -38,63 +43,104 @@ class RobotSession(SessionControl):
         self._tasks: list[asyncio.Task] = []
         self._stop = asyncio.Event()
         self._watcher: asyncio.Task | None = None
+        self._lifecycle = asyncio.Lock()
 
     @property
     def active(self) -> bool:
-        return bool(self._tasks) and not self._stop.is_set()
+        return self._watcher is not None and not self._stop.is_set()
+
+    def request_stop(self) -> None:
+        self._stop.set()
+
+    def set_mini(self, mini) -> None:
+        self.mini = mini
+        if self.fsm is not None:
+            self.fsm.mini = mini
+            self.fsm.hardware_attached_at = time.monotonic() if mini is not None else None
+            self.fsm.head_limit.reset()
 
     def _emit(self, kind_: str, **data) -> None:
         if self.bus is not None:
             self.bus.emit(kind_, **data)
 
     def preflight(self, mode: str) -> None:
-        if mode == "voice" and self._factory["tts"] is make_tts:
+        if mode != "voice":
+            return
+        if live_enabled():
+            if not self._factory.get("allow_live", True):
+                raise LiveConfigurationError("演示模式不连接付费千问 Live；请切回 local 或关闭演示模式")
+            preflight_live()
+        elif self._factory["tts"] is make_tts:
             preflight_tts()
 
     async def start(self, mode: str = "voice", fx: str = "eve_cute",
                     fx_params: str = "fx_params.json", *, stop_event=None, duplex=None,
                     vad_listen=None, vad_speak=None, stt=None, tts=None, llm=None,
                     reload: tuple[str, ...] = ()) -> None:
+        async with self._lifecycle:
+            if stop_event is not None and stop_event.is_set():
+                return
+            try:
+                await self._open(mode, fx, fx_params, stop_event=stop_event, duplex=duplex,
+                                 vad_listen=vad_listen, vad_speak=vad_speak,
+                                 stt=stt, tts=tts, llm=llm, reload=reload)
+            except asyncio.CancelledError:
+                await finish(reset_io(self))
+                raise
+
+    async def _open(self, mode, fx, fx_params, *, stop_event, duplex, vad_listen, vad_speak, stt, tts, llm, reload):
         if self.active and self.mode == mode and not reload:
-            if mode == "voice":
+            if mode == "voice" and self.voice_backend == "local":
                 self._set_voice_fx(fx, fx_params)
             return
-        if tts is None and (self.tts is None or reload):
+        old_backend = self.voice_backend
+        use_live = mode == "voice" and live_enabled()
+        if use_live or (tts is None and (self.tts is None or reload)):
             self.preflight(mode)
-        if self.mode == "music" and mode != "music":
-            self.music(False)
-        if any(key != "llm" for key in reload):
-            await self.stop()
-        elif self.active:
-            await self._halt()
-        if "llm" in reload and self.llm is not None:
-            await self.llm.close()
-            self.llm = None
+        if any(key != "llm" for key in reload) or (use_live and self.voice_backend != "qwen_live" and self.tts is not None):
+            await finish(close_session(self))
+        elif self._tasks:
+            await finish(halt(self))
+        if "llm" in reload:
+            await finish(close_chat(self))
         self._emit("stage", stage="session_start", mode=mode)
         self._stop = stop_event if stop_event is not None else asyncio.Event()
         self.mode = mode
-        if self.duplex is None:
-            open_io(self, duplex if duplex is not None else self._factory["duplex"](gain=2.0))
+        self.voice_backend = "qwen_live" if use_live else "local"
+        if self.fsm is None:
+            if duplex is None and not (mode == "music" and self._factory.get("no_duplex", False)):
+                duplex = self._factory["duplex"](gain=1.0 if use_live else 2.0)
+            await open_io(self, duplex)
+        elif self.duplex is not None and (use_live or old_backend == "qwen_live"):
+            self.duplex.gain = 1.0 if use_live else 2.0
         fsm, duplex = self.fsm, self.duplex
-        assert fsm is not None and duplex is not None
+        assert fsm is not None
+        if stop_event is not None and stop_event.is_set():
+            return
         fsm.state, fsm.pet_engine, fsm.pet_audio, fsm._tts = State.IDLE, None, None, None
-        duplex.drain()
-        if mode == "voice":
+        if duplex is not None:
+            duplex.drain()
+            if mode != "voice" or use_live:
+                duplex.fx = None
+        if mode == "voice" and not use_live:
             self._set_voice_fx(fx, fx_params)
-            await self._start_voice(fsm, duplex, vad_listen=vad_listen, vad_speak=vad_speak,
-                                    stt=stt, tts=tts, llm=llm)
         elif mode == "walle":
             from brain.walle_mode import LOUD_RMS, attach, run_walle
 
-            duplex.fx = None
             attach(fsm, self.pet)
             vad = self._factory["vad"](energy_threshold=max(0.02, LOUD_RMS * 0.6))
-            self._tasks = [asyncio.create_task(run_walle(fsm, duplex, self._stop, self.vision, self.pet, vad=vad))]
-        else:
-            duplex.fx = None
-            self._tasks = [asyncio.create_task(self._read_music(fsm, duplex))]
+            self._tasks.append(asyncio.create_task(run_walle(fsm, duplex, self._stop, self.vision, self.pet, vad=vad)))
+        elif mode != "voice" and duplex is not None:
+            self._tasks.append(asyncio.create_task(self._read_music(fsm, duplex)))
         self._tasks.append(asyncio.create_task(fsm.motion_loop(self._stop, self.vision)))
-        if config.drum_debug_ui:
+        if use_live:
+            from app.session_live import start_live
+
+            await start_live(self, fsm, duplex)
+        elif mode == "voice":
+            await start_voice(self, fsm, duplex, vad_listen=vad_listen, vad_speak=vad_speak,
+                              stt=stt, tts=tts, llm=llm)
+        if config.drum_debug_ui and self._factory.get("media_metadata", True):
             from motion.drum_debug_server import serve
 
             self._tasks.append(serve())
@@ -102,31 +148,10 @@ class RobotSession(SessionControl):
         self._watcher = asyncio.create_task(self._supervise())
         self._emit("stage", stage="session_ready", mode=mode)
 
-    async def _start_voice(self, fsm, duplex, *, vad_listen=None, vad_speak=None,
-                           stt=None, tts=None, llm=None) -> None:
-        fsm.pet_audio = self.pet
-        vad_listen = vad_listen or self._factory["vad"](energy_threshold=0.013)
-        vad_speak = vad_speak or self._factory["vad"](energy_threshold=0.048)
-        fsm.vads = (vad_listen, vad_speak)
-        self.stt, self.tts = stt or self.stt, tts or self.tts
-        if self.stt is None:
-            self._emit("stage", stage="stt_load")
-            self.stt = await asyncio.to_thread(self._factory["stt"])
-        if self.tts is None:
-            self._emit("stage", stage="tts_load")
-            self.tts = await self._load_tts(self._factory["tts"])
-        if self.llm is None:
-            self.llm = llm if llm is not None else self._factory["chat"]()
-            await self.llm.warmup()
-        self._tasks = [
-            asyncio.create_task(fsm.listen_loop(duplex, vad_listen, vad_speak, self.stt, self._stop)),
-            asyncio.create_task(fsm.respond_loop(duplex, self.llm, self.tts, self._stop)),
-        ]
-
     async def wait(self) -> None:
         """阻塞到任一会话任务结束（供 CLI 复用）。"""
         if self._watcher is not None:
-            await asyncio.gather(self._watcher, return_exceptions=True)
+            await asyncio.shield(self._watcher)
 
     async def _supervise(self) -> None:
         tasks = [t for t in self._tasks]
@@ -139,49 +164,25 @@ class RobotSession(SessionControl):
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 print(f"[SESSION] 循环异常退出：{self.last_error}", flush=True)
                 self._emit("error", where="session", message=self.last_error)
-        await self.stop()
+        async with self._lifecycle:
+            await close_session(self)
 
-    async def _halt(self) -> None:
-        if self._watcher is not None and self._watcher is not asyncio.current_task():
-            self._watcher.cancel()
-            await asyncio.gather(self._watcher, return_exceptions=True)
-        self._watcher = None
-        self._stop.set()
-        fsm, duplex = self.fsm, self.duplex
-        if fsm is not None and duplex is not None:
-            try:
-                fsm.interrupt_turn(duplex)
-            except Exception as exc:  # noqa: BLE001 — 停止链路尽力而为
-                print(f"[SESSION] 中断清理失败：{type(exc).__name__}: {exc}", flush=True)
-        tasks = self._tasks + ([self._preview] if self._preview is not None else [])
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        self._tasks = []
-        if fsm is not None:
-            while not fsm.transcripts.empty():
-                fsm.transcripts.get_nowait()
+    async def reset_audio(self) -> None:
+        async with self._lifecycle:
+            await finish(reset_io(self))
+
+    async def discard_chat(self) -> None:
+        async with self._lifecycle:
+            if self.mode == "voice" and self.voice_backend == "local":
+                await finish(halt(self))
+            await finish(close_chat(self))
 
     async def stop(self) -> None:
-        await self._halt()
-        try:
-            await close_io(self)
-        finally:
-            tts, fx, llm = self.tts, self.fx, self.llm
-            self.tts = self.llm = self.fx = self.stt = None
-            self.fsm = self.duplex = None
-            if self.mode is not None:
-                self.music(False)
-            self.mode = None
-            try:
-                if tts is not None and hasattr(tts, "close"):
-                    await tts.close()
-            finally:
-                if fx is not None:
-                    fx.close()
-                if llm is not None and hasattr(llm, "close"):
-                    await llm.close()
-            self._emit("stage", stage="session_stopped")
+        await finish(self._stop_serialized())
+
+    async def _stop_serialized(self) -> None:
+        async with self._lifecycle:
+            await close_session(self)
 
 
 __all__ = ["RobotSession", "State"]

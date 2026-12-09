@@ -21,6 +21,9 @@ struct MotionView: View {
                     Spacer()
                     if !model.session.active {
                         Text(locale.ui("开始互动后可播放")).font(.caption).foregroundStyle(.orange)
+                    } else if !model.canPlayMotorMoves {
+                        Text(locale.ui("连接真机并开始互动后可播放动作"))
+                            .font(.caption).foregroundStyle(.orange)
                     }
                 }
                 libraryCard(locale.ui("表情库"), moves: model.library?.emotions ?? [], kind: "emotion")
@@ -44,8 +47,9 @@ struct MotionView: View {
                           alignment: .leading, spacing: 8) {
                     ForEach(filtered) { move in
                         Button {
-                            lastPlayed = move.name
-                            Task { await model.play(kind: kind, name: move.name) }
+                            Task {
+                                if await model.play(kind: kind, name: move.name) { lastPlayed = move.name }
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
@@ -73,7 +77,7 @@ struct MotionView: View {
                                         in: RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
-                        .disabled(!model.session.active)
+                        .disabled(!model.canPlayMotorMoves)
                     }
                 }
             }
@@ -85,8 +89,9 @@ struct MotionView: View {
             HStack(spacing: 8) {
                 ForEach(model.library?.walle ?? [], id: \.self) { name in
                     Button(name) {
-                        lastPlayed = name
-                        Task { await model.play(kind: "walle", name: name) }
+                        Task {
+                            if await model.play(kind: "walle", name: name) { lastPlayed = name }
+                        }
                     }
                     .buttonStyle(.bordered)
                     .disabled(!model.session.active)

@@ -6,14 +6,15 @@
 
 from __future__ import annotations
 
+from app.live_settings import LIVE_REGIONS, LIVE_VOICES
+from brain.tts import LOCAL_TTS, TTS_BACKENDS
 from config import TTS_SPEAKERS
 
 SECRETS = (
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
-    "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY",
+    "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY", "FISH_AUDIO_API_KEY", "SEED_TTS_API_KEY",
 )
 
-# Import-time settings need a new bridge; env readers and fresh TTS workers do not.
 _IN_PROCESS = frozenset({
     "MIXER_HZ", "REACHY_OUTPUT_VOLUME", "REACHY_AGENT_ENABLED", "STT_INITIAL_PROMPT",
     "STT_RECHECK", "STT_KEEP_YUE", "LLM_MODE", "OPENAI_CHAT_ENABLED", "OPENAI_CHAT_MODEL",
@@ -31,9 +32,12 @@ def _spec(env: str, field: str | None, group: str, label: str, kind: str = "text
     row.update(extra)
     return row
 
-
 SETTINGS: tuple[dict, ...] = (
-    # --- 连接 / 设备 ---
+    _spec("TTS_BACKEND", None, "tts_provider", "TTS 引擎（云端仅发送待朗读文本）", "choice", choices=list(TTS_BACKENDS), default=LOCAL_TTS),
+    _spec("FISH_AUDIO_API_KEY", None, "tts_provider", "Fish Audio API Key（钥匙串）", "secret"),
+    _spec("FISH_AUDIO_VOICE_ID", None, "tts_provider", "Fish Audio 音色 ID（两个 Fish 模型共用）"),
+    _spec("SEED_TTS_API_KEY", None, "tts_provider", "火山引擎语音 API Key（钥匙串）", "secret"),
+    _spec("SEED_TTS_VOICE_ID", None, "tts_provider", "Seed TTS 3.0 音色 ID"),
     _spec("REACHY_HOST", "reachy_host", "conn", "Daemon 主机", restart="session"),
     _spec("REACHY_PORT", "reachy_port", "conn", "Daemon 端口", "int", "session", min=1, max=65535),
     _spec("REACHY_MEDIA_BACKEND", "reachy_media_backend", "conn", "媒体后端", "choice",
@@ -43,12 +47,17 @@ SETTINGS: tuple[dict, ...] = (
           "session", min=-1, max=64),
     _spec("CAMERA_KEYWORDS", "camera_keywords", "conn", "相机关键字（逗号分隔）", "list", "session"),
     _spec("CAMERA_INDEX", "camera_index", "conn", "相机索引", "int", "session", min=-1, max=64),
-    # --- 声线 FX ---
     _spec("REACHY_FX", None, "voice", "声线预设", "choice", "hot",
           choices=["clean", "eve_cute", "walle_metal", "pocket_bot", "tiny_spk", "none"]),
     _spec("REACHY_FX_PARAMS", None, "voice", "声线参数文件", "path", "process"),
     _spec("REACHY_OUTPUT_VOLUME", "output_volume", "voice", "Reachy 扬声器音量", "int", "hot", min=0, max=100, step=1),
-    # --- TTS ---
+    _spec("REACHY_VOICE_BACKEND", None, "voice", "语音后端（Live 上传麦克风）", "choice", choices=["local", "qwen_live"]),
+    _spec("DASHSCOPE_API_KEY", None, "voice", "千问 Live API Key（钥匙串）", "secret"),
+    _spec("QWEN_LIVE_REGION", None, "voice", "千问 Live 地域", "choice", choices=list(LIVE_REGIONS)),
+    _spec("QWEN_LIVE_WORKSPACE_ID", None, "voice", "千问 Live 工作空间 ID"),
+    _spec("QWEN_LIVE_VOICE", None, "voice", "千问 Live 音色", "choice", choices=list(LIVE_VOICES)),
+    _spec("QWEN_LIVE_INSTRUCTIONS", None, "voice", "千问 Live 提示词（留空用默认）"),
+    _spec("QWEN_LIVE_MAX_SESSION_MINUTES", None, "voice", "千问 Live 连接上限（分钟）", "int", min=1, max=60),
     _spec("TTS_MODEL_SIZE", "tts_model_size", "voice", "TTS 模型规模", "choice", "tts",
           choices=["0.6b", "1.7b"]),
     _spec("TTS_MODEL_DIR", "tts_model_dir", "voice", "TTS 权重目录", "path", "tts"),
@@ -66,7 +75,6 @@ SETTINGS: tuple[dict, ...] = (
     _spec("TTS_REPETITION_PENALTY", "tts_repetition_penalty", "voice", "重复惩罚", "float", "tts",
           min=1.0, max=2.0, step=0.01),
     _spec("MLX_AUDIO_VENV_PY", "mlx_audio_venv_py", "voice", "TTS worker 解释器", "path", "tts"),
-    # --- STT ---
     _spec("STT_ENGINE", "stt_engine", "stt", "STT 引擎", "choice", "stt",
           choices=["sensevoice", "mlx_whisper", "whisper"]),
     _spec("STT_MLX_MODEL", "stt_mlx_model", "stt", "MLX Whisper 模型", restart="stt"),
@@ -74,7 +82,6 @@ SETTINGS: tuple[dict, ...] = (
     _spec("STT_INITIAL_PROMPT", "stt_initial_prompt", "stt", "Whisper 热词提示", restart="stt"),
     _spec("STT_RECHECK", None, "stt", "空转写用已缓存 Whisper 复核", "bool", "hot"),
     _spec("STT_KEEP_YUE", None, "stt", "保留判为粤语的转写", "bool", "hot"),
-    # --- VAD ---
     _spec("VAD_SILENCE_FRAMES", "vad_silence_frames", "stt", "收尾静音帧", "int", "session",
           min=3, max=60),
     _spec("VAD_MIN_RMS", "vad_min_rms", "stt", "最小能量门限", "float", "session",
@@ -82,7 +89,6 @@ SETTINGS: tuple[dict, ...] = (
     _spec("VAD_MAX_SPEECH_SEC", "vad_max_speech_sec", "stt", "单段最长（秒）", "float", "session",
           min=2.0, max=30.0, step=0.5),
     _spec("VAD_MODEL", "vad_model", "stt", "Silero ONNX 路径", "path", "session"),
-    # --- LLM ---
     _spec("LLM_MODE", "llm_mode", "brain", "对话路由", "choice", "llm",
           choices=["auto", "cloud", "local", "smart"]),
     _spec("OPENAI_CHAT_ENABLED", None, "brain", "启用 OpenAI 聊天线路", "bool", "llm"),
@@ -111,7 +117,6 @@ SETTINGS: tuple[dict, ...] = (
           "llm", min=0.1, max=60.0, step=0.1),
     _spec("LOCAL_LLM_BASE_URL", "local_llm_base_url", "brain", "本地热备端点", restart="llm"),
     _spec("LOCAL_LLM_MODEL", "local_llm_model", "brain", "本地热备模型", restart="llm"),
-    _spec("DASHSCOPE_API_KEY", None, "brain", "DashScope Key（Live 实验）", "secret", "process"),
     _spec("WEB_SEARCH_ENABLED", "web_search_enabled", "brain", "联网搜索", "bool", "llm"),
     _spec("WEB_SEARCH_TIMEOUT", "web_search_timeout", "brain", "搜索超时（秒）", "float", "hot",
           min=1.0, max=20.0, step=0.5),
@@ -121,14 +126,12 @@ SETTINGS: tuple[dict, ...] = (
           choices=["auto", "1", "0"]),
     _spec("DIALOGUE_LOG", "dialogue_log", "brain", "对话 JSONL 路径", "path", "process"),
     _spec("DIALOGUE_MD", "dialogue_md", "brain", "对话 Markdown 镜像", "path", "process"),
-    # --- VLM ---
     _spec("VLM_ENABLED", "vlm_enabled", "vlm", "按需视觉", "bool", "vlm"),
     _spec("VLM_BASE_URL", "vlm_base_url", "vlm", "VLM 端点", restart="vlm"),
     _spec("VLM_MODEL", "vlm_model", "vlm", "VLM 模型（空=自动探测）", restart="vlm"),
     _spec("VLM_API_KEY", "vlm_api_key", "vlm", "VLM Key（钥匙串）", "secret", "vlm"),
     _spec("VLM_TIMEOUT", "vlm_timeout", "vlm", "VLM 超时（秒）", "float", "vlm",
           min=1.0, max=60.0, step=1.0),
-    # --- 视觉 / 注视 ---
     _spec("VISION_ENABLED", "vision_enabled", "vision", "相机与人脸跟随", "bool", "session"),
     _spec("VISION_FPS", "vision_fps", "vision", "检测频率", "int", "session", min=1, max=15),
     _spec("VISION_GESTURES_ENABLED", "vision_gestures_enabled", "vision", "手势识别", "bool", "hot"),
@@ -150,7 +153,6 @@ SETTINGS: tuple[dict, ...] = (
           min=0.0, max=2.0, step=0.05),
     _spec("GAZE_DIALOGUE_GAIN", "dialogue_gain", "vision", "对话跟随增益", "float", "hot",
           min=0.0, max=2.0, step=0.05),
-    # --- 音乐 / 律动 ---
     _spec("MUSIC_GROOVE_ENABLED", "music_groove_enabled", "music", "律动总开关", "bool", "hot"),
     _spec("MUSIC_MOVE_PARTS", "music_move_parts", "music", "律动部位", "choice", "hot",
           choices=["antennas", "head", "body", "head,antennas", "head,antennas,body", "none"]),
@@ -179,7 +181,6 @@ SETTINGS: tuple[dict, ...] = (
     _spec("DRUM_DEBUG_UI", "drum_debug_ui", "drums", "调试台", "bool", "process"),
     _spec("DRUM_DEBUG_PORT", "drum_debug_port", "drums", "调试台端口", "int", "process",
           min=1024, max=65535),
-    # --- 存在感 / 情绪 ---
     _spec("PROACTIVE_GREET_ENABLED", "proactive_greet_enabled", "presence", "主动欢迎", "bool", "hot"),
     _spec("PROACTIVE_AWAY_SEC", "proactive_away_sec", "presence", "离开判定（秒）", "float", "hot",
           min=30.0, max=3600.0, step=30.0),
@@ -195,6 +196,5 @@ SETTINGS: tuple[dict, ...] = (
     _spec("MIXER_HZ", "mixer_hz", "presence", "混合器频率", "float", "session",
           min=20.0, max=60.0, step=5.0),
 )
-
 BY_ENV = {row["env"]: row for row in SETTINGS}
 SECRET_ENVS = frozenset(SECRETS)

@@ -1,14 +1,10 @@
-"""app/labs.py — 实验室：把既有 CLI 脚本包成可运行/可取消的子进程任务。
-
-每个实验只声明 argv 构造与前置条件；stdout/stderr 逐行进事件总线，
-结束发 `lab` 事件（退出码、产物路径）。同一实验同时只允许一个实例。
-"""
+"""Run existing CLI labs as cancellable subprocesses with streamed output."""
 
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +23,11 @@ def _bench_voice(params: dict[str, Any]) -> list[str]:
         argv += ["--llm-mode", str(params.get("llmMode", "local")),
                  "--runs", str(int(params.get("runs", 3)))]
     return argv
+
+
+def _needs_network(lab_id: str, params: dict[str, Any]) -> bool:
+    return lab_id == "vlm_probe" or (
+        lab_id == "bench_voice" and (params.get("mode") == "live" or params.get("llmMode") == "cloud"))
 
 
 LABS: dict[str, dict[str, Any]] = {
@@ -53,7 +54,7 @@ LABS: dict[str, dict[str, Any]] = {
     },
     "bench_voice": {
         "title": "语音双脑对照",
-        "desc": "cloud/local 各跑一轮，产出 bench_out/probe_*.json 的 TTFT/首声。",
+        "desc": "对照本地或云端语音；离线只允许本地语音和本地 LLM。",
         "argv": _bench_voice,
         "long": True,
         "requires": lambda p: [] if p.get("audio") else ["需要选择一个 16kHz WAV 录音"],
@@ -96,27 +97,23 @@ class LabRunner:
         self._procs: dict[str, asyncio.subprocess.Process] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._starting: dict[str, asyncio.Future[None]] = {}
+        self._network: set[str] = set()
         self._closed = False
 
     def catalog(self, offline: bool) -> list[dict[str, Any]]:
-        rows = []
-        for key, spec in LABS.items():
-            running = key in self._starting or key in self._tasks
-            rows.append({"id": key, "title": spec["title"], "desc": spec["desc"],
-                         "long": spec["long"], "running": running,
-                         "needsNetwork": key in ("vlm_probe",)})
-        return rows if not offline else [
-            {**row, "blocked": "离线模式禁止外部请求" if row["needsNetwork"] else ""}
-            for row in rows
-        ]
+        return [{"id": key, "title": spec["title"], "desc": spec["desc"], "long": spec["long"],
+                 "running": key in self._starting or key in self._tasks,
+                 "needsNetwork": (network := _needs_network(key, {})),
+                 **({"blocked": "离线模式禁止外部请求" if network else ""} if offline else {})}
+                for key, spec in LABS.items()]
 
     def blocked(self, lab_id: str, params: dict[str, Any], offline: bool) -> str:
         spec = LABS.get(lab_id)
         if spec is None:
             return "未知实验"
-        if offline and lab_id == "vlm_probe":
+        if offline and _needs_network(lab_id, params):
             return "离线模式禁止外部请求"
-        check: Callable[[dict[str, Any]], list[str]] | None = spec.get("requires")
+        check = spec.get("requires")
         return (check(params) or [""])[0] if check else ""
 
     async def run(self, lab_id: str, params: dict[str, Any], offline: bool) -> dict[str, Any]:
@@ -128,13 +125,21 @@ class LabRunner:
             raise ValueError("该实验已在运行")
         argv = LABS[lab_id]["argv"](params)
         started = self._starting[lab_id] = asyncio.get_running_loop().create_future()
+        if _needs_network(lab_id, params):
+            self._network.add(lab_id)
         try:
             return await finish(self._spawn(lab_id, argv))
         finally:
             self._starting.pop(lab_id)
+            if lab_id not in self._procs:
+                self._network.discard(lab_id)
             started.set_result(None)
 
     async def _spawn(self, lab_id: str, argv: list[str]) -> dict[str, Any]:
+        if self._closed:
+            raise ValueError("后端正在退出")
+        if lab_id in self._network and os.environ.get("REACHY_OFFLINE") == "1":
+            raise ValueError("离线模式禁止外部请求")
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(ROOT), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
@@ -157,6 +162,7 @@ class LabRunner:
         code = await proc.wait()
         self._procs.pop(lab_id, None)
         self._tasks.pop(lab_id, None)
+        self._network.discard(lab_id)
         self.bus.emit("lab", event="exit", id=lab_id, code=code,
                       ok=code == 0, artifact="bench_out/")
 
@@ -179,6 +185,9 @@ class LabRunner:
             await proc.wait()
         return True
 
+    async def stop_network(self) -> None:
+        await asyncio.gather(*(self.cancel(lab_id) for lab_id in tuple(self._network)))
+
     async def stop_all(self) -> None:
         self._closed = True
         await asyncio.gather(*(self.cancel(lab_id) for lab_id in self._starting.keys() | self._procs.keys()))
@@ -186,5 +195,3 @@ class LabRunner:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._tasks.clear()
-        self._procs.clear()

@@ -14,16 +14,18 @@ import os
 import secrets
 import socket
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket
 
 from app.agent_api import register_agents
 from app.agents import AgentRunner
 from app.api import register
+from app.event_stream import stream_events
 from app.events import EventBus, StdoutTee
 from app.interaction_owner import InteractionBusy, interaction_owner
 from app.labs import LabRunner
@@ -33,22 +35,24 @@ TOKEN = secrets.token_urlsafe(24)
 
 
 def create_app(*, fake: bool = False, serial: str = "auto",
-               auto_connect: bool = True) -> FastAPI:
+               auto_connect: bool = True, mac_audio: bool = False) -> FastAPI:
     bus = EventBus()
     agents = AgentRunner(fake=fake)
-    runtime = BridgeRuntime(bus, serial=serial, fake=fake, agents=agents)
     labs = LabRunner(bus)
+    runtime = BridgeRuntime(bus, serial=serial, fake=fake, agents=agents, mac_audio=mac_audio, labs=labs)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         bus.bind_loop(asyncio.get_running_loop())
-        if auto_connect:
-            asyncio.create_task(runtime.connect())
+        connecting = asyncio.create_task(runtime.connect()) if auto_connect else None
         try:
             yield
         finally:
-            await labs.stop_all()
-            await runtime.shutdown()
+            try:
+                await runtime.shutdown()
+            finally:
+                if connecting is not None:
+                    await asyncio.gather(connecting, return_exceptions=True)
 
     app = FastAPI(title="Reachy Console Bridge", version=VERSION, lifespan=lifespan)
     app.state.bus, app.state.runtime, app.state.labs = bus, runtime, labs
@@ -57,36 +61,13 @@ def create_app(*, fake: bool = False, serial: str = "auto",
     register_agents(app, agents, TOKEN)
 
     @app.websocket("/api/events")
-    async def events(ws: WebSocket, token: str = "") -> None:
+    async def events(ws: WebSocket, token: str = "", since: int = 0) -> None:
         if token != TOKEN:
             await ws.close(code=4401)
             return
-        await ws.accept()
-        queue = bus.subscribe()
-        try:
-            replay = bus.since(0)
-            for event in replay:
-                await ws.send_json({**event, "replay": True})
-            last = replay[-1]["seq"] if replay else 0
-            while True:
-                event = await queue.get()
-                if event["seq"] > last:
-                    await ws.send_json(event)
-                    last = event["seq"]
-        except WebSocketDisconnect:
-            pass
-        except RuntimeError:
-            pass
-        finally:
-            bus.unsubscribe(queue)
+        await stream_events(ws, bus, since)
 
     return app
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--serial", default=os.environ.get("REACHY_SERIAL", "auto"))
     parser.add_argument("--fake-mini", action="store_true", help="无硬件替身（冒烟/联调）")
     parser.add_argument("--no-connect", action="store_true", help="启动时不自动连接")
+    parser.add_argument("--mac-audio", action="store_true", help="由控制台通知 Mac 默认音频设备变化")
     parser.add_argument("--watch-stdin", action="store_true", help="stdin EOF 时退出（App 所有）")
     parser.add_argument("--reclaim", action="store_true", help="显式清理遗留进程；默认不清理")
     args = parser.parse_args(argv)
@@ -131,31 +113,55 @@ def _watch_parent(server) -> None:
     threading.Thread(target=run, name="bridge-parent-watch", daemon=True).start()
 
 
+def _write_handshake(path: Path, port: int, *, fake: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".handshake.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump({"port": port, "token": TOKEN, "pid": os.getpid(),
+                       "version": VERSION, "fake": fake}, file)
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+async def _listen(server, listener: socket.socket, args: argparse.Namespace) -> int:
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        while not server.started and not task.done():
+            await asyncio.sleep(0.01)
+        if server.started:
+            port = listener.getsockname()[1]
+            if args.handshake:
+                _write_handshake(Path(args.handshake), port, fake=args.fake_mini)
+            print(f"[BRIDGE] 127.0.0.1:{port} ready（fake={args.fake_mini}）", flush=True)
+        await task
+        return 0 if server.started else 1
+    finally:
+        if not task.done():
+            server.should_exit = True
+            await asyncio.gather(task, return_exceptions=True)
+
+
 def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    port = args.port or _free_port()
     app = create_app(fake=args.fake_mini, serial=args.serial,
-                     auto_connect=not args.no_connect)
+                     auto_connect=not args.no_connect, mac_audio=args.mac_audio)
     sys.stdout = StdoutTee(app.state.bus)
-    if args.handshake:
-        path = Path(args.handshake)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"port": port, "token": TOKEN, "pid": os.getpid(),
-                                    "version": VERSION, "fake": args.fake_mini}),
-                        encoding="utf-8")
-        os.chmod(path, 0o600)
-    print(f"[BRIDGE] 127.0.0.1:{port} ready（fake={args.fake_mini}）", flush=True)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    _watch_parent(server)
-    if args.watch_stdin:
-        def quit_on_eof() -> None:
-            sys.stdin.buffer.read()
-            server.should_exit = True
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", args.port))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        _watch_parent(server)
+        if args.watch_stdin:
+            def quit_on_eof() -> None:
+                sys.stdin.buffer.read()
+                server.should_exit = True
 
-        threading.Thread(target=quit_on_eof, daemon=True).start()
-    server.run()
-    return 0
+            threading.Thread(target=quit_on_eof, daemon=True).start()
+        return asyncio.run(_listen(server, listener, args))
 
 
 if __name__ == "__main__":

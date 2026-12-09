@@ -113,6 +113,9 @@ class HeadLimiter:
     """Limit the final composed rotation, preserving translation and bounded roll."""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self.yaw = self.pitch = 0.0
 
     def apply(self, head, dt: float, *, pitch_cap: float | None = None,

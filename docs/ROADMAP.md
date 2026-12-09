@@ -16,7 +16,7 @@
 
 - **SenseVoiceSmall**：上游模型卡走 FunASR 自定义许可，与 ModelScope 的 Apache-2.0 标注冲突。改用纯 MIT 链路的 `mlx-whisper`，不引入 `sherpa-onnx`、`torch`、`funasr`。
 - **ChatTTS / Ultralytics**：前者不满足商用许可约束，后者依赖许可约束；见根目录 `ChatTTS-Plan.md`（已作废）。
-- **DashScope Live（`scripts/voice_live.py`）**：仅保留显式 opt-in 的对照基线，非生产路径。
+- **DashScope Live**：不替换默认链路；可在控制台显式启用为实验语音后端，配置与录音对照见 [VOICE_BENCH.md](../VOICE_BENCH.md)。
 
 ## 商用合规清单
 

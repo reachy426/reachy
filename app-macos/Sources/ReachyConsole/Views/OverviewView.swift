@@ -79,6 +79,9 @@ struct OverviewView: View {
                     }
                 }
             }
+            if let error = model.state?.hardwareError, !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -97,20 +100,23 @@ struct OverviewView: View {
 
                 Button(model.session.active ? locale.ui("切换模式") : locale.ui("开始互动")) {
                     Task {
-                        await model.startSession()
-                        if model.session.active { openStage() }
+                        if await model.startSession(), model.session.active { openStage() }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled((!model.connected && !model.session.active) ||
+                .disabled(model.client == nil || model.sessionStarting ||
                           (model.session.active && model.session.mode == model.lastMode))
 
                 Button(locale.ui("停止并归位")) { Task { await model.stopSession() } }
-                    .disabled(!model.session.active)
+                    .disabled(model.client == nil || (!model.session.active && !model.sessionStarting &&
+                              !model.audioWaiting))
 
                 Spacer()
                 MetricGrid(rows: [(locale.ui("会话状态"), model.session.state),
                                   (locale.ui("模式"), model.session.mode ?? "—")])
+            }
+            if let issue = model.audioIssue {
+                Text(locale.ui(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

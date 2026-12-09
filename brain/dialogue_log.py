@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from config import config
 
 _KEEP = 18
+_BLOCK_SIZE = 64 * 1024
 
 
 def log_path() -> Path:
@@ -52,20 +55,48 @@ def append_turn(turn: int, engine: str, user: str, reply: str, interrupted: bool
         logging.getLogger(__name__).warning("Dialogue markdown failed (%s)", type(exc).__name__)
 
 
+def _complete_lines(stream: BinaryIO) -> Iterator[bytes]:
+    """Read newline-terminated records from the tail without rescanning long lines."""
+    offset = stream.seek(0, os.SEEK_END)
+    parts: list[bytes] = []
+    terminated = False
+    while offset:
+        size = min(offset, _BLOCK_SIZE)
+        offset -= size
+        stream.seek(offset)
+        block = stream.read(size)
+        end = len(block)
+        while (start := block.rfind(b"\n", 0, end)) != -1:
+            if terminated:
+                tail = block[start + 1:end]
+                yield b"".join((tail, *reversed(parts))) if parts else tail
+                parts.clear()
+            terminated = True
+            end = start
+        if terminated and end:
+            parts.append(block[:end])
+    if parts:
+        yield b"".join(reversed(parts))
+
+
 def recent_messages() -> list[dict]:
+    messages: list[dict] = []
     try:
-        lines = log_path().read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return []
+        with log_path().open("rb") as stream:
+            for line in _complete_lines(stream):
+                try:
+                    row = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(row, dict) or row.get("status") != "complete":
+                    continue
+                user, reply = row.get("user"), row.get("reply")
+                if isinstance(user, str) and isinstance(reply, str) and reply:
+                    messages.extend(({"role": "assistant", "content": reply},
+                                     {"role": "user", "content": user}))
+                    if len(messages) == _KEEP:
+                        break
     except OSError:
         return []
-    messages: list[dict] = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        user, reply = row.get("user"), row.get("reply")
-        if row.get("status") == "complete" and isinstance(user, str) and isinstance(reply, str) and reply:
-            messages.extend(({"role": "user", "content": user}, {"role": "assistant", "content": reply}))
-    return messages[-_KEEP:]
+    messages.reverse()
+    return messages

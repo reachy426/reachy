@@ -19,6 +19,7 @@ nonisolated struct SessionSnapshot: Codable, Sendable {
     var fx: String?
     var fxParams: [String: Double]
     var ttsReady: Bool
+    var ttsEngine: String? = nil
     var llmEngine: String?
     var vision: Bool
     var error: String
@@ -44,8 +45,13 @@ nonisolated struct BridgeState: Codable, Sendable {
     var daemon: DaemonInfo
     var limits: Limits
     var session: SessionSnapshot?
+    var hardwareError: String?
+    var sessionStarting: Bool?
+    var bridgeId: String? = nil
+    var eventSeq: Int? = nil
+    var audioWaiting: Bool? = nil
 
-    var isConnected: Bool { stage == "connected" || stage == "session_start" || stage == "session_ready" }
+    var isConnected: Bool { daemon.reachable }
 }
 
 nonisolated struct SettingItem: Codable, Sendable, Identifiable {

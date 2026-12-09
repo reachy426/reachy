@@ -4,10 +4,15 @@ import Foundation
 nonisolated struct BridgeClient: Sendable {
     let base: URL
     let token: String
+    private let transport: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    init(base: URL, token: String) {
+    init(base: URL, token: String,
+         transport: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = {
+             try await URLSession.shared.data(for: $0)
+         }) {
         self.base = base
         self.token = token
+        self.transport = transport
     }
 
     func get<T: Decodable>(_ path: String, as type: T.Type = T.self, timeout: TimeInterval = 120) async throws -> T {
@@ -38,7 +43,7 @@ nonisolated struct BridgeClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await transport(request)
         } catch {
             throw BridgeFailure(message: "无法连接本地后端：\(error.localizedDescription)")
         }
@@ -67,10 +72,21 @@ nonisolated struct BridgeClient: Sendable {
 
 nonisolated struct EmptyReply: Codable, Sendable {}
 
+private nonisolated struct ActionReply: Decodable {
+    let ok: Bool
+}
+
 extension BridgeClient {
     func connect() async throws { _ = try await post("/api/session/connect", as: EmptyReply.self) }
     func stop() async throws { _ = try await post("/api/session/stop", as: EmptyReply.self) }
     func panic() async throws { _ = try await post("/api/panic", as: EmptyReply.self) }
+
+    func action(_ path: String, body: [String: Any], denied: String) async throws {
+        let reply = try await post(path, body: body, as: ActionReply.self)
+        guard reply.ok else {
+            throw BridgeFailure(message: denied, code: "action_denied")
+        }
+    }
 }
 
 struct BridgeFailure: Error, Sendable, LocalizedError {

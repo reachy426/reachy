@@ -71,7 +71,9 @@ struct SettingRow: View {
                 get: { value },
                 set: { draft[item.env] = $0 }
             )) {
-                ForEach(choices, id: \.self) { Text($0).tag($0) }
+                ForEach(choices, id: \.self) { choice in
+                    Text(item.env == "TTS_BACKEND" ? ttsEngineTitle(choice, locale: locale) : choice).tag(choice)
+                }
             }.labelsHidden()
         } else if item.type == "int" || item.type == "float" {
             HStack(spacing: 8) {
@@ -103,6 +105,16 @@ struct SettingRow: View {
 
     private func format(_ value: Double) -> String {
         item.type == "int" ? String(Int(value.rounded())) : String(format: "%.10g", value)
+    }
+}
+
+func ttsEngineTitle(_ engine: String, locale: Locale) -> String {
+    switch engine {
+    case "local": locale.ui("本地 Qwen3-TTS")
+    case "drama-3": "Fish Audio Drama 3"
+    case "s3-pro-free": "Fish Audio S3 Pro Free"
+    case "seed-tts-3.0": "Seed TTS 3.0"
+    default: engine
     }
 }
 
@@ -139,6 +151,7 @@ struct SettingsSection: View {
         switch group {
         case "conn": locale.ui("连接与设备")
         case "voice": locale.ui("声线与 TTS")
+        case "tts_provider": locale.ui("TTS 引擎")
         case "stt": locale.ui("识别与 VAD")
         case "brain": locale.ui("对话脑")
         case "vlm": locale.ui("视觉模型（VLM）")

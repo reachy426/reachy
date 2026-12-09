@@ -11,6 +11,7 @@ import math
 import time
 from dataclasses import replace
 
+from app.finish_task import finish
 from brain.music import music
 from brain.proactive import Greeter
 from config import config
@@ -56,7 +57,8 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
     hits, jitter = HitMotion(pll), Jitter()
     pll_marks = [0.0, ""]          # (已消费的事件时刻, 曲目标识)
     emit = getattr(fsm, "dialogue", None)
-    engine = MusicRuntime(getattr(fsm, "dsp", None), stage_beat=StageBeats(emit) if emit else None)
+    engine = MusicRuntime(getattr(fsm, "dsp", None), stage_beat=StageBeats(emit) if emit else None,
+                          metadata=getattr(fsm, "media_metadata", True))
     lyrics = StageLyrics(emit) if emit else None
     pet = getattr(fsm, "pet_engine", None)     # walle：姿态 + 音频
     pet_audio = pet or getattr(fsm, "pet_audio", None)  # voice：只出声，不动姿态
@@ -137,6 +139,11 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             fsm.affect.on_speech(now); fsm.overlay.trigger("perk", now)
             if config.proactive_speak and (canned is None or canned.done()):
                 canned = asyncio.create_task(_speak_canned(fsm, greeting, stop_event))
+        if stop_event.is_set():
+            break
+        if (mini := fsm.mini) is None:
+            await asyncio.sleep(fsm.mixer.period)
+            continue
         life_moves(fsm, now, face=face, idle=idle, music_on=music_on)
         moves = getattr(fsm, "moves", None)
         clip = None
@@ -145,12 +152,11 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             clip = moves.sample(now)
         if fsm.state is State.DANCING:
             head, antennas, body = fsm._dance.pose_at(t)
-            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt, **library_limits()),
-                                antennas=antennas, body_yaw=body)
+            head = fsm.head_limit.apply(head, dt, **library_limits())
         elif clip is not None:
             head, antennas, body = clip
-            fsm.mini.set_target(head=fsm.head_limit.apply(head, dt, **library_limits()),
-                                antennas=list(antennas), body_yaw=float(body))
+            head = fsm.head_limit.apply(head, dt, **library_limits())
+            antennas, body = list(antennas), float(body)
         else:
             gain = config.idle_gain if fsm.state is State.IDLE else config.dialogue_gain
             think = fsm.think.pose(now) if fsm.state is State.THINKING else None
@@ -163,7 +169,19 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
             if music.enabled or engine.mic_music:
                 body += body_extra
             _yaw, body = clamp_neck(_head_yaw(head), body)
-            fsm.mini.set_target(head=head, antennas=antennas, body_yaw=body)
+        if (attached_at := getattr(fsm, "hardware_attached_at", None)) is not None:
+            from robot.connection import SOFT_START_DURATION, blend_from_home
+
+            if now - attached_at < SOFT_START_DURATION:
+                head, antennas, body = blend_from_home(head, antennas, body, now - attached_at)
+            else:
+                fsm.hardware_attached_at = None
+        try:
+            mini.set_target(head=head, antennas=antennas, body_yaw=body)
+        except Exception as exc:  # SDK writes must not stop the Mac audio session.
+            if (hardware_lost := getattr(fsm, "hardware_lost", None)) is None:
+                raise
+            hardware_lost(mini, exc)
         await asyncio.sleep(fsm.mixer.period)
     finally:
         if lyrics is not None:
@@ -171,4 +189,5 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         if canned is not None and not canned.done():
             canned.cancel()
             await asyncio.gather(canned, return_exceptions=True)
-        engine.close()
+        if engine.worker is not None:
+            await finish(asyncio.to_thread(engine.close))

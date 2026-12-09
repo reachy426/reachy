@@ -6,8 +6,10 @@ import sys
 import time
 from typing import Any
 
+from app import session_hardware
 from app.actions import limits
 from config import config
+from robot.audio_devices import query_devices
 
 
 def _peak_bytes() -> int:
@@ -21,10 +23,15 @@ def sample() -> dict[str, float]:
 
 
 def bridge_snapshot(runtime, version: str) -> dict[str, Any]:
+    event_seq = runtime.bus.last_seq
     return {
         "version": version, "stage": runtime.stage, "error": runtime.error,
+        "bridgeId": runtime.bus.bridge_id, "eventSeq": event_seq,
         "fake": runtime.fake, "offline": runtime.offline, "serial": runtime.serial,
-        "daemon": {"host": runtime.host, "port": runtime.port, "reachable": runtime.mini is not None},
+        "hardwareError": runtime.hardware_error, "sessionStarting": runtime._session_launch.pending,
+        "audioWaiting": runtime.mac_audio and not runtime.audio_available and runtime.desired is not None,
+        "daemon": {"host": runtime.host, "port": runtime.port,
+                   "reachable": runtime.mini is not None and not runtime._motion_failed},
         "limits": limits(), "session": runtime.session.snapshot() if runtime.session is not None else None,
     }
 
@@ -32,6 +39,7 @@ def bridge_snapshot(runtime, version: str) -> dict[str, Any]:
 async def telemetry(runtime) -> None:
     while True:
         try:
+            await session_hardware.check(runtime)
             if runtime.session is not None:
                 snap = runtime.session.snapshot()
                 runtime.bus.emit("telemetry", **snap, t=time.time(), stage=runtime.stage,
@@ -46,11 +54,9 @@ def devices(runtime) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     if not runtime.fake:
         try:
-            import sounddevice as sd
-
             rows = [{"index": i, "name": d["name"], "in": d["max_input_channels"],
                      "out": d["max_output_channels"]}
-                    for i, d in enumerate(sd.query_devices())]
+                    for i, d in enumerate(query_devices())]
         except Exception as exc:  # noqa: BLE001 — 查设备失败只影响列表
             runtime.bus.emit("error", where="devices", message=str(exc))
     return {"audio": rows, "cameraKeywords": config.camera_keywords,

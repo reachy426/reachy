@@ -1,7 +1,4 @@
-"""music/tap.py — Process Tap 抓音：编译 audio_tap 后读 16kHz PCM stdout。
-
-失败/无权限 → 提示并返回 None，主程序自动降级 mic，绝不阻塞启动。
-"""
+"""Process Tap: stream 16 kHz PCM from the bundled or cached Swift helper."""
 
 from __future__ import annotations
 
@@ -9,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from music.tap_pcm import StreamConverter
@@ -19,7 +17,6 @@ BINARY = Path(os.path.expanduser("~/.reachy-mini/bin/audio_tap"))
 FRAME_BYTES, BACKOFF_SEC = 480 * 4, 3.0
 
 def ensure_binary() -> Path | None:
-    """控制台用已签名的 Helper；CLI 读取缓存或现场编译。"""
     if bundled := os.environ.get("REACHY_CONSOLE_AUDIO_TAP"):
         if os.access(bundled, os.X_OK):
             return Path(bundled)
@@ -49,10 +46,12 @@ def ensure_binary() -> Path | None:
 
 
 class TapCapture:
-    def __init__(self, dsp, bundles: list[str] | None = None, feed=None) -> None:
+    def __init__(self, dsp, bundles: list[str] | None = None, feed=None,
+                 *, stop_requested: Callable[[], bool] = lambda: False) -> None:
         self.dsp = dsp
         self.bundles = bundles or []
         self.feed = feed
+        self._stop_requested = stop_requested
         self._spawn_lock = threading.Lock()
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
@@ -60,8 +59,8 @@ class TapCapture:
         self._format: tuple[int, int] = (48000, 2)
         self._ready = threading.Event()
 
-    def start(self) -> bool:
-        binary = ensure_binary()
+    def start(self, binary: Path | None = None) -> bool:
+        binary = binary or ensure_binary()
         if binary is None:
             print("[TAP] state=unavailable", flush=True)
             return False
@@ -71,34 +70,25 @@ class TapCapture:
         return True
 
     def _run(self, binary: Path) -> None:
-        failures = 0
         while not self._stop.is_set():
             try:
                 with self._spawn_lock:
-                    if self._stop.is_set():
+                    if self._stop.is_set() or self._stop_requested():
                         return
                     self._ready.clear()
-                    self._proc = subprocess.Popen([str(binary), *self.bundles], stdout=subprocess.PIPE,
-                                                  stderr=subprocess.PIPE)
-                threading.Thread(target=self._read_stderr, args=(self._proc.stderr,),
+                    proc = self._proc = subprocess.Popen([str(binary), *self.bundles], stdout=subprocess.PIPE,
+                                                         stderr=subprocess.PIPE)
+                threading.Thread(target=self._read_stderr, args=(proc.stderr,),
                                  name="audio-tap-log", daemon=True).start()
-            except OSError as exc:
-                print(f"[TAP] 启动失败：{type(exc).__name__}: {exc}", flush=True)
+            except OSError:
                 print("[TAP] state=unavailable", flush=True)
                 return
-            assert self._proc.stdout is not None
-            self._pump(self._proc.stdout)
-            code = self._proc.wait()
-            if self._stop.is_set():
-                return
-            failures += 1
-            print("[TAP] state=unavailable", flush=True)
-            if failures == 1:
-                detail = ""
-                if self._proc.stderr is not None:
-                    detail = (self._proc.stderr.read() or b"").decode(errors="ignore").strip()[:120]
-                print(f"[TAP] 流断开（exit {code}）{detail}，{BACKOFF_SEC:.0f}s 后重连", flush=True)
-            self._stop.wait(BACKOFF_SEC)  # Spotify/Music 重启后自动重连
+            assert proc.stdout is not None
+            self._pump(proc.stdout)
+            proc.wait()
+            if not self._stop.is_set():
+                print("[TAP] state=unavailable", flush=True)
+                self._stop.wait(BACKOFF_SEC)  # Reconnect after the player restarts.
 
     def _read_stderr(self, stream) -> None:
         if stream is None:
@@ -135,15 +125,17 @@ class TapCapture:
             self._stop.set()
             proc = self._proc
         if proc is not None and proc.poll() is None:
-            proc.terminate()          # Swift 侧响应 SIGTERM 后正常退出
             try:
+                proc.terminate()      # Swift 侧响应 SIGTERM 后正常退出
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                proc.kill()           # 兜底：强杀后再 wait，杜绝僵尸
                 try:
+                    proc.kill()
                     proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
+                except (ProcessLookupError, subprocess.TimeoutExpired):
                     pass
+            except ProcessLookupError:
+                pass
         if self._thread is not None:
             self._thread.join(timeout=2)
             self._thread = None
@@ -152,10 +144,6 @@ class TapCapture:
             self.feed = None
 
 def _rt_feed(dsp):
-    """实时判定后端：按生效引擎起检测线程并绑定（rt / adtof）。
-
-    走 dsp_factory.engine_name()：adtof 权重缺失时这里已回退 v2，不会误起 ONNX 线程。
-    """
     from motion.dsp_factory import engine_name
 
     mode = engine_name()
@@ -164,39 +152,43 @@ def _rt_feed(dsp):
 
         feed = AdtofFeed(native_rate=48000)
         feed.stream.warmup()
-        feed.start()
         dsp.bind(feed)
-        print(f"[ONSET] ADTOF 滑窗已接入：W{feed.stream.window} "
-              f"A{feed.stream.lookahead} S{feed.stream.step} "
-              f"≈{feed.stream.latency_ms:.0f}ms → kick/snare/tom/hat"
-              f"（{feed.stream.path.name}）", flush=True)
+        feed.start()
         return feed
     if mode != "rt" or not hasattr(dsp, "bind_rt"):
         return None
     from motion.rt_dsp import RtOnsetFeed
 
     feed = RtOnsetFeed()
-    feed.start()
     dsp.bind_rt(feed)
-    print(f"[ONSET] 实时检测器已接入：{feed.rate} Hz / hop "
-          f"{feed.detector.cfg.hop}（因果 HPSS → kick/snare）", flush=True)
+    feed.start()
     return feed
 
 
+def prepare_source(source: str) -> Path | None:
+    return ensure_binary() if (source or "").strip().lower() in ("", "auto", "tap") else None
+
+
 def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str]:
-    """按 MUSIC_AUDIO_SOURCE 选择音源；失败返回 (None, 'mic')。"""
+    return start_prepared_source(dsp, source, device, binary=prepare_source(source))
+
+
+def start_prepared_source(dsp, source: str, device: str, *, binary: Path | None,
+                          stop_requested: Callable[[], bool] = lambda: False) -> tuple[object | None, str]:
     mode = (source or "auto").strip().lower()
-    if mode in ("auto", "tap"):
-        feed = _rt_feed(dsp)
-        capture = TapCapture(dsp, feed=feed)
-        if capture.start():
-            print("[GROOVE] 音源=Process Tap（等待有效 PCM）", flush=True)
-            return capture, "tap"
-        if feed is not None:
-            feed.stop()
-        if mode == "tap":
-            print("[GROOVE] Process Tap 不可用，降级 mic", flush=True)
-            return None, "mic"
+    if stop_requested():
+        return None, "mic"
+    if binary is not None:
+        capture = TapCapture(dsp, feed=_rt_feed(dsp), stop_requested=stop_requested)
+        try:
+            capture.start(binary)
+        except BaseException:
+            capture.stop()
+            raise
+        print("[GROOVE] 音源=Process Tap（等待有效 PCM）", flush=True)
+        return capture, "tap"
+    if mode == "tap":
+        print("[GROOVE] Process Tap 不可用，降级 mic", flush=True)
     if mode in ("auto", "blackhole") and device:
         from music.capture import start_capture
 
@@ -204,5 +196,5 @@ def start_source(dsp, source: str, device: str = "") -> tuple[object | None, str
         if capture is not None:
             print(f"[GROOVE] 音源=BlackHole({device})", flush=True)
             return capture, "blackhole"
-    print("[GROOVE] 音源=Reachy 麦克风", flush=True)
+    print("[GROOVE] 备用音源=会话麦克风", flush=True)
     return None, "mic"

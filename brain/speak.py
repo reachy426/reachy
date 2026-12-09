@@ -8,6 +8,7 @@ from functools import partial
 
 from brain import tags
 from brain.prosody import VoiceMeter
+from brain.tts import TTSServiceError
 from robot.audio import rms
 
 THINK_DELAY = 0.450
@@ -173,6 +174,10 @@ async def stream_speak(turn: int, text: str, llm, tts, duplex, stop_event: async
             speaking.result()
     except asyncio.CancelledError:
         cancelled = True
+        raise
+    except TTSServiceError:
+        cancelled = True
+        duplex.clear_spk()
         raise
     except Exception as exc:  # noqa: BLE001 — LLM/TTS failures cannot take down the FSM.
         cancelled = True

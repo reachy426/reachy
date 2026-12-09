@@ -1,8 +1,4 @@
-"""app/catalog.py — 设置清单组装、校验与库目录（表情/舞蹈/声线/曲风）。
-
-设置值一律以「环境变量视图」呈现（就是 `.env` 里的写法），避免把 config 里的
-弧度/毫秒换算暴露给界面；校验后再写回 `.env`，由 config 在下次加载时换算。
-"""
+"""设置清单组装、校验与库目录。设置值按环境变量视图显示和保存。"""
 
 from __future__ import annotations
 
@@ -10,11 +6,15 @@ import json
 import math
 import os
 from collections.abc import Callable, Mapping
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from app.catalog_settings import BY_ENV, SECRET_ENVS, SETTINGS
+from app.live_settings import LIVE_DEFAULTS, valid_workspace
 from app.settings_store import diff, read_env
+from brain.tts import valid_voice_id
 
 ROOT = Path(__file__).resolve().parents[1]
 MOTION = ROOT / "motion"
@@ -31,7 +31,9 @@ class CatalogError(ValueError):
 
 def _coerce(row: dict, raw: str) -> Any:
     kind = row["type"]
-    text = (raw or "").strip()
+    if kind == "text":
+        return raw
+    text = raw.strip()
     try:
         if kind == "bool":
             return text.lower() in ("1", "true", "yes", "on")
@@ -60,6 +62,10 @@ def validate(values: Mapping[str, object]) -> dict[str, Any]:
         if not isinstance(raw, str) or any(char in raw for char in "\n\r\0"):
             raise CatalogError(f"{env} 必须为单行文本")
         value = _coerce(row, raw)
+        if env == "QWEN_LIVE_WORKSPACE_ID" and (text := raw.strip()) and not valid_workspace(text):
+            raise CatalogError("QWEN_LIVE_WORKSPACE_ID 只接受工作空间 ID，不接受完整地址")
+        if env in ("FISH_AUDIO_VOICE_ID", "SEED_TTS_VOICE_ID") and (text := raw.strip()) and not valid_voice_id(text):
+            raise CatalogError(f"{env} 只接受音色 ID，不接受网址")
         if isinstance(value, (int, float)) and row["type"] in ("int", "float"):
             if "min" in row and value < row["min"]:
                 raise CatalogError(f"{env} 不得小于 {row['min']}")
@@ -69,11 +75,12 @@ def validate(values: Mapping[str, object]) -> dict[str, Any]:
     return cleaned
 
 
-def _row_value(row: dict, file_values: dict[str, str]) -> Any:
+def _row_value(row: dict, file_values: dict[str, str], settings: Any) -> Any:
     env = row["env"]
     if env in SECRET_ENVS:
         return SECRET_MASK if os.environ.get(env) or file_values.get(env) else ""
-    default = getattr(_settings(), row["field"], "") if row["field"] else ""
+    default = (getattr(settings, row["field"], "") if row["field"]
+               else row.get("default", LIVE_DEFAULTS.get(env, "")))
     fallback = ",".join(default) if isinstance(default, (list, tuple)) else str(default)
     raw = (file_values[env] if row["restart"] == "process" and env in file_values
            else os.environ.get(env, file_values.get(env, fallback)))
@@ -83,19 +90,15 @@ def _row_value(row: dict, file_values: dict[str, str]) -> Any:
         return raw
 
 
-def _settings():
+def settings_catalog() -> dict[str, Any]:
     from config import config
 
-    return config
-
-
-def settings_catalog() -> dict[str, Any]:
     env = read_env()
     rows = []
     for row in SETTINGS:
         item = {key: row[key] for key in
                 ("env", "group", "label", "type", "restart", "choices", "min", "max", "step") if key in row}
-        item["value"] = _row_value(row, env)
+        item["value"] = _row_value(row, env, config)
         item["secret"] = row["env"] in SECRET_ENVS
         item["file_value"] = None if item["secret"] else env.get(row["env"])
         rows.append(item)
@@ -130,22 +133,44 @@ def apply_values(
     return result
 
 
-# ---- 库目录 ----
+@lru_cache(maxsize=2)
+def _rows(path: Path) -> list[dict]:
+    return json.loads(path.read_text(encoding="utf-8"))
 
-def _rows(name: str) -> list[dict]:
-    return json.loads((MOTION / f"{name}.json").read_text(encoding="utf-8"))
 
-
-def _cached(kind: str, name: str) -> bool:
+def _cached_files(path: Path) -> set[str]:
     try:
-        from huggingface_hub import try_to_load_from_cache
-    except ImportError:
-        return False
+        with os.scandir(path) as entries:
+            return {entry.name for entry in entries if entry.name.endswith(".json") and (
+                entry.is_file(follow_symlinks=False) or os.path.isfile(entry.path))}
+    except OSError:
+        return set()
+
+
+def _cached_names(kind: str) -> set[str]:
+    # Match the Hub's local-only main-ref and negative-cache semantics.
     try:
-        hit = try_to_load_from_cache(_REPOS[kind], f"{name}.json", repo_type="dataset")
-    except Exception:  # noqa: BLE001 — 缓存查询失败只影响徽标
-        return False
-    return isinstance(hit, str)
+        from huggingface_hub.constants import HF_HUB_CACHE
+
+        repo = Path(HF_HUB_CACHE) / ("datasets--" + _REPOS[kind].replace("/", "--"))
+        ref = repo / "refs" / "main"
+        revision = ref.read_text(encoding="utf-8") if ref.is_file() else "main"
+    except (ImportError, OSError, UnicodeError):
+        return set()
+    if revision in ("", "..") or "\0" in revision or Path(revision).name != revision:
+        return set()
+    cached = _cached_files(repo / "snapshots" / revision)
+    if cached:
+        cached.difference_update(_cached_files(repo / ".no_exist" / revision))
+    return cached
+
+
+def _actions(kind: str) -> list[dict]:
+    cached = _cached_names(kind)
+    rows = deepcopy(_rows(MOTION / f"{kind}.json"))
+    for row in rows:
+        row["cached"] = f"{row['name']}.json" in cached
+    return rows
 
 
 def library_catalog() -> dict[str, Any]:
@@ -153,14 +178,12 @@ def library_catalog() -> dict[str, Any]:
     from voice_fx import FX_PRESETS
     from walle_pet import ACTIONS
 
-    emotions = [{**row, "cached": _cached("emotions", row["name"])} for row in _rows("emotions")]
-    dances = [{**row, "cached": _cached("dances", row["name"])} for row in _rows("dances")]
     return {
-        "emotions": emotions,
-        "dances": dances,
-        "fx": {name: params for name, params in FX_PRESETS.items()},
+        "emotions": _actions("emotions"),
+        "dances": _actions("dances"),
+        "fx": {name: params.copy() for name, params in FX_PRESETS.items()},
         "walle": sorted(ACTIONS),
-        "music": {name: preset.__dict__ for name, preset in PRESETS.items()},
+        "music": {name: vars(preset).copy() for name, preset in PRESETS.items()},
         "drumEngines": ["adtof", "v2", "legacy", "rt"],
         "tags": {"move": "[move:name]", "dance": "[dance:name]"},
     }

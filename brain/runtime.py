@@ -1,6 +1,7 @@
 """Reachy dialogue FSM: turn cancellation, playback and bounded motion."""
 import asyncio
 import time
+from collections.abc import Callable
 from enum import Enum, auto
 
 from brain.facts import FactQueries
@@ -32,6 +33,8 @@ MAX_UTTERANCE_FRAMES = max(1, int(config.vad_max_speech_sec / 0.03))  # 15s é»˜è
 class ReachyFSM:
     def __init__(self, mini) -> None:
         self.mini = mini
+        self.hardware_lost: Callable[[object, Exception], None] | None = None
+        self.hardware_attached_at: float | None = None
         self.state = State.IDLE
         self.current_rms = self.mic_rms = 0.0
         self.turn_id = self._speech_stop = 0
@@ -46,6 +49,7 @@ class ReachyFSM:
         self.transcripts: asyncio.Queue[tuple[int | None, str]] = asyncio.Queue()
         self._duplex = None
         self.dsp = make_dsp(BLACKHOLE_BAND if config.music_audio_device else LOW_BAND)
+        self.media_metadata = True
         self.capture = None
         self._idle = IdleAnimation(mini)
         self._talking = TalkingAnimation()
@@ -111,7 +115,7 @@ class ReachyFSM:
                 turn = self.turn_id
             if turn != self.turn_id:
                 return
-            if is_dance_command(text):
+            if self.mini is not None and is_dance_command(text):
                 self.transition(State.DANCING); self.interrupt_turn(duplex); self.gaze.reset()
                 await self._dance.session(duplex, stop_event); duplex.drain()
             else:

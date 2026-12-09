@@ -7,14 +7,18 @@ LLM / 相机），不模拟任何物理行为；`--fake-mini` 时由 bridge 注�
 from __future__ import annotations
 
 import asyncio
+from math import pi, sin
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+from reachy_mini.utils import create_head_pose
+
+from motion.player import MovePlayer
 
 
 class FakeMini:
     def __init__(self) -> None:
-        self.targets: list[dict[str, Any]] = []
         self.homes = 0
         self.motors = False
 
@@ -22,13 +26,26 @@ class FakeMini:
         self.motors = True
 
     def set_target(self, head=None, antennas=None, body_yaw=0.0, **_: Any) -> None:
-        self.targets.append({"head": head, "antennas": antennas, "body": body_yaw})
+        pass
 
     def goto_target(self, head=None, antennas=None, body_yaw=0.0, duration: float = 1.0, **_) -> None:
         self.homes += 1
 
     def cancel_move(self) -> None:
         return None
+
+
+class FakeMoves(MovePlayer):
+    """Use a local demo gesture in place of downloaded recorded motion."""
+
+    def _load(self, kind, name):
+        duration = 1.2 if kind == "dances" else 0.7
+
+        def evaluate(elapsed):
+            wave = sin(2 * pi * elapsed / duration)
+            return create_head_pose(pitch=4 * wave, degrees=True), [0.15 * wave, -0.15 * wave], 0.0
+
+        return SimpleNamespace(duration=duration, timestamps=(duration,), evaluate=evaluate)
 
 
 class FakeDuplex:
@@ -128,10 +145,8 @@ class FakeVision:
 
 
 def factories() -> dict[str, Any]:
-    def _source(dsp, source, device):
-        return None, "mic"
-
     return {
         "duplex": FakeDuplex, "vad": FakeVAD, "stt": FakeSTT, "tts": FakeTTS,
-        "chat": FakeLLM, "vision": FakeVision, "source": _source,
+        "chat": FakeLLM, "vision": FakeVision, "source": None, "allow_live": False,
+        "moves": FakeMoves, "media_metadata": False,
     }

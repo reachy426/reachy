@@ -2,38 +2,22 @@ import Foundation
 
 /// 事件流：补洞、去重、按类型分发。日志与转写各自有上限，避免长跑吃内存。
 extension AppModel {
-    func startStream(base: URL, token: String) {
-        streamTask?.cancel()
-        streamTask = Task { [weak self] in
-            guard let self else { return }
-            let stream = await socket.events(base: base, token: token)
-            for await event in stream {
-                await MainActor.run { self.apply(event) }
-            }
-        }
-    }
-
     func apply(_ event: ServerEvent) {
-        guard event.seq > 0 else {
-            if event.data["state"]?.string == "disconnected" {
-                dialogue = .init()
-                conversationLatency = .init()
-                musicBeat = .init()
-                musicText = .init()
-                tapStatus = nil
-                stage = "reconnecting"
-            }
-            return
-        }
+        guard event.seq > 0 else { return }
         guard event.seq > lastSeq else { return }
         if lastSeq > 0 && event.seq != lastSeq + 1 {
-            dialogue = .init()
-            conversationLatency = .init()
-            musicBeat = .init()
-            musicText = .init()
+            clearLiveEvents()
         }
         lastSeq = event.seq
         record(event)
+    }
+
+    func clearLiveEvents() {
+        dialogue = .init()
+        conversationLatency = .init()
+        musicBeat = .init()
+        musicText = .init()
+        tapStatus = nil
     }
 
     private func record(_ event: ServerEvent) {
@@ -41,30 +25,37 @@ extension AppModel {
             logs.append(event)
             if logs.count > 800 { logs.removeFirst(logs.count - 800) }
         }
+        let live = event.replay != true
+        let updatesState = live && event.seq > (state?.eventSeq ?? 0)
+        if updatesState && ["stage", "telemetry", "error", "state"].contains(event.type) {
+            stateEventSeq = event.seq
+        }
         switch event.type {
         case "stage":
             if let value = event.data["stage"]?.string {
-                stage = value
-                if event.replay != true {
-                    if value == "connected" { connected = true }
-                    if ["hardware_error", "closed"].contains(value) { connected = false }
-                }
-                if ["session_start", "session_stopped", "homed", "closed", "error"].contains(value) {
-                    musicBeat = .init()
-                    musicText = .init()
-                }
-                if ["session_stopped", "homed", "closed", "error"].contains(value) {
-                    dialogue = .init()
-                    tapStatus = nil
-                }
                 stageTrail.append(value)
                 if stageTrail.count > 12 { stageTrail.removeFirst() }
+                if updatesState {
+                    stage = value
+                    if value == "session_start" { sessionStarting = true }
+                    if ["session_ready", "session_stopped", "closed"].contains(value) { sessionStarting = false }
+                    if value == "connected" { connected = true }
+                    if ["hardware_error", "closed"].contains(value) { connected = false }
+                    if ["session_start", "session_stopped", "homed", "closed", "error"].contains(value) {
+                        musicBeat = .init()
+                        musicText = .init()
+                    }
+                    if ["session_stopped", "homed", "closed", "error"].contains(value) {
+                        dialogue = .init()
+                        tapStatus = nil
+                    }
+                }
             }
-            if let message = event.data["message"]?.string { errorText = message }
+            if updatesState, let message = event.data["message"]?.string { errorText = message }
         case "telemetry":
-            applyTelemetry(event)
+            if updatesState { applyTelemetry(event) }
         case "dialogue":
-            if event.replay != true, !stageSpeechSuppressed, let phase = event.data["phase"]?.string,
+            if live, !stageSpeechSuppressed, let phase = event.data["phase"]?.string,
                phase != "transcript" || showMyTranscript {
                 let isMeter = phase == "input" || phase == "output"
                 dialogue.apply(phase, text: event.data["text"]?.string,
@@ -80,6 +71,7 @@ extension AppModel {
                 if transcript.count > 200 { transcript.removeFirst(transcript.count - 200) }
             }
         case "music":
+            guard live else { break }
             if let line = event.data["line"]?.string { musicLine = line }
             if event.data["event"]?.string == "tap", let status = event.data["status"]?.string {
                 tapStatus = AudioTapStatus(rawValue: status)
@@ -87,17 +79,26 @@ extension AppModel {
         case "music_beat":
             musicBeat.apply(event)
         case "music_lyrics":
-            if event.replay != true {
+            if live {
                 musicText = MusicStageText(title: event.data["title"]?.string?.nonEmpty,
                                            line: event.data["line"]?.string?.nonEmpty)
             }
         case "lab":
             applyLab(event)
+        case "tts":
+            guard live, event.data["event"]?.string == "fallback" else { break }
+            session.ttsEngine = event.data["engine"]?.string
+            if let message = event.data["message"]?.string { errorText = message }
+            Task { await loadCatalogs() }
         case "error":
-            if event.data["where"]?.string == "session" { dialogue = .init() }
+            guard updatesState else { break }
+            if event.data["where"]?.string == "session" {
+                sessionStarting = false
+                dialogue = .init()
+            }
             if let message = event.data["message"]?.string { errorText = message }
         case "state":
-            if let value = event.data["offline"]?.bool { offline = value }
+            if updatesState, let value = event.data["offline"]?.bool { offline = value }
         default:
             break
         }
@@ -112,11 +113,12 @@ extension AppModel {
             music: event.data["music"]?.bool ?? false,
             moveParts: event.data["moveParts"]?.items?.compactMap(\.string) ?? [],
             fx: event.data["fx"]?.string,
-            fxParams: [:],
+            fxParams: event.data["fxParams"]?.fields?.compactMapValues(\.double) ?? [:],
             ttsReady: event.data["ttsReady"]?.bool ?? false,
+            ttsEngine: event.data["ttsEngine"]?.string,
             llmEngine: event.data["llmEngine"]?.string,
             vision: event.data["vision"]?.bool ?? false,
-            error: ""
+            error: event.data["error"]?.string ?? ""
         )
         if let value = event.data["offline"]?.bool { offline = value }
         if let error = event.data["error"]?.string, !error.isEmpty { errorText = error }
@@ -136,7 +138,7 @@ extension AppModel {
         }
         if lines.count > 400 { lines.removeFirst(lines.count - 400) }
         labLines[id] = lines
-        Task { await refreshLabs() }
+        if event.replay != true, let client { Task { await refreshLabs(client) } }
     }
 
     /// 供界面筛选的日志子集。

@@ -71,6 +71,12 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
             raise ApiError("mode 只能是 voice 或 walle")
         return await runtime.start_session(mode, str(payload.get("fx", "eve_cute")))
 
+    @app.post("/api/session/audio", dependencies=guard)
+    async def audio(payload: Payload) -> dict[str, bool]:
+        if not isinstance(available := payload.get("available"), bool):
+            raise ApiError("available 必须是布尔值")
+        return await runtime.update_audio(available)
+
     @app.post("/api/session/stop", dependencies=guard)
     async def stop() -> dict[str, Any]:
         return await runtime.stop_session()
@@ -105,7 +111,7 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.get("/api/catalog/library", dependencies=guard)
     async def library() -> dict[str, Any]:
-        return catalog.library_catalog()
+        return await asyncio.to_thread(catalog.library_catalog)
     @app.post("/api/actions/play", dependencies=guard)
     async def play(payload: Payload) -> dict[str, Any]:
         kind, name = str(payload.get("kind", "")), str(payload.get("name", ""))
@@ -134,15 +140,7 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.post("/api/actions/music", dependencies=guard)
     async def music(payload: Payload) -> dict[str, Any]:
-        if (session := runtime.session) is None:
-            raise ApiError("尚未连接会话", "not_connected", 409)
-        enabled = bool(payload.get("enabled", False))
-        if enabled and not session.active and session.mode != "music":
-            await runtime.start_session("music", "none")
-        result = session.music(enabled, payload.get("preset"))
-        if not enabled and session.mode == "music":
-            await runtime.stop_session()
-        return result
+        return await runtime.set_music(bool(payload.get("enabled", False)), payload.get("preset"))
 
     @app.post("/api/actions/pose", dependencies=guard)
     async def pose(payload: Payload) -> dict[str, Any]:
@@ -153,6 +151,8 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
         return await asyncio.to_thread(monitor.devices, runtime)
     @app.post("/api/vision/snapshot", dependencies=guard)
     async def snapshot() -> dict[str, Any]:
+        if fake:
+            raise ApiError("演示模式不打开真实相机", "camera", 503)
         from config import config
 
         try:
@@ -168,10 +168,13 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
         return {"events": bus.since(since, limit), "last": bus.last_seq}
     @app.get("/api/labs", dependencies=guard)
     async def lab_list() -> dict[str, Any]:
-        return {"labs": labs.catalog(runtime.offline)}
+        rows = labs.catalog(runtime.offline)
+        return {"labs": [{**row, "blocked": "演示模式不运行真实实验"} for row in rows] if fake else rows}
 
     @app.post("/api/labs/{lab_id}/run", dependencies=guard)
     async def lab_run(lab_id: str, payload: Payload | None = None) -> dict[str, Any]:
+        if fake:
+            raise ApiError("演示模式不运行真实实验", "demo")
         payload = payload or {}
         try:
             return await labs.run(lab_id, payload, runtime.offline)
@@ -187,7 +190,6 @@ def register(app, runtime, labs, bus, *, token: str, fake: bool) -> None:
 
     @app.post("/api/shutdown", dependencies=guard)
     async def shutdown() -> dict[str, Any]:
-        await labs.stop_all()
         await runtime.shutdown()
         return {"ok": True}
 

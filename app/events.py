@@ -14,6 +14,7 @@ import threading
 import time
 from collections import deque
 from typing import Any, TextIO
+from uuid import uuid4
 
 _SECRET = re.compile(r"(?i)\b(?:bearer\s+|sk-|tvly-|dashscope-)[a-z0-9_.-]+")
 _REPLY = re.compile(r"^\[REPLY\] (.+)$")
@@ -34,9 +35,10 @@ def level_of(line: str) -> str:
 
 
 class EventBus:
-    """线程安全的广播总线：WS 订阅者各拿一个无界队列。"""
+    """线程安全的广播总线：有界历史和有界订阅队列。"""
 
     def __init__(self, history: int = 800) -> None:
+        self.bridge_id = uuid4().hex
         self._seq = 0
         self._history: deque[dict[str, Any]] = deque(maxlen=history)
         self._subs: set[asyncio.Queue] = set()
@@ -79,7 +81,14 @@ class EventBus:
     def since(self, seq: int = 0, limit: int = 400) -> list[dict[str, Any]]:
         with self._lock:
             rows = [e for e in self._history if e["seq"] > seq]
-        return rows[-limit:]
+        return rows[-limit:] if limit > 0 else []
+
+    def replay_after(self, cursor: int) -> tuple[int, int, list[dict[str, Any]]]:
+        with self._lock:
+            latest = self._seq
+            oldest = self._history[0]["seq"] if self._history else latest + 1
+            start = cursor if oldest - 1 <= cursor <= latest else oldest - 1
+            return oldest, latest, [event for event in self._history if event["seq"] > start]
 
     @property
     def last_seq(self) -> int:

@@ -1,4 +1,4 @@
-"""brain/live.py — Qwen-Audio-Live WebSocket 最小适配器（实验，默认不接入）。
+"""Qwen-Audio-Live WebSocket 适配器（实验，仅显式启用）。
 
 URL 的 model 选服务入口，session.model 选前台语音模型。双工由服务端断句。
 可选依赖见 requirements-live.txt；本地模式不导入。
@@ -29,16 +29,17 @@ class LiveError(RuntimeError):
     """连接、配置或服务端 error 事件导致的失败（不做自动重试）。"""
 
 
+class LiveConnect(connect):
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc  # Never forward the API Key to a redirected host.
+
+
 def _eid() -> str:
     return uuid.uuid4().hex
 
 
 def resample_24k_to_16k(pcm: bytes) -> bytes:
-    """24 kHz → 16 kHz（3:2 抽取，线性插值）。
-
-    原型级实现：不做抗混叠滤波，8 kHz 以上成分会折叠；上机播放若发闷再换
-    resample_poly。跨块不保留状态，块长取 30 ms 时块边界误差 <1 采样。
-    """
+    """24 kHz → 16 kHz：线性插值，不做抗混叠。"""
     x = np.frombuffer(pcm, dtype="<i2")
     if x.size == 0:
         return b""
@@ -121,7 +122,7 @@ class LiveSession:
         """建连并下发 session.update，等到 session.updated 才返回。"""
         headers = {"Authorization": f"Bearer {self.config.api_key}"}
         try:
-            self.ws = await connect(
+            self.ws = await LiveConnect(
                 self.config.ws_url(),
                 additional_headers=headers,
                 open_timeout=self.config.open_timeout, close_timeout=0.5,

@@ -6,11 +6,68 @@
     "music",
     "presence",
     "stt",
+    "tts_provider",
     "vision",
     "vlm",
     "voice"
   ],
   "items": [
+    {
+      "env": "TTS_BACKEND",
+      "group": "tts_provider",
+      "label": "TTS 引擎（云端仅发送待朗读文本）",
+      "type": "choice",
+      "restart": "process",
+      "choices": [
+        "local",
+        "drama-3",
+        "s3-pro-free",
+        "seed-tts-3.0"
+      ],
+      "value": "local",
+      "secret": false,
+      "file_value": "local"
+    },
+    {
+      "env": "FISH_AUDIO_API_KEY",
+      "group": "tts_provider",
+      "label": "Fish Audio API Key（钥匙串）",
+      "type": "secret",
+      "restart": "process",
+      "value": "",
+      "secret": true,
+      "file_value": null
+    },
+    {
+      "env": "FISH_AUDIO_VOICE_ID",
+      "group": "tts_provider",
+      "label": "Fish Audio 音色 ID（两个 Fish 模型共用）",
+      "type": "text",
+      "restart": "process",
+      "value": "1fae70d77354402d9f83eee6b646b0bf",
+      "secret": false,
+      "file_value": "1fae70d77354402d9f83eee6b646b0bf"
+    },
+    {
+      "env": "SEED_TTS_API_KEY",
+      "group": "tts_provider",
+      "label": "火山引擎语音 API Key（钥匙串）",
+      "type": "secret",
+      "restart": "process",
+      "value": "",
+      "secret": true,
+      "file_value": null
+    },
+    {
+      "env": "SEED_TTS_VOICE_ID",
+      "group": "tts_provider",
+      "label": "Seed TTS 3.0 音色 ID",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
     {
       "env": "REACHY_HOST",
       "group": "conn",
@@ -129,6 +186,96 @@
       "max": 100,
       "step": 1,
       "value": 100,
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_VOICE_BACKEND",
+      "group": "voice",
+      "label": "语音后端（Live 上传麦克风）",
+      "type": "choice",
+      "restart": "process",
+      "choices": [
+        "local",
+        "qwen_live"
+      ],
+      "value": "local",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "DASHSCOPE_API_KEY",
+      "group": "voice",
+      "label": "千问 Live API Key（钥匙串）",
+      "type": "secret",
+      "restart": "process",
+      "value": "",
+      "secret": true,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_REGION",
+      "group": "voice",
+      "label": "千问 Live 地域",
+      "type": "choice",
+      "restart": "process",
+      "choices": [
+        "cn-beijing",
+        "ap-southeast-1"
+      ],
+      "value": "cn-beijing",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_WORKSPACE_ID",
+      "group": "voice",
+      "label": "千问 Live 工作空间 ID",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_VOICE",
+      "group": "voice",
+      "label": "千问 Live 音色",
+      "type": "choice",
+      "restart": "process",
+      "choices": [
+        "yunshu",
+        "xiaoman",
+        "wanfeng",
+        "qingyou",
+        "poxiao",
+        "maiya",
+        "wulong",
+        "xuesong"
+      ],
+      "value": "yunshu",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_INSTRUCTIONS",
+      "group": "voice",
+      "label": "千问 Live 提示词（留空用默认）",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_MAX_SESSION_MINUTES",
+      "group": "voice",
+      "label": "千问 Live 连接上限（分钟）",
+      "type": "int",
+      "restart": "process",
+      "min": 1,
+      "max": 60,
+      "value": 15,
       "secret": false,
       "file_value": null
     },
@@ -622,16 +769,6 @@
       "restart": "llm",
       "value": "mlx-community/Qwen3-4B-4bit",
       "secret": false,
-      "file_value": null
-    },
-    {
-      "env": "DASHSCOPE_API_KEY",
-      "group": "brain",
-      "label": "DashScope Key（Live 实验）",
-      "type": "secret",
-      "restart": "process",
-      "value": "",
-      "secret": true,
       "file_value": null
     },
     {

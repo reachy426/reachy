@@ -7,6 +7,8 @@ from unittest import mock
 import numpy as np
 
 import main
+from app import fake
+from app.session import RobotSession
 from brain import llm as llm_mod
 
 
@@ -91,22 +93,31 @@ class FakeLLM:
 class SimTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(mock.patch("brain.turn.append_turn"))
+        self.enterContext(mock.patch("main.RobotSession", side_effect=lambda mini, factories:
+                                     RobotSession(mini, factories=factories | fake.factories())))
 
     async def test_1_idle_stop(self):
         """空闲停止：三协程启动后置 stop，_run 干净退出并释放 duplex。"""
         duplex = FakeDuplex()
         stop = asyncio.Event()
 
+        ready = asyncio.Event()
+
+        def stage(kind, **data):
+            if kind == "stage" and data.get("stage") == "session_ready":
+                ready.set()
+
         async def stopper():
-            await asyncio.sleep(0.05)
+            await ready.wait()
             stop.set()
 
         listen, speak = FakeVAD(), FakeVAD()
-        await asyncio.gather(
-            main._run(FakeMini(), stop, duplex=duplex, vad_listen=listen,
-                      vad_speak=speak, stt=FakeSTT(), tts=FakeTTS(), llm=FakeLLM()),
-            stopper(),
-        )
+        with mock.patch.object(RobotSession, "_emit", side_effect=stage):
+            await asyncio.wait_for(asyncio.gather(
+                main._run(FakeMini(), stop, duplex=duplex, vad_listen=listen,
+                          vad_speak=speak, stt=FakeSTT(), tts=FakeTTS(), llm=FakeLLM()),
+                stopper(),
+            ), 3)
         self.assertTrue(duplex.started)
         self.assertTrue(duplex.stopped)
         self.assertEqual((listen.reset_count, speak.reset_count), (1, 1))
@@ -115,7 +126,7 @@ class SimTest(unittest.IsolatedAsyncioTestCase):
         """初始化失败：warmup 抛错 → _run 重抛，但仍释放 duplex。"""
         duplex = FakeDuplex()
         stop = asyncio.Event()
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "初始化失败"):
             await main._run(FakeMini(), stop, duplex=duplex, vad_listen=FakeVAD(),
                             vad_speak=FakeVAD(), stt=FakeSTT(), tts=FakeTTS(),
                             llm=FakeLLM(warmup_raises=True))

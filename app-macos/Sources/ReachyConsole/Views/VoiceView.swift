@@ -5,14 +5,23 @@ struct VoiceView: View {
     @Environment(AppModel.self) private var model
     @State private var draft: [String: String?] = [:]
     @State private var fxParams: [String: Double] = [:]
+    @State private var editingFXParams = false
+    @State private var applyingFX = false
     @State private var sayText = ""
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    sayCard
-                    fxCard
+                    SettingsSection(groups: ["tts_provider"], draft: $draft)
+                    if model.session.llmEngine == "qwen_live" {
+                        Text(locale.ui("千问 Live 不使用本地 TTS 或声线特效。"))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        sayCard
+                        fxCard
+                    }
                     transcriptCard
                     SettingsSection(groups: ["voice", "stt"], draft: $draft, excluding: ["TTS_SPEAKER"])
                 }
@@ -21,7 +30,7 @@ struct VoiceView: View {
             SettingsApplyBar(draft: $draft)
         }
         .onChange(of: model.session.fxParams) { _, new in
-            if fxParams.isEmpty { fxParams = new }
+            if !editingFXParams && !applyingFX { fxParams = new }
         }
         .onAppear { fxParams = model.session.fxParams }
     }
@@ -32,7 +41,7 @@ struct VoiceView: View {
                       alignment: .leading, spacing: 8) {
                 ForEach((model.library?.fx.keys.sorted() ?? []), id: \.self) { name in
                     Button {
-                        Task { await model.setFX(name) }
+                        Task { await applyFX { await model.setFX(name) } }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(name).consoleFont(14, medium: true)
@@ -45,6 +54,7 @@ struct VoiceView: View {
                         .selectionBubble(model.session.fx == name)
                     }
                     .buttonStyle(.plain)
+                    .disabled(editingFXParams || applyingFX)
                     .accessibilityAddTraits(model.session.fx == name ? .isSelected : [])
                 }
             }
@@ -59,8 +69,13 @@ struct VoiceView: View {
                                 get: { fxParams[key] ?? 0 },
                                 set: { fxParams[key] = $0 }
                             ).quantized(in: limits, step: 0.01), in: limits, onEditingChanged: { editing in
-                                if !editing { Task { await model.setFXParams(fxParams) } }
+                                editingFXParams = editing
+                                if !editing {
+                                    let values = fxParams
+                                    Task { await applyFX { await model.setFXParams(values) } }
+                                }
                             })
+                            .disabled(applyingFX)
                             .frame(width: 170)
                             Text(String(format: "%.2f", fxParams[key] ?? 0))
                                 .consoleFont(12).monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -72,9 +87,22 @@ struct VoiceView: View {
         }
     }
 
+    private func applyFX(_ operation: () async -> Void) async {
+        guard !applyingFX else { return }
+        applyingFX = true
+        defer { applyingFX = false }
+        await operation()
+        fxParams = model.session.fxParams
+    }
+
     private var sayCard: some View {
         Card(title: locale.ui("试听"), subtitle: locale.ui("直接走 TTS 与声线 FX，不经过对话脑")) {
-            if let speaker = model.settings?.items.first(where: { $0.env == "TTS_SPEAKER" }) {
+            if let engine = model.session.ttsEngine {
+                LabeledContent(locale.ui("当前 TTS 引擎"), value: ttsEngineTitle(engine, locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.session.ttsEngine == nil || model.session.ttsEngine == "local",
+               let speaker = model.settings?.items.first(where: { $0.env == "TTS_SPEAKER" }) {
                 SettingRow(item: speaker, draft: $draft)
             }
             HStack(spacing: 8) {

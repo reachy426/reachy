@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -41,12 +42,15 @@ def probe(host: str, port: int, timeout: float = 2.0) -> dict[str, Any] | None:
 
 
 class DaemonSupervisor:
-    def __init__(self, host: str, port: int, serial: str = "auto") -> None:
+    def __init__(self, host: str, port: int, serial: str = "auto", *,
+                 stop_requested: Callable[[], bool] = lambda: False) -> None:
         self.host = host
         self.port = port
         self.serial = serial
         self.proc: subprocess.Popen | None = None
         self.last_error = ""
+        self.closing = False
+        self._stop_requested = stop_requested
 
     @property
     def base(self) -> str:
@@ -56,14 +60,18 @@ class DaemonSupervisor:
         return probe(self.host, self.port)
 
     async def ensure(self) -> dict[str, Any]:
-        if (info := await asyncio.to_thread(self.status)) is not None:
+        info = await asyncio.to_thread(self.status)
+        if self.closing or self._stop_requested():
+            raise DaemonError("已停止连接")
+        if info is not None:
             return info
-        if self.proc is not None and self.proc.poll() is None:
-            return await self._wait_ready()
-        await asyncio.to_thread(self._spawn)
+        if self.proc is None or self.proc.poll() is not None:
+            await asyncio.to_thread(self._spawn)
         return await self._wait_ready()
 
     def _spawn(self) -> None:
+        if self.closing or self._stop_requested():
+            return
         if self.host not in ("127.0.0.1", "localhost") or self.port != 8000:
             raise DaemonError(f"daemon 无法连接（{self.base}）；仅自动启动本地 8000 上的 Lite")
         env = os.environ.copy()
@@ -86,6 +94,8 @@ main()
     async def _wait_ready(self) -> dict[str, Any]:
         deadline = time.monotonic() + READY_TIMEOUT
         while time.monotonic() < deadline:
+            if self.closing or self._stop_requested():
+                raise DaemonError("已停止连接")
             info = await asyncio.to_thread(self.status)
             if info is not None:
                 return info

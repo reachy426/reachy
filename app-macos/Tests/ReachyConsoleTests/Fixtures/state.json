@@ -2,9 +2,14 @@
   "version": "1.0.0",
   "stage": "connected",
   "error": "",
+  "bridgeId": "418b7400c1e84146b717f63cc20ffd9f",
+  "eventSeq": 10,
   "fake": true,
   "offline": false,
   "serial": "auto",
+  "hardwareError": "",
+  "sessionStarting": false,
+  "audioWaiting": false,
   "daemon": {
     "host": "127.0.0.1",
     "port": 8000,
@@ -42,6 +47,7 @@
       "mix": 0.75
     },
     "ttsReady": true,
+    "ttsEngine": "local",
     "llmEngine": "fake",
     "vision": false,
     "error": ""

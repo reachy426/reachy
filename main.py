@@ -9,11 +9,12 @@ import os
 import signal
 
 from app.interaction_owner import InteractionBusy, interaction_owner
+from app.live_settings import LiveConfigurationError
 from app.session import RobotSession
 from brain.chat_api import make_chat
 from brain.runtime import SPEAK_HANGOVER, SPEAK_START_FRAMES, ReachyFSM
 from brain.stt import STT
-from brain.tts import TTSConfigurationError, make_tts, preflight_tts
+from brain.tts import TTSConfigurationError, make_tts
 from brain.vad import VAD
 from robot.audio import DuplexAudio
 from robot.connection import ReachyConnection
@@ -37,27 +38,35 @@ async def _run(mini, stop_event: asyncio.Event, *, duplex=None, vad_listen=None,
                vad_speak=None, stt=None, tts=None, llm=None, mode: str = "voice",
                fx: str = "eve_cute", fx_params: str | None = "fx_params.json") -> None:
     """启动会话并阻塞到结束；注入参数供测试与基线脚本复用。"""
+    if stop_event.is_set():
+        return
     session = RobotSession(mini, factories={
         "duplex": DuplexAudio, "chat": make_chat, "stt": STT,
         "tts": make_tts, "vad": VAD, "vision": FaceTracker,
     })
+    startup = asyncio.create_task(session.start(
+        mode=mode, fx=fx, fx_params=fx_params or "fx_params.json", stop_event=stop_event,
+        duplex=duplex, vad_listen=vad_listen, vad_speak=vad_speak, stt=stt, tts=tts, llm=llm))
+    stopping = asyncio.create_task(stop_event.wait())
     try:
-        await session.start(mode=mode, fx=fx, fx_params=fx_params or "fx_params.json",
-                            stop_event=stop_event, duplex=duplex, vad_listen=vad_listen,
-                            vad_speak=vad_speak, stt=stt, tts=tts, llm=llm)
-        await session.wait()
+        done, _ = await asyncio.wait((startup, stopping), return_when=asyncio.FIRST_COMPLETED)
+        if stopping not in done:
+            await startup
+            await session.wait()
     finally:
+        startup.cancel()
+        stopping.cancel()
+        await asyncio.gather(startup, stopping, return_exceptions=True)
         await session.stop()
 
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
-    if args.mode == "voice":
-        try:
-            preflight_tts()
-        except TTSConfigurationError as exc:
-            print(f"[main] 未启动互动：{exc}", flush=True)
-            raise SystemExit(2) from None
+    try:
+        RobotSession(None).preflight(args.mode)
+    except (TTSConfigurationError, LiveConfigurationError) as exc:
+        print(f"[main] 未启动互动：{exc}", flush=True)
+        raise SystemExit(2) from None
     try:
         with interaction_owner():
             _interact(args)
@@ -74,9 +83,15 @@ def _interact(args: argparse.Namespace) -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop_event.set)
     try:
-        mini = conn.connect()  # 连接 + enable_motors + 上电软启动
-        loop.run_until_complete(_run(mini, stop_event, mode=args.mode, fx=args.fx,
-                                     fx_params=args.fx_params))
+        # Run signal callbacks while the blocking SDK probes and moves.
+        async def interact() -> None:
+            from app.finish_task import finish
+
+            mini = await finish(asyncio.to_thread(conn.connect, stop_event.is_set))
+            if mini is not None:
+                await _run(mini, stop_event, mode=args.mode, fx=args.fx, fx_params=args.fx_params)
+
+        loop.run_until_complete(interact())
     except Exception as exc:  # noqa: BLE001 — 顶层入口报告失败，finally 归位
         print(f"[main] 优雅退出：{type(exc).__name__}: {exc}", flush=True)
     finally:

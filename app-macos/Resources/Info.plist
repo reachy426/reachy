@@ -29,8 +29,8 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>用于 Reachy Mini 的语音唤醒、转写与节拍捕捉。</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>仅采集本机 Spotify 和音乐 App 的播放音频，在本机检测节拍以驱动 Reachy Mini 律动。</string>
+    <string>仅采集受支持播放器的播放音频，在本机检测节拍以驱动 Reachy Mini 律动。</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>用于读取与切换本机音乐播放器状态（Spotify / 音乐）。</string>
+    <string>用于读取 Spotify、音乐和 Cog 的播放状态，以及控制 Spotify 和音乐。</string>
 </dict>
 </plist>

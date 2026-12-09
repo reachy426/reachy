@@ -111,6 +111,7 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
         stop = asyncio.Event()
         mini = Mock(spec=FakeMini)
         fsm = main.ReachyFSM(mini)
+        fsm.media_metadata = False
         fsm.state = State.SPEAKING
         draws = []
 

@@ -22,10 +22,18 @@ struct DialogueStageView: View {
     private var status: String {
         if model.demo.running { return locale.message("本机演示 · \(locale.ui(state.phase.label))") }
         if model.launchWithoutRobot || model.state?.fake == true { return locale.ui("演示待机") }
-        if model.busy { return locale.ui("正在连接") }
-        if !model.connected { return locale.ui("未连接机器人") }
-        if !model.session.active { return locale.ui("已连接 · 待机") }
-        return model.session.mode == "walle" ? locale.ui("桌面宠物模式") : locale.ui(state.phase.label)
+        if model.session.active {
+            switch model.session.mode {
+            case "walle": return locale.ui("桌面宠物模式")
+            case "music": return locale.ui("听歌模式")
+            default: return locale.ui(state.phase.label)
+            }
+        }
+        if model.sessionStarting { return locale.ui("正在加载语音模型") }
+        if let issue = model.audioIssue { return locale.ui(issue) }
+        if model.busy { return locale.ui("正在启动后端") }
+        if !model.errorText.isEmpty { return locale.ui("互动未就绪") }
+        return model.connected ? locale.ui("已连接 · 待机") : locale.ui("本机待机")
     }
 
     var body: some View {

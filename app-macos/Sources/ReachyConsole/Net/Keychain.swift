@@ -3,9 +3,14 @@ import Security
 
 /// 密钥只进 macOS 钥匙串；打开 App 时作为环境变量注入后端进程。
 enum Keychain {
-    static let service = "console.reachy.mini"
+    static let service = serviceName(bundleIdentifier: Bundle.main.bundleIdentifier)
     static let keys = ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
-                       "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY"]
+                       "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY",
+                       "FISH_AUDIO_API_KEY", "SEED_TTS_API_KEY"]
+
+    static func serviceName(bundleIdentifier: String?) -> String {
+        bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "console.reachy.mini"
+    }
 
     static func load(_ account: String) -> String {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -21,17 +26,29 @@ enum Keychain {
         return text
     }
 
-    @discardableResult
-    static func save(_ value: String, for account: String) -> Bool {
+    static func save(_ value: String, for account: String,
+                     update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
+                     add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) },
+                     delete: (CFDictionary) -> OSStatus = SecItemDelete) -> OSStatus {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: service,
-                                   kSecAttrAccount as String: account]
-        SecItemDelete(base as CFDictionary)
-        guard !value.isEmpty else { return true }
-        var query = base
-        query[kSecValueData as String] = Data(value.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+                                   kSecAttrAccount as String: account,
+                                   kSecAttrSynchronizable as String: false]
+        let match = base as CFDictionary
+        if value.isEmpty {
+            let status = delete(match)
+            return status == errSecItemNotFound ? errSecSuccess : status
+        }
+        let data = Data(value.utf8)
+        let replacement = [kSecValueData as String: data] as CFDictionary
+        let status = update(match, replacement)
+        guard status == errSecItemNotFound else { return status }
+        var entry = base
+        entry[kSecValueData as String] = data
+        entry[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let added = add(entry as CFDictionary)
+        // Another writer may have created the record after the first update.
+        return added == errSecDuplicateItem ? update(match, replacement) : added
     }
 
     static func all() -> [String: String] {
