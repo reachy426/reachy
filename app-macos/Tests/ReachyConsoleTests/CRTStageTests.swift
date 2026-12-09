@@ -11,14 +11,23 @@ struct CRTStageTests {
         var legacy = ConsolePreferences()
         legacy.markCRT = true
         let decoded = try JSONDecoder().decode(ConsolePreferences.self, from: JSONEncoder().encode(legacy))
-        #expect(decoded.stripe && !decoded.crt && !decoded.oledBlack)
+        #expect(decoded.stripe && decoded.displayMode == .none && !decoded.oledBlack)
+    }
+
+    @Test func stageCRTBecomesTheCRTDisplayPreset() throws {
+        var legacy = ConsolePreferences()
+        legacy.stageCRT = true
+        #expect(legacy.displayMode == .crt)
+        legacy.displayMode = .none
+        let decoded = try JSONDecoder().decode(ConsolePreferences.self, from: JSONEncoder().encode(legacy))
+        #expect(decoded.displayMode == .none)
     }
 
     @Test @MainActor func rasterReachesBeyondTheGlyph() throws {
         let view = ZStack {
             Color(white: 0.70)
             Circle().fill(.white).frame(width: 20, height: 20)
-            CRTStageSurface(oledBlack: false)
+            CRTStageSurface()
         }
         .frame(width: 240, height: 160)
         let raster = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: view).cgImage))
@@ -33,16 +42,17 @@ struct CRTStageTests {
         }
     }
 
-    @Test(arguments: [false, true]) @MainActor
-    func oledBlackIsExclusiveToFullScreenStage(crtEnabled: Bool) throws {
-        var preferences = ConsolePreferences(windowTint: 0x474D54)
-        preferences.oledBlack = true
-        preferences.crt = crtEnabled
-        let model = AppModel(preferences: preferences)
+    @Test(arguments: StageDisplayMode.allCases) @MainActor
+    func oledBlackIsExclusiveToFullScreenStage(mode: StageDisplayMode) throws {
         let width = 880, height = 640
-        func render(fullScreen: Bool, settings: Bool) throws -> NSBitmapImageRep {
+        func render(fullScreen: Bool, settings: Bool, oled: Bool = true, reduceTransparency: Bool = true) throws -> NSBitmapImageRep {
+            var preferences = ConsolePreferences(windowTint: 0x474D54)
+            preferences.windowBlur = 1
+            preferences.oledBlack = oled
+            preferences.displayMode = mode
+            let model = AppModel(preferences: preferences)
             let stage = ConsoleSurface(showSettings: .constant(settings), selection: .constant(.overview),
-                                       fullScreen: fullScreen, reduceTransparency: true)
+                                       fullScreen: fullScreen, reduceTransparency: reduceTransparency)
                 .environment(model)
                 .frame(width: CGFloat(width), height: CGFloat(height))
             return NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: stage).cgImage))
@@ -53,7 +63,8 @@ struct CRTStageTests {
             #expect(pixel.alphaComponent == 1 && pixel.redComponent == 0 && pixel.greenComponent == 0 && pixel.blueComponent == 0,
                     "Stage pixel (\(x), \(y)): \(pixel)")
         }
-        for alt in [try render(fullScreen: false, settings: false), try render(fullScreen: true, settings: true)] {
+        let glass = try render(fullScreen: true, settings: false, oled: false, reduceTransparency: false)
+        for alt in [glass, try render(fullScreen: false, settings: false), try render(fullScreen: true, settings: true)] {
             let pixel = try #require(alt.colorAt(x: width - 22, y: height - 22)?.usingColorSpace(.sRGB))
             #expect(pixel.redComponent > 0.04 || pixel.blueComponent > 0.04)
         }

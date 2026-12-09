@@ -19,8 +19,13 @@ struct AppearanceView: View {
                 GlassControls()
                 Card(title: locale.ui("舞台控件"), subtitle: locale.ui("右上角打开设置。")) {
                     Toggle(locale.ui("自动隐藏舞台控件"), isOn: $model.preferences.hideControls).toggleStyle(.switch)
-                    Toggle(locale.ui("CRT 舞台显像管"), isOn: $model.preferences.crt).toggleStyle(.switch)
+                    Picker(locale.ui("舞台屏幕效果"), selection: $model.preferences.displayMode) {
+                        ForEach(StageDisplayMode.allCases) { mode in Text(locale.ui(mode.title)).tag(mode) }
+                    }
+                    .pickerStyle(.menu)
                     Toggle(locale.ui("全屏 OLED 纯黑背景"), isOn: $model.preferences.oledBlack).toggleStyle(.switch)
+                    Text(locale.ui("仅在全屏对话舞台生效；关闭后使用静态玻璃色。"))
+                        .font(.caption).foregroundStyle(.secondary)
                     Picker(locale.ui("未连接时的顶部文字"), selection: $model.preferences.offLabel) {
                         ForEach(OffStageLabel.allCases) { option in Text(locale.ui(option.title)).tag(option) }
                     }

@@ -57,7 +57,7 @@ struct PreferencesTests {
         preferences.motion = .drift
         preferences.glitch = true
         preferences.stripe = true
-        preferences.crt = true
+        preferences.displayMode = .vhs
         preferences.oledBlack = true
         preferences.mark = .dots
         preferences.listenTint = 0xFF8833

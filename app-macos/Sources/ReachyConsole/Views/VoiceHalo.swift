@@ -5,6 +5,7 @@ struct VoiceHalo: View {
     let phase: DialogueStageState.Phase
     let level: Double
     let radius: CGFloat
+    var accent = 0.0
     var musicAccent: MusicStageBeat.Pulse? = nil
     var reachyOff = false
     var musicPlaying = false
@@ -17,6 +18,7 @@ struct VoiceHalo: View {
     @State private var motion: HaloMotion?
     @State private var lastWarm = false
     @State private var choice: HaloChoice?
+    @State private var accentSteps = 0
     @State private var artwork: (source: AlbumCover.Source, rgb: UInt32)?
 
     private var visible: Bool { phase == .listening || phase == .speaking }
@@ -37,11 +39,15 @@ struct VoiceHalo: View {
         let palette = colorMode == .fixed ? nil : HaloPalette(rgb: dominant)
         StageFrames(interval: 1.0 / 60, paused: !moving) { date in
             let runTime = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
-            let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime,
-                                                  classic: selected.style == .classic)
+            let time = reduceMotion ? 0 : elapsed + runTime
             let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
+            let kickStep = musicPlaying ? max(0, kickIndex ?? 0) % 28 : 0
+            let signal = reduceMotion ? .still : HaloSignal(time: time, level: visible ? level : 0,
+                accent: visible ? accent : 0, pulse: pulse, steps: accentSteps + kickStep)
+            let frame = (motion ?? .preview).frame(at: time, classic: selected.style == .classic)
             let light = HaloLight(frame: frame, radius: radius, warm: warm, tintRGB: base,
-                                  tintColor: colorMode == .kick ? palette?.kickColor(reduceMotion ? nil : kickIndex) : nil, choice: selected)
+                                  tintColor: colorMode == .kick ? palette?.kickColor(reduceMotion ? nil : kickIndex) : nil,
+                                  choice: selected, signal: signal)
             Group {
                 if colorMode == .flow, let palette {
                     palette.gradient(angle: reduceMotion ? 0 : (elapsed + runTime) * 24).mask { light }
@@ -49,7 +55,7 @@ struct VoiceHalo: View {
                     light
                 }
             }
-                .scaleEffect(1 + 0.18 * pulse)
+                .scaleEffect(selected.style == .reachyOff ? 1 + 0.18 * pulse : 1)
                 .opacity(max(visible ? intensity : idle, pulse))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
@@ -67,6 +73,9 @@ struct VoiceHalo: View {
         }
         .onChange(of: style) { _, style in
             choice = visible ? .next(for: style, after: choice) : nil
+        }
+        .onChange(of: visible && accent >= 0.36) { _, stressed in
+            if stressed { accentSteps = (accentSteps + 1) % 28 }
         }
         .onChange(of: moving, initial: true) { _, moving in
             if moving {
@@ -89,6 +98,7 @@ struct HaloLight: View {
     var tintRGB: UInt32? = nil
     var tintColor: Color? = nil
     var choice = HaloChoice.preview(.fog)
+    var signal = HaloSignal.still
 
     private static let textures = Dictionary(uniqueKeysWithValues: HaloStyle.fixed.flatMap(\.textures).compactMap { name in
         ConsoleAssets.bundle.url(forResource: name, withExtension: "png", subdirectory: "Halo")
@@ -99,6 +109,8 @@ struct HaloLight: View {
         let tint = tintColor ?? Color(hex: tintRGB ?? (warm ? 0xFFC263 : 0x60CFFF))
         if choice.style == .reachyOff {
             offArcs(tint)
+        } else if choice.style.category != .original {
+            HaloArtwork(style: choice.style, radius: radius, tint: tint, signal: signal)
         } else if choice.style == .classic, let classic = frame.classic, let mask = Self.textures["classic"] {
             let shade = tint.mix(with: classic.tint >= 0 ? .white : .black, by: abs(classic.tint) * 0.14)
             ZStack {
@@ -110,14 +122,15 @@ struct HaloLight: View {
                         .opacity(patch.opacity * classic.brightness)
                 }
             }
+            .scaleEffect(1 + signal.pulse * 0.12)
         } else if let texture = Self.textures[choice.texture] ?? Self.textures["fog"] {
-            let drift = choice.style == .leak || choice.style == .dust ? 0.45 : 1.0
+            let pose = HaloTexturePose(style: choice.style, drift: frame, signal: signal)
             mask(texture, tint: tint)
                 .frame(width: radius * 5.4, height: radius * 4.78)
-                .scaleEffect(x: frame.width / 5.4, y: frame.height / 4.78)
-                .rotationEffect(.degrees(frame.tilt * drift))
-                .offset(x: radius * frame.x * drift, y: radius * frame.y * drift)
-                .opacity(frame.brightness)
+                .scaleEffect(x: pose.width, y: pose.height)
+                .rotationEffect(.degrees(pose.tilt))
+                .offset(x: radius * pose.x, y: radius * pose.y)
+                .opacity(pose.brightness)
         }
     }
 

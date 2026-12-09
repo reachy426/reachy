@@ -62,7 +62,7 @@ struct ConsoleWindowTests {
     }
 
     @Test(arguments: [false, true])
-    func fullScreenGlassIsClearAt100PercentWithEitherBlurSetting(capture: Bool) throws {
+    func fullScreenGlassKeepsItsTintAt100PercentWithEitherBlurSetting(capture: Bool) throws {
         var appearance = ConsolePreferences(windowTint: 0x163A57)
         appearance.windowBlur = 1
         appearance.capture = capture
@@ -77,9 +77,9 @@ struct ConsoleWindowTests {
             let pixels = NSBitmapImageRep(cgImage: image)
             return try #require(pixels.colorAt(x: 22, y: 22)?.usingColorSpace(.sRGB))
         }
-        let clear = try sample(false)
-        let solid = try sample(true)
-        #expect(clear.redComponent > 0.99 && clear.blueComponent < 0.01)
-        #expect(solid.blueComponent > 0.25 && solid.redComponent < 0.12)
+        for reduce in [false, true] {
+            let pixel = try sample(reduce)
+            #expect(pixel.blueComponent > 0.24 && pixel.redComponent < 0.16)
+        }
     }
 }

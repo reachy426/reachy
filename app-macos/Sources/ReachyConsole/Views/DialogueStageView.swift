@@ -11,7 +11,6 @@ struct DialogueStageView: View {
     @State private var introActive = true
     @State private var expiredBeat: Date?
     let startupAt: Date?
-
     private var state: DialogueStageState { model.demo.running ? model.demo.dialogue : model.dialogue }
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
@@ -35,7 +34,6 @@ struct DialogueStageView: View {
         if !model.errorText.isEmpty { return locale.ui("互动未就绪") }
         return model.connected ? locale.ui("已连接 · 待机") : locale.ui("本机待机")
     }
-
     var body: some View {
         let profile = appearance.glyph(reachyOff: model.reachyOff)
         let beat = reduceMotion || model.demo.running ? MusicStageBeat() : model.musicBeat
@@ -64,16 +62,18 @@ struct DialogueStageView: View {
                         .position(x: center.x, y: proxy.size.height * 0.12)
                         .accessibilityHidden(true)
                 }
-                VoiceHalo(phase: state.phase, level: state.level, radius: radius,
-                          musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff, musicPlaying: musicPlaying,
-                          kickIndex: beat.kickIndex, cover: model.musicText.artwork?.available(offline: model.offline))
-                    .frame(width: radius * 5.8, height: radius * 5.8)
-                    .position(center)
-                ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
-                           pitch: state.pitch, accent: state.accent, cadence: state.cadence,
-                           kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: model.reachyOff)
-                    .frame(width: markSize.width, height: markSize.height)
-                    .position(center)
+                ZStack {
+                    VoiceHalo(phase: state.phase, level: state.level, radius: radius, accent: state.accent,
+                              musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff, musicPlaying: musicPlaying,
+                              kickIndex: beat.kickIndex, cover: model.musicText.artwork?.available(offline: model.offline))
+                        .frame(width: radius * 5.8, height: radius * 5.8)
+                    ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
+                               pitch: state.pitch, accent: state.accent, cadence: state.cadence,
+                               kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: model.reachyOff)
+                        .frame(width: markSize.width, height: markSize.height)
+                }
+                .modifier(StageDisplayOptics(mode: appearance.displayMode))
+                .position(center)
                 if musicTextVisible, appearance.musicTitle.visible, let title = model.musicText.title {
                     DialogueTypeface(text: title, speaker: .musicTitle)
                         .lineLimit(1).minimumScaleFactor(0.75)
@@ -88,7 +88,7 @@ struct DialogueStageView: View {
         .background(StageFrameDriver(
             clock: clock,
             active: !reduceMotion && (pulsing || (musicPlaying && profile.haloEffect == .flow) || showGlow || state.phase == .listening
-                || state.phase == .speaking || profile.glitch || profile.mark.hasIdleMotion
+                || state.phase == .speaking || appearance.displayMode == .vhs || profile.glitch || profile.mark.hasIdleMotion
                 || (profile.mark.usesSharedPose && profile.motion != .voice) || (startupAt != nil && introActive)),
             fullScreen: fullScreen).frame(width: 0, height: 0))
         .task(id: beatEnd) {

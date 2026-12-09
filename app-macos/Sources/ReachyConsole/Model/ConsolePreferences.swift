@@ -47,7 +47,8 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var markMotion: MarkMotion?
     var markGlitch: Bool?
     var markCRT: Bool? // Legacy key: the glyph-only Stripe effect.
-    var stageCRT: Bool?
+    var stageCRT: Bool? // Legacy whole-stage CRT toggle.
+    var stageDisplayMode: StageDisplayMode?
     var stageOLED: Bool?
     var stageAutoHide: Bool?
     var transcriptMotion: String?
@@ -125,7 +126,10 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var motion: MarkMotion { get { markMotion ?? .voice } set { markMotion = newValue } }
     var glitch: Bool { get { markGlitch ?? false } set { markGlitch = newValue } }
     var stripe: Bool { get { markCRT ?? false } set { markCRT = newValue } }
-    var crt: Bool { get { stageCRT ?? false } set { stageCRT = newValue } }
+    var displayMode: StageDisplayMode {
+        get { stageDisplayMode ?? (stageCRT == true ? .crt : .none) }
+        set { stageDisplayMode = newValue }
+    }
     var oledBlack: Bool { get { stageOLED ?? false } set { stageOLED = newValue } }
     var hideControls: Bool { get { stageAutoHide ?? false } set { stageAutoHide = newValue } }
     var transcriptStyle: String { get { transcriptMotion ?? "voice" } set { transcriptMotion = newValue } }

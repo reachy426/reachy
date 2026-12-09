@@ -75,3 +75,52 @@ nonisolated struct HaloFlowFrame {
     let brightness: Double
     let classic: Classic?
 }
+
+nonisolated struct HaloTexturePose {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+    var tilt: Double
+    var brightness: Double
+
+    init(style: HaloStyle, drift: HaloFlowFrame, signal: HaloSignal) {
+        x = drift.x; y = drift.y; tilt = drift.tilt
+        width = drift.width / 5.4; height = drift.height / 4.78
+        brightness = drift.brightness
+        let t = signal.time, e = signal.energy, hit = signal.impact
+        switch style {
+        case .gameVortex:
+            tilt = 26 * t + 15 * sin(t * 0.9)
+            width += 0.17 * e; height += 0.17 * e
+        case .gameCut:
+            x = 0.36 * sin(t * 2.4) + hit * 0.40; y *= 0.32
+            tilt = -7 * sin(t * 1.36) - 12 * hit
+            width += 0.18 * hit; height -= 0.13 * hit
+        case .gameMagic:
+            tilt = 5.8 * t; x *= 0.25; y *= 0.25
+            let wave = 0.10 * sin(t * 2.4) + 0.13 * e
+            width += wave; height += wave
+        case .vector:
+            tilt = 21 * sin(t * 1.06); width += 0.14 * hit; height -= 0.09 * hit
+        case .aurora:
+            x = 0.51 * sin(t * 0.54); y *= 0.44
+            height += 0.15 * sin(t * 0.72) + 0.09 * e
+        case .caustics:
+            let ripple = 0.11 * sin(t * 2.18) + 0.16 * e
+            width += ripple; height -= ripple * 0.60; tilt *= 0.30
+        case .dust:
+            tilt *= 0.16; x *= 0.42; y = 0.35 * cos(t * 0.44)
+            brightness += 0.17 * hit
+        case .leak:
+            tilt *= 0.21; x = 0.50 * sin(t * 0.42); y *= 0.32
+            brightness += 0.08 * sin(t * 0.84) + 0.10 * hit
+        case .contours:
+            x *= 0.41; y *= 0.36; tilt *= 0.22
+            width += 0.09 * sin(t * 1.46); height += 0.10 * e
+        default:
+            width += 0.12 * signal.pulse; height += 0.12 * signal.pulse
+        }
+        brightness = min(1, brightness)
+    }
+}

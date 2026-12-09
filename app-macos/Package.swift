@@ -13,7 +13,8 @@ let package = Package(
                 .swiftLanguageMode(.v6),
                 .defaultIsolation(MainActor.self),
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
-            ]
+            ],
+            plugins: ["CompileStageShaders"]
         ),
         .testTarget(
             name: "ReachyConsoleTests",
@@ -21,5 +22,6 @@ let package = Package(
             path: "Tests/ReachyConsoleTests",
             resources: [.copy("Fixtures")]
         ),
+        .plugin(name: "CompileStageShaders", capability: .buildTool()),
     ]
 )

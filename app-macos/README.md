@@ -35,7 +35,7 @@ python scripts/gui_smoke.py
 
 本机打包默认使用钥匙串中的 `Apple Development` 签名身份，可在 Xcode → Settings → Accounts → Manage Certificates 创建；Personal Team 即可。有多个身份时，用 `REACHY_CONSOLE_SIGN_IDENTITY` 指定 `security find-identity -v -p codesigning` 列出的证书哈希。更新时保持同一 Apple 签名身份；临时签名和自签证书不能保留钥匙串授权。首次从旧版切换签名，如有提示，为各密钥条目选一次「始终允许」，不必删除或重填密钥。
 
-开发启动和打包统一使用 SwiftPM 的 `native` 后端，避免 [Swift Build 的 SDK 版本记录问题](https://github.com/swiftlang/swift-build/issues/1887)让 macOS 回退到会绘制默认焦点圈的旧版控件。
+开发启动和打包统一使用 SwiftPM 的 `native` 后端，避免 [Swift Build 的 SDK 版本记录问题](https://github.com/swiftlang/swift-build/issues/1887)让 macOS 回退到会绘制默认焦点圈的旧版控件。复古显示需要 Xcode 的 Metal 工具链；若缺失，运行 `xcodebuild -downloadComponent MetalToolchain`。
 
 App 启动后端：`<python> -u -m app.bridge --handshake <tmp>/handshake.json --watch-stdin`，
 cwd 为仓库根目录。默认解释器 `~/reachy-mini-cli/.venv/bin/python`，可在「设置」里改成任何
@@ -77,7 +77,9 @@ app.bridge (FastAPI/uvicorn，跑在运行时 venv)
 转录可见时，底光从整个下缘向上渐隐。「减少动态效果」保留静态底光并取消字幕位移。
 界面使用 macOS 系统字体；简体中文由系统回退到苹方，无需安装字体。
 设置区用留白分组；分类和预设的选中态为玻璃胶囊（旧系统或「减少透明度」时为实色胶囊）。
-「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。41 款舞台图形（含 10 款眼形）随音量、音高和重音变化；讲话节奏越密，图形运动越快。图形在两侧随机转向、漂移，支持预览、0.25～2.5 倍基础速度和「随声音／自由呼吸／随机形变」三种模式。Glitch 和 Stripe 只作用于图形；CRT 是全舞台直线扫描纹。全屏 OLED 只把舞台背景变成 `#000000`，不改变图形与字幕。
+「外观」可切换界面语言，自选玻璃颜色、光晕、底光与图形强调色。舞台图形随音量、音高和重音变化，支持预览和 0.25～2.5 倍基础速度。Glitch 和 Stripe 只作用于图形。41 款固定光晕含独立的 Game VFX 涡旋、斩光和法阵，以及 30 款流体、粒子、光学、复古、机械光晕，按各自造型随人声和节拍变化。
+
+「舞台屏幕效果」可选 CRT、掌机 LCD、VHS、矢量荧光、街机像素和 8mm 胶片。像素变形只处理光晕和舞台图形，不处理字幕、控件或设置页。全屏 OLED 开启时底色为 `#000000`，关闭时使用静态玻璃色，不受窗口模糊滑杆影响。
 
 「窗口 → 窗口置顶」或 `⌥⌘T` 切换当前窗口置顶，不跨空间，也不在重启后保留。右上角或 `⌘,` 打开设置；「快捷键」可查看默认值、更改快捷键和恢复默认。开启自动隐藏后，移入对应角落即显示，移出 700 ms 后隐藏；全屏交通灯由 macOS 管理。「外观」里的「我的转录」和「小瑞字幕」分别设置中英文字体和字号（8～40 pt），支持搜索 macOS 已安装并启用的字体，即时预览。字体不可用时回退到系统字体。
 

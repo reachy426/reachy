@@ -19,8 +19,12 @@ struct GlyphAppearance: View {
             }
             .pickerStyle(.segmented)
             Picker(locale.ui("光晕样式"), selection: profile.halo) {
-                ForEach(reachyOff ? HaloStyle.allCases : HaloStyle.normal) { style in
-                    Text(locale.ui(style.title)).tag(style)
+                ForEach(HaloStyle.Category.allCases) { category in
+                    Section(locale.ui(category.rawValue)) {
+                        ForEach(HaloStyle.allCases.filter { $0.category == category && (reachyOff || $0 != .reachyOff) }) { style in
+                            Text(locale.ui(style.title)).tag(style)
+                        }
+                    }
                 }
             }
             .pickerStyle(.menu)
@@ -89,15 +93,17 @@ struct GlyphAppearance: View {
                 } else {
                     haloPreview(kick: nil)
                 }
-            }.frame(width: 170, height: 170)
+            }.frame(width: 158, height: 158)
             ReachyMark(phase: .speaking, level: 0.6, startupAt: nil, reachyOff: reachyOff)
+                .frame(width: 170, height: 108)
         }
-        .frame(height: 108)
+        .frame(maxWidth: .infinity)
+        .frame(height: 158)
         .clipped()
         .accessibilityHidden(true)
     }
 
     private func haloPreview(kick: Int?) -> some View {
-        VoiceHalo(phase: .speaking, level: 0.6, radius: 29, reachyOff: reachyOff, musicPlaying: true, kickIndex: kick)
+        VoiceHalo(phase: .speaking, level: 0.6, radius: 27, reachyOff: reachyOff, musicPlaying: true, kickIndex: kick)
     }
 }

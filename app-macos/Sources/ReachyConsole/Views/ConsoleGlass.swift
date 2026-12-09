@@ -23,7 +23,7 @@ struct ConsoleGlass: View {
                     }
                 }
                 .compositingGroup()
-                .opacity(optics.paperOpacity)
+                .opacity(fullScreen ? 1 : optics.paperOpacity)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             authorized = CGPreflightScreenCaptureAccess()
