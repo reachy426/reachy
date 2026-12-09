@@ -108,11 +108,14 @@ nonisolated struct TwinGlyphs {
             pen.fill(pen.ellipse(x, y, 0.165 - 0.044 * droop, 0.17 - 0.137 * droop), color.opacity(1 - strike))
         }
         guard strike > 0 else { return }
-        let tap = drive.tap(after: side > 0 ? 0.025 : 0) * settle
+        let open = 1 - drive.crossClose(side < 0 ? .left : .right) * settle
         let arm = 0.041 + 0.128 * strike
-        let skew = side * (0.031 - 0.025 * settle) + 0.09 * tap * drive.kickDirection
-        pen.stroke(pen.poly([(x - arm - skew, y - arm), (x + arm + skew, y + arm)]), color.opacity(strike), 1.75)
-        pen.stroke(pen.poly([(x - arm + skew, y + arm + 0.055 * tap), (x + arm - skew, y - arm - 0.055 * tap)]),
-                   color.opacity(strike), 1.75)
+        let height = arm * open
+        let skew = side * (0.031 - 0.025 * settle) * open
+        let ink = color.opacity(strike)
+        pen.stroke(pen.poly([(x - arm - skew, y - height), (x + arm + skew, y + height)]), ink, 1.75)
+        if open > 0 {
+            pen.stroke(pen.poly([(x - arm + skew, y + height), (x + arm - skew, y - height)]), ink, 1.75)
+        }
     }
 }

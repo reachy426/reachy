@@ -30,6 +30,26 @@ struct MusicStageBeatTests {
         #expect(restored.musicLyric == .init(size: 27, fonts: .init(latin: "Menlo-Regular")))
     }
 
+    @Test func crossWinkIsSampledOncePerLiveKick() {
+        var state = MusicStageBeat()
+        let time = Date.now.timeIntervalSince1970
+        var draws: [MusicStageBeat.CrossWink] = []
+        func apply(_ data: [String: JSONValue], choice: MusicStageBeat.CrossWink, replay: Bool = false) {
+            state.apply(ServerEvent(seq: 1, t: time, type: "music_beat", data: data, replay: replay)) {
+                draws.append(choice)
+                return choice
+            }
+        }
+        apply(["kick": .number(0.8)], choice: .right, replay: true)
+        apply(["kick": .number(0.8)], choice: .left)
+        apply(["accent": .number(0.8)], choice: .both)
+        #expect(draws == [.left] && state.kick?.crossWink == .left)
+        apply(["kick": .number(0.8)], choice: .right)
+        #expect(state.kick?.crossWink == .right)
+        apply(["kick": .number(0.8)], choice: .both)
+        #expect(draws == [.left, .right, .both] && state.kick?.crossWink == .both)
+    }
+
     @Test @MainActor func musicEventsDriveIndependentPulsesAndSkipReplay() throws {
         let model = AppModel(preferences: .init())
         let time = Date.now

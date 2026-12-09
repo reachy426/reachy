@@ -71,7 +71,7 @@ struct ReachyMark: View {
     }
 
     private func crossGlyph(radius: CGFloat) -> some View {
-        let following = !reachyOff && kick != nil
+        let following = kick != nil
         return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion || (crossStarted == nil && !following))) { tick in
             let time = crossStarted.map { max(0, tick.date.timeIntervalSince($0)) * profile.speed }
             animatedGlyph(radius: radius, time: time ?? 0, at: tick.date, arrival: reduceMotion ? nil : time)
@@ -92,10 +92,10 @@ struct ReachyMark: View {
         let attack = voiced && !reduceMotion ? accent : 0
         let clock = reduceMotion ? 0 : time
         let legacy = profile.mark.usesSharedPose
-        let signal = legacy || reduceMotion || (reachyOff && profile.mark == .sleepCross)
-            ? attack : max(attack, (kick?.energy(at: date) ?? 0) * 0.62)
+        let signal = legacy || reduceMotion ? attack : max(attack, (kick?.energy(at: date) ?? 0) * 0.62)
         let localKick = legacy || reduceMotion ? nil : kick.map {
-            GlyphKick(age: date.timeIntervalSince($0.at), strength: $0.strength, duration: $0.duration)
+            GlyphKick(age: date.timeIntervalSince($0.at), strength: $0.strength,
+                      duration: $0.duration, crossWink: $0.crossWink ?? .both)
         }
         let body = StageGlyph(preset: profile.mark, radius: radius, level: energy, time: clock, pitch: tone,
                               accent: attack, reachyOff: reachyOff, arrival: arrival,

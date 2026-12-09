@@ -4,6 +4,7 @@ nonisolated struct GlyphKick {
     let age: TimeInterval
     let strength: Double
     var duration: TimeInterval = 0.21
+    var crossWink: MusicStageBeat.CrossWink = .both
 }
 
 nonisolated struct GlyphDrive {
@@ -37,6 +38,15 @@ nonisolated struct GlyphDrive {
     static func ease(_ value: Double) -> Double {
         let t = min(1, max(0, value))
         return t * t * (3 - 2 * t)
+    }
+
+    func crossClose(_ side: MusicStageBeat.CrossWink) -> Double {
+        guard let kick, kick.strength > 0, kick.age >= 0, kick.age < kick.duration,
+              kick.crossWink == side || kick.crossWink == .both else { return 0 }
+        let progress = kick.age / kick.duration
+        if progress < 0.20 { return Self.ease(progress / 0.20) }
+        if progress < 0.60 { return 1 }
+        return 1 - Self.ease((progress - 0.60) / 0.40)
     }
 
     func lid(_ delay: Double = 0, beatLag: Double = 0, squeeze: Double = 0.62) -> Double {

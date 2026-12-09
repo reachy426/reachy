@@ -61,9 +61,32 @@ struct GlyphCatalogTests {
         }
     }
 
-    @Test @MainActor func offlineCrossIgnoresKicksAndPixelBlinkHoldsItsShape() throws {
+    @Test(arguments: [false, true]) @MainActor func selectedCrossesBecomeDashesAndReopen(off: Bool) throws {
+        func height(_ image: NSBitmapImageRep, _ columns: Range<Int>) -> Int {
+            (0..<image.pixelsHigh).filter { y in columns.contains { x in
+                (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.24
+            } }.count
+        }
+        let rest = try bitmap(.sleepCross, off: off)
+        let left = 0..<24, right = 24..<48
+        for choice in MusicStageBeat.CrossWink.allCases {
+            let kick = GlyphKick(age: 0.065, strength: 0.4, crossWink: choice)
+            let blink = try bitmap(.sleepCross, kick: kick, off: off)
+            let a = height(blink, left), b = height(blink, right)
+            #expect(a > 0 && b > 0)
+            if choice == .right { #expect(a == height(rest, left)) }
+            else { #expect(a < height(rest, left)) }
+            if choice == .left { #expect(b == height(rest, right)) }
+            else { #expect(b < height(rest, right)) }
+            #expect(try render(.sleepCross, kick: kick, off: off) == render(.sleepCross,
+                kick: GlyphKick(age: 0.095, strength: 0.4, crossWink: choice), off: off))
+            #expect(try render(.sleepCross, kick: GlyphKick(age: 0.22, strength: 0.4, crossWink: choice), off: off)
+                == render(.sleepCross, off: off))
+        }
+    }
+
+    @Test @MainActor func pixelBlinkHoldsItsShape() throws {
         let kick = GlyphKick(age: 0.064, strength: 1)
-        #expect(try render(.sleepCross, kick: kick, kickIndex: 1, off: true) == render(.sleepCross, off: true))
         for mark in [Mark.dotEye, .twinPixels] {
             let closed = try render(mark, at: 0.5, kick: kick)
             #expect(try closed != render(mark, at: 0.5))

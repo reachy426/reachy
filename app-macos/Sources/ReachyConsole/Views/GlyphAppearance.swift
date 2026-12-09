@@ -3,14 +3,16 @@ import SwiftUI
 struct GlyphAppearance: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
-    @State private var reachyOff = false
+    @State private var editingOff: Bool?
     @State private var category = ConsolePreferences.Mark.Category.geometry
+
+    private var reachyOff: Bool { editingOff ?? !model.connected }
 
     var body: some View {
         @Bindable var model = model
         let profile = reachyOff ? $model.preferences.offGlyph : $model.preferences.onGlyph
         Card(title: locale.ui("舞台图形"), subtitle: locale.ui("舞台按机器人连接状态自动切换。")) {
-            Picker(locale.ui("编辑外观"), selection: $reachyOff) {
+            Picker(locale.ui("编辑外观"), selection: Binding(get: { reachyOff }, set: { editingOff = $0 })) {
                 Text(verbatim: "Reachy On").tag(false)
                 Text(verbatim: "Reachy Off").tag(true)
             }
@@ -72,6 +74,7 @@ struct GlyphAppearance: View {
         }
         .onChange(of: profile.mark.wrappedValue, initial: true) { _, mark in category = mark.category }
         .onChange(of: reachyOff) { _, _ in category = profile.mark.wrappedValue.category }
+        .onDisappear { editingOff = nil }
     }
 
     private var preview: some View {

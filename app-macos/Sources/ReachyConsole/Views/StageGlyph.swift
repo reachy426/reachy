@@ -24,8 +24,7 @@ struct StageGlyph: View {
             let energy = level
             let tone = pitch * energy
             let pi = Double.pi
-            let drive = GlyphDrive(time: time, energy: energy, tone: tone, accent: accent,
-                                   kick: reachyOff && preset == .sleepCross ? nil : kick, kickIndex: kickIndex)
+            let drive = GlyphDrive(time: time, energy: energy, tone: tone, accent: accent, kick: kick, kickIndex: kickIndex)
             let pen = GlyphBrush(context: context, center: center, radius: r, width: width, ink: ink, cool: cool)
             let point = pen.point
             let ellipse = pen.ellipse
