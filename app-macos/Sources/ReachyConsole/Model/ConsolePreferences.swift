@@ -40,6 +40,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var listenTint: UInt32 = 0x60CFFF
     var speakTint: UInt32 = 0xFFC263
     var stageHaloStyle: HaloStyle?
+    var stageHaloColorEffect: HaloColorEffect?
     var transcriptTint: UInt32 = 0x65B6BF
     var mark = Mark.fractured
     var markSpeed: Double?
@@ -52,6 +53,7 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var transcriptMotion: String?
     var glyphAccent: UInt32?
     var reachyOffColor: UInt32?
+    var reachyOffHaloTint: UInt32?
     var savedOffGlyph: GlyphProfile?
     var reachyOffHalo: Bool? // Legacy setting used only to choose the initial Off halo.
     var offLabelStyle: OffStageLabel?
@@ -94,14 +96,17 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
 
     var haloStyle: HaloStyle { get { stageHaloStyle ?? .fog } set { stageHaloStyle = newValue } }
     var offRGB: UInt32 { get { reachyOffColor ?? 0x9B9CA1 } set { reachyOffColor = newValue } }
+    var offHaloRGB: UInt32 { get { reachyOffHaloTint ?? offRGB } set { reachyOffHaloTint = newValue } }
     var offLabel: OffStageLabel { get { offLabelStyle ?? .notConnected } set { offLabelStyle = newValue } }
     var offLabelText: String { get { offLabelCustomText ?? "" } set { offLabelCustomText = String(newValue.prefix(80)) } }
 
     var onGlyph: GlyphProfile {
-        get { GlyphProfile(mark: mark, motion: motion, speed: speed, glitch: glitch, stripe: stripe, halo: haloStyle) }
+        get { GlyphProfile(mark: mark, motion: motion, speed: speed, glitch: glitch, stripe: stripe,
+                           halo: haloStyle, haloColorEffect: stageHaloColorEffect) }
         set {
             mark = newValue.mark; motion = newValue.motion; speed = newValue.speed
             glitch = newValue.glitch; stripe = newValue.stripe; haloStyle = newValue.halo
+            stageHaloColorEffect = newValue.haloColorEffect
         }
     }
 

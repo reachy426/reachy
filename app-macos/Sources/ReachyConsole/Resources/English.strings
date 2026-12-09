@@ -7,6 +7,12 @@
 "本机待机" = "Mac on standby";
 "Reachy 扬声器音量" = "Reachy speaker volume";
 "扬声器音量" = "Speaker volume";
+"Reachy Off 光晕颜色" = "Reachy Off Halo Color";
+"炫彩" = "Multicolor";
+"炫彩模式" = "Color Effect";
+"Kick 换色" = "Color on Kick";
+"流动渐变" = "Flowing Gradient";
+"播放时以专辑封面主色为主；无封面时使用所选颜色。" = "Uses the album cover’s main color while playing. Uses your chosen color when artwork is unavailable.";
 "摄像头" = "Camera";
 "摄像头设备" = "Camera source";
 "麦克风" = "Microphone";

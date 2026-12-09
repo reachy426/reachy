@@ -3,6 +3,7 @@ import SwiftUI
 struct GlyphAppearance: View {
     @Environment(AppModel.self) private var model
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editingOff: Bool?
     @State private var category = ConsolePreferences.Mark.Category.geometry
 
@@ -23,6 +24,7 @@ struct GlyphAppearance: View {
                 }
             }
             .pickerStyle(.menu)
+            HaloColorSettings(color: reachyOff ? $model.preferences.offHaloRGB : nil, effect: profile.haloEffect)
             if profile.halo.wrappedValue == .random {
                 Text(locale.ui("开始倾听或播报时换样式，预览为示例。"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -79,12 +81,23 @@ struct GlyphAppearance: View {
 
     private var preview: some View {
         ZStack {
-            VoiceHalo(phase: .speaking, level: 0.6, radius: 29, reachyOff: reachyOff)
-                .frame(width: 170, height: 170)
+            Group {
+                if !reduceMotion && model.preferences.glyph(reachyOff: reachyOff).haloEffect == .kick {
+                    TimelineView(.periodic(from: .now, by: 0.8)) { context in
+                        haloPreview(kick: Int(context.date.timeIntervalSinceReferenceDate / 0.8))
+                    }
+                } else {
+                    haloPreview(kick: nil)
+                }
+            }.frame(width: 170, height: 170)
             ReachyMark(phase: .speaking, level: 0.6, startupAt: nil, reachyOff: reachyOff)
         }
         .frame(height: 108)
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    private func haloPreview(kick: Int?) -> some View {
+        VoiceHalo(phase: .speaking, level: 0.6, radius: 29, reachyOff: reachyOff, musicPlaying: true, kickIndex: kick)
     }
 }

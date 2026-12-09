@@ -7,6 +7,9 @@ struct VoiceHalo: View {
     let radius: CGFloat
     var musicAccent: MusicStageBeat.Pulse? = nil
     var reachyOff = false
+    var musicPlaying = false
+    var kickIndex: Int? = nil
+    var cover: AlbumCover.Source? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageAppearance) private var appearance
     @State private var startedAt: Date?
@@ -14,29 +17,48 @@ struct VoiceHalo: View {
     @State private var motion: HaloMotion?
     @State private var lastWarm = false
     @State private var choice: HaloChoice?
+    @State private var artwork: (source: AlbumCover.Source, rgb: UInt32)?
 
     private var visible: Bool { phase == .listening || phase == .speaking }
     private var style: HaloStyle { appearance.glyph(reachyOff: reachyOff).halo }
-    private var moving: Bool { !reduceMotion && (visible || musicAccent != nil) }
+    private var effect: HaloColorEffect { appearance.glyph(reachyOff: reachyOff).haloEffect }
+    private var colorMode: HaloColorEffect { musicPlaying ? effect : .fixed }
+    private var coverRequest: AlbumCover.Source? { colorMode != .fixed ? cover : nil }
+    private var moving: Bool { !reduceMotion && (visible || musicAccent != nil || colorMode == .flow) }
 
     var body: some View {
         let intensity = reduceMotion ? 0.75 : 0.65 + level * 0.30
         let warm = visible ? phase == .speaking : (musicAccent != nil || lastWarm)
         let selected = choice.flatMap { $0.style == style || (style == .random && $0.style != .reachyOff) ? $0 : nil }
             ?? .preview(style, warm: warm)
-        let idle = style == .reachyOff ? 0.68 : 0
+        let idle = style == .reachyOff ? 0.68 : colorMode == .fixed ? 0 : 0.48
+        let base = reachyOff ? appearance.offHaloRGB : (warm ? appearance.speakTint : appearance.listenTint)
+        let dominant = coverRequest == artwork?.source ? artwork?.rgb ?? base : base
+        let palette = colorMode == .fixed ? nil : HaloPalette(rgb: dominant)
         StageFrames(interval: 1.0 / 60, paused: !moving) { date in
             let runTime = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
             let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime,
                                                   classic: selected.style == .classic)
             let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
-            HaloLight(frame: frame, radius: radius, warm: warm,
-                      tintRGB: reachyOff ? appearance.offRGB : (warm ? appearance.speakTint : appearance.listenTint),
-                      choice: selected)
+            let light = HaloLight(frame: frame, radius: radius, warm: warm, tintRGB: base,
+                                  tintColor: colorMode == .kick ? palette?.kickColor(reduceMotion ? nil : kickIndex) : nil, choice: selected)
+            Group {
+                if colorMode == .flow, let palette {
+                    palette.gradient(angle: reduceMotion ? 0 : (elapsed + runTime) * 24).mask { light }
+                } else {
+                    light
+                }
+            }
                 .scaleEffect(1 + 0.18 * pulse)
                 .opacity(max(visible ? intensity : idle, pulse))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
+        }
+        .task(id: coverRequest) {
+            guard let source = coverRequest else { artwork = nil; return }
+            if let rgb = await AlbumCover.color(for: source), !Task.isCancelled, coverRequest == source {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { artwork = (source, rgb) }
+            }
         }
         .onChange(of: phase, initial: true) { _, phase in
             guard visible else { return }
@@ -65,6 +87,7 @@ struct HaloLight: View {
     let radius: CGFloat
     let warm: Bool
     var tintRGB: UInt32? = nil
+    var tintColor: Color? = nil
     var choice = HaloChoice.preview(.fog)
 
     private static let textures = Dictionary(uniqueKeysWithValues: HaloStyle.fixed.flatMap(\.textures).compactMap { name in
@@ -73,7 +96,7 @@ struct HaloLight: View {
     })
 
     var body: some View {
-        let tint = Color(hex: tintRGB ?? (warm ? 0xFFC263 : 0x60CFFF))
+        let tint = tintColor ?? Color(hex: tintRGB ?? (warm ? 0xFFC263 : 0x60CFFF))
         if choice.style == .reachyOff {
             offArcs(tint)
         } else if choice.style == .classic, let classic = frame.classic, let mask = Self.textures["classic"] {

@@ -142,7 +142,8 @@ class SpotifyWebApi:
         if not item:
             return None
         artists = item.get("artists") or [{}]
-        show = item.get("show") or {}
+        show, album = item.get("show") or {}, item.get("album") or {}
+        images = album.get("images") or item.get("images") or []
         kind = str(item.get("type") or "track").lower()
         # Spotify 的广告在 /me/player 里通常 item 为空、is_playing 仍为 True
         device = payload.get("device") or {}
@@ -150,7 +151,8 @@ class SpotifyWebApi:
                 "track_id": item.get("id") or "",
                 "name": item.get("name") or show.get("name", "") or "",
                 "artist": artists[0].get("name") or show.get("publisher", "") or "",
-                "album": (item.get("album") or {}).get("name") or show.get("name", "") or "",
+                "album": album.get("name") or show.get("name", "") or "",
+                "artwork_url": images[min(1, len(images) - 1)].get("url", "") if images else "",
                 "artist_id": str(artists[0].get("id") or "").rsplit(":", 1)[-1],
                 "artists": tuple((str(a.get("id") or "").rsplit(":", 1)[-1],
                                   str(a.get("name") or ""))

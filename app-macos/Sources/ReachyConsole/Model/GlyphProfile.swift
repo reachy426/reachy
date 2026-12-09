@@ -7,6 +7,16 @@ nonisolated struct GlyphProfile: Codable, Equatable {
     var glitch = false
     var stripe = false
     var halo = HaloStyle.fog
+    var haloColorEffect: HaloColorEffect?
+
+    var haloEffect: HaloColorEffect {
+        get { haloColorEffect ?? .fixed }
+        set { haloColorEffect = newValue == .fixed ? nil : newValue }
+    }
+}
+
+nonisolated enum HaloColorEffect: String, Codable {
+    case fixed, kick, flow
 }
 
 nonisolated enum OffStageLabel: String, Codable, CaseIterable, Identifiable {

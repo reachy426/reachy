@@ -39,6 +39,7 @@ struct DialogueStageView: View {
     var body: some View {
         let profile = appearance.glyph(reachyOff: model.reachyOff)
         let beat = reduceMotion || model.demo.running ? MusicStageBeat() : model.musicBeat
+        let musicPlaying = !model.demo.running && (model.musicText.title != nil || beat.kickIndex != nil)
         let beatEnd = beat.end
         let pulsing = beatEnd.map { $0 != expiredBeat && $0 > .now } ?? false
         GeometryReader { proxy in
@@ -64,7 +65,8 @@ struct DialogueStageView: View {
                         .accessibilityHidden(true)
                 }
                 VoiceHalo(phase: state.phase, level: state.level, radius: radius,
-                          musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff)
+                          musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff, musicPlaying: musicPlaying,
+                          kickIndex: beat.kickIndex, cover: model.musicText.artwork?.available(offline: model.offline))
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
@@ -85,7 +87,7 @@ struct DialogueStageView: View {
         .environment(\.stageClock, clock)
         .background(StageFrameDriver(
             clock: clock,
-            active: !reduceMotion && (pulsing || showGlow || state.phase == .listening
+            active: !reduceMotion && (pulsing || (musicPlaying && profile.haloEffect == .flow) || showGlow || state.phase == .listening
                 || state.phase == .speaking || profile.glitch || profile.mark.hasIdleMotion
                 || (profile.mark.usesSharedPose && profile.motion != .voice) || (startupAt != nil && introActive)),
             fullScreen: fullScreen).frame(width: 0, height: 0))

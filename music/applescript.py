@@ -48,6 +48,12 @@ tell application "{player}"
 end tell
 """
 
+SPOTIFY_SCRIPT = SCRIPT.replace('  return state_text', '''  set artwork_text to ""
+  try
+    set artwork_text to (artwork url of current track) as text
+  end try
+  return state_text''').replace('& duration_text', '& duration_text & linefeed & "REACHY-ART|" & artwork_text')
+
 COG_SCRIPT = (SCRIPT.replace('application "{player}"', f'application id "{COG_BUNDLE}"')
               .replace("name of current track", "title of currentEntry")
               .replace("duration of current track", "length of currentEntry")
@@ -56,7 +62,8 @@ COG_SCRIPT = (SCRIPT.replace('application "{player}"', f'application id "{COG_BU
 
 def parse_applescript(output: str, player: str = "Music"):
     """Parse the metadata row and optional player timing suffix."""
-    text, _, timing = (output or "").partition("\nREACHY-TIME|")
+    payload, _, artwork = (output or "").partition("\nREACHY-ART|")
+    text, _, timing = payload.partition("\nREACHY-TIME|")
     text = text.strip()
     progress_ms = duration_ms = 0
     if timing:
@@ -90,7 +97,8 @@ def parse_applescript(output: str, player: str = "Music"):
 
     return Playback(name=name, artist=artist, album=album,
                     is_playing=state == "playing", volume=volume,
-                    progress_ms=progress_ms, duration_ms=duration_ms, sampled_at=time.monotonic())
+                    progress_ms=progress_ms, duration_ms=duration_ms, sampled_at=time.monotonic(),
+                    artwork_url=artwork.strip() if player == "Spotify" else "")
 
 
 POSITION_SCRIPT = """
@@ -134,7 +142,7 @@ class AppleScriptSource:
     def poll(self):
         paused = None
         for player in self.players:
-            script = COG_SCRIPT if player == "Cog" else SCRIPT.format(player=player)
+            script = COG_SCRIPT if player == "Cog" else (SPOTIFY_SCRIPT if player == "Spotify" else SCRIPT).format(player=player)
             try:
                 proc = subprocess.run(
                     ["osascript", "-e", script],

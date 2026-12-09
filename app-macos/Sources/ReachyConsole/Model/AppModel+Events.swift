@@ -81,7 +81,8 @@ extension AppModel {
         case "music_lyrics":
             if live {
                 musicText = MusicStageText(title: event.data["title"]?.string?.nonEmpty,
-                                           line: event.data["line"]?.string?.nonEmpty)
+                                           line: event.data["line"]?.string?.nonEmpty,
+                                           artwork: AlbumCover.Source(event.data["artwork"]))
             }
         case "lab":
             applyLab(event)

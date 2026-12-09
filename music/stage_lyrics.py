@@ -93,18 +93,21 @@ class StageLyrics:
         self._emit = emit
         self._track = None
         self._rows: tuple[tuple[int, str], ...] = ()
-        self._shown = ("", "")
+        self._shown: tuple[str, str, str | tuple[str, str, str]] = ("", "", "")
         self._pending: asyncio.Task | None = None
 
-    def _show(self, title: str, line: str) -> None:
-        if (title, line) != self._shown:
-            self._shown = (title, line)
-            self._emit("music_lyrics", title=title, line=line)
+    def _show(self, title: str, line: str, artwork: str | tuple[str, str, str]) -> None:
+        if (title, line, artwork) != self._shown:
+            self._shown = (title, line, artwork)
+            self._emit("music_lyrics", title=title, line=line, **({"artwork": artwork} if artwork else {}))
 
     def tick(self, playback, now: float, *, active: bool) -> None:
         playing = (active and playback is not None and playback.is_playing and playback.kind == "track"
                    and 0 < playback.sampled_at <= now and now - playback.sampled_at <= 12)
         title = playback.name if playing else ""
+        artwork: str | tuple[str, str, str] = playback.artwork_url if playing else ""
+        if playing and playback.device_type == "Music":
+            artwork = (playback.name, playback.artist, playback.album)
         track = None
         if playing and playback.duration_ms > 0 and os.getenv("REACHY_OFFLINE") != "1":
             track = (playback.name, playback.artist, playback.album, playback.duration_ms)
@@ -114,11 +117,11 @@ class StageLyrics:
             if track is not None:
                 self._pending = asyncio.create_task(self._load(track))
         if not self._rows or not track:
-            self._show(title, "")
+            self._show(title, "", artwork)
             return
         position = playback.progress_ms + (now - playback.sampled_at) * 1000
         idx = bisect_right(self._rows, position, key=lambda row: row[0]) - 1
-        self._show(title, self._rows[idx][1] if idx >= 0 and position < playback.duration_ms else "")
+        self._show(title, self._rows[idx][1] if idx >= 0 and position < playback.duration_ms else "", artwork)
 
     async def _load(self, track) -> None:
         try:

@@ -3,6 +3,7 @@ import Foundation
 nonisolated struct MusicStageText: Equatable {
     var title: String?
     var line: String?
+    var artwork: AlbumCover.Source? = nil
 }
 
 nonisolated struct MusicStageBeat {

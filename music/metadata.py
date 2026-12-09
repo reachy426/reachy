@@ -18,7 +18,6 @@ from music.local_metadata import LocalPlayerSource
 RETRY_BACKOFF = 15.0  # 网络/握手超时的短退避（失败即降级 AppleScript）
 _REFRESH = threading.Event()
 
-
 def request_refresh() -> None:
     """播放控制后立即唤醒 worker 刷新一次（跨线程安全）。"""
     _REFRESH.set()
@@ -42,6 +41,7 @@ class Playback:
     device_type: str = ""
     prior_bpm: float | None = None  # Deezer 静态 BPM 先验（仅曲目）
     sampled_at: float = 0.0      # monotonic time at which progress_ms was sampled
+    artwork_url: str = ""
 
 
 class SpotifySource:
@@ -79,7 +79,7 @@ class SpotifySource:
                         kind=raw.get("kind", "track"), volume=raw.get("volume"),
                         progress_ms=int(raw.get("progress_ms") or 0),
                         duration_ms=int(raw.get("duration_ms") or 0),
-                        device_type=raw.get("device_type", ""), sampled_at=sampled_at)
+                        device_type=raw.get("device_type", ""), sampled_at=sampled_at, artwork_url=raw.get("artwork_url", ""))
 
 
 class FailoverSource:

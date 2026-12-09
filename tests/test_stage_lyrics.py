@@ -44,6 +44,17 @@ class ProviderTests(TestCase):
 
 
 class PlaybackTests(IsolatedAsyncioTestCase):
+    async def test_artwork_uses_current_player_and_clears_on_stop(self):
+        events = []
+        stage = StageLyrics(lambda kind, **data: events.append(data))
+        url = "https://i.scdn.co/image/cover"
+        playback = parse_applescript(f"playing|Song|Artist|Al|50\nREACHY-ART|{url}", "Spotify")
+        assert playback is not None
+        stage.tick(playback, playback.sampled_at, active=True)
+        stage.tick(replace(playback, device_type="Music"), playback.sampled_at, active=True)
+        stage.tick(playback, playback.sampled_at, active=False)
+        self.assertEqual([event.get("artwork") for event in events], [url, ("Song", "Artist", "Al"), None])
+
     async def test_sync_seek_pause_and_offline(self):
         events = []
         stage = StageLyrics(lambda kind, **data: events.append((kind, data["title"], data["line"])))
