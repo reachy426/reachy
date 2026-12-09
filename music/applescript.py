@@ -1,4 +1,4 @@
-"""music/applescript.py — 本机 Spotify / Apple Music 元数据（零配置，osascript）。
+"""music/applescript.py — 本机 Spotify / Apple Music / Cog 元数据（osascript）。
 
 元数据字段逐个读取；曲名必需，其他字段失败不丢整首曲目。
 """
@@ -10,6 +10,7 @@ import time
 from dataclasses import replace
 
 PLAYERS = ("Spotify", "Music")
+COG_BUNDLE = "org.cogx.cog"
 
 SCRIPT = """
 if application "{player}" is not running then return ""
@@ -46,6 +47,11 @@ tell application "{player}"
     & linefeed & "REACHY-TIME|" & position_text & "|" & duration_text
 end tell
 """
+
+COG_SCRIPT = (SCRIPT.replace('application "{player}"', f'application id "{COG_BUNDLE}"')
+              .replace("name of current track", "title of currentEntry")
+              .replace("duration of current track", "length of currentEntry")
+              .replace("of current track", "of currentEntry"))
 
 
 def parse_applescript(output: str, player: str = "Music"):
@@ -121,15 +127,17 @@ def position(timeout: float = 1.5) -> float | None:
 
 
 class AppleScriptSource:
-    def __init__(self) -> None:
+    def __init__(self, players: tuple[str, ...] = PLAYERS) -> None:
+        self.players = players
         self._seen: set[str] = set()
 
     def poll(self):
         paused = None
-        for player in PLAYERS:
+        for player in self.players:
+            script = COG_SCRIPT if player == "Cog" else SCRIPT.format(player=player)
             try:
                 proc = subprocess.run(
-                    ["osascript", "-e", SCRIPT.format(player=player)],
+                    ["osascript", "-e", script],
                     capture_output=True, text=True, timeout=3.0, check=False,
                 )
             except (OSError, subprocess.SubprocessError) as exc:

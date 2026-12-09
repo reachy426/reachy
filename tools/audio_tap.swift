@@ -1,13 +1,15 @@
 // audio_tap.swift — macOS 14.2+ Process Tap：抓取指定进程音频，原生 float32 PCM 写 stdout。
 // 编译：swiftc -O tools/audio_tap.swift -o ~/.reachy-mini/bin/audio_tap
-// 用法：audio_tap [bundle.id ...]（默认 com.spotify.client 与 com.apple.Music）
-import AppKit
-import AVFoundation
-import AudioToolbox
+// 用法：audio_tap [bundle.id ...]（默认只抓下列播放器与网易云音频子进程）
 import CoreAudio
 import Foundation
 
-let defaultBundles = ["com.spotify.client", "com.apple.Music"]
+let defaultBundles = [
+    "com.spotify.client", "com.apple.Music", "org.cogx.cog", "com.foobar2000.mac",
+    "com.colliderli.iina", "com.netease.163music", "com.netease.163music.helper",
+    "com.netease.163music.helper.renderer", "com.netease.163music.helper.gpu",
+    "com.netease.163music.helper.plugin",
+]
 
 func log(_ message: String) {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -19,18 +21,27 @@ func propertyAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectProp
                                mElement: kAudioObjectPropertyElementMain)
 }
 
-func processObject(for bundleID: String) -> AudioObjectID? {
-    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-        return nil
+@available(macOS 14.2, *)
+func processObjects(for bundles: Set<String>) -> Set<AudioObjectID>? {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var address = propertyAddress(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return nil }
+    let stride = UInt32(MemoryLayout<AudioObjectID>.stride)
+    guard size >= stride else { return [] }
+    var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: Int(size / stride))
+    let result = objects.withUnsafeMutableBufferPointer {
+        AudioObjectGetPropertyData(system, &address, 0, nil, &size, $0.baseAddress!)
     }
-    var pid = app.processIdentifier
-    var address = propertyAddress(kAudioHardwarePropertyTranslatePIDToProcessObject)
-    var objectID = AudioObjectID(kAudioObjectUnknown)
-    var size = UInt32(MemoryLayout<AudioObjectID>.size)
-    let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                            UInt32(MemoryLayout<pid_t>.size), &pid, &size, &objectID)
-    guard status == noErr, objectID != AudioObjectID(kAudioObjectUnknown) else { return nil }
-    return objectID
+    guard result == noErr else { return nil }
+    address = propertyAddress(kAudioProcessPropertyBundleID)
+    return Set(objects.prefix(Int(size / stride)).filter { object in
+        var bundle: Unmanaged<CFString>?
+        var length = UInt32(MemoryLayout.size(ofValue: bundle))
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &length, &bundle) == noErr,
+              let bundle else { return false }
+        return bundles.contains(bundle.takeRetainedValue() as String)
+    })
 }
 
 @available(macOS 14.2, *)
@@ -39,16 +50,9 @@ final class TapEngine {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private var description: CATapDescription?
-    private var inputChannels = 2
-    private var inputBytesPerFrame = 8
 
-    func start(bundles: [String]) -> Bool {
-        let objects = bundles.compactMap { processObject(for: $0) }
-        guard !objects.isEmpty else {
-            log("[TAP] 找不到目标进程（\(bundles.joined(separator: ", "))）")
-            return false
-        }
-        let tapDescription = CATapDescription(stereoMixdownOfProcesses: objects)
+    func start(objects: Set<AudioObjectID>) -> Bool {
+        let tapDescription = CATapDescription(stereoMixdownOfProcesses: objects.sorted())
         tapDescription.name = "Reachy Audio Tap"
         tapDescription.uuid = UUID()
         tapDescription.isPrivate = true
@@ -72,10 +76,7 @@ final class TapEngine {
             return false
         }
         let channels = max(1, Int(format.mChannelsPerFrame))
-        let bytesPerFrame = max(4, Int(format.mBytesPerFrame))
         log("[TAP] format sr=\(Int(format.mSampleRate)) ch=\(channels)")
-        self.inputChannels = channels
-        self.inputBytesPerFrame = bytesPerFrame
 
         let aggregateUID = "reachy.tap.\(UUID().uuidString)"
         let aggregate: [String: Any] = [
@@ -117,7 +118,7 @@ final class TapEngine {
             log("[TAP] AudioDeviceStart 失败：\(status)")
             return false
         }
-        log("[TAP] 已启动抓音，等待有效 PCM：\(bundles.joined(separator: ", "))")
+        log("[TAP] 已启动抓音，等待有效 PCM（\(objects.count) 个目标音频进程）")
         return true
     }
 
@@ -139,28 +140,33 @@ final class TapEngine {
     }
 }
 
-let bundles = CommandLine.arguments.dropFirst().isEmpty
-    ? defaultBundles : Array(CommandLine.arguments.dropFirst())
+let requested = Array(CommandLine.arguments.dropFirst())
+let bundles = Set(requested.isEmpty ? defaultBundles : requested)
 
 if #available(macOS 14.2, *) {
-    let engine = TapEngine()
-    guard engine.start(bundles: bundles) else { exit(3) }
-    var terminating = false
-    let cleanup = {
-        if !terminating {
-            terminating = true
-            engine.stop()
-        }
-        exit(0)
+    guard let objects = processObjects(for: bundles), !objects.isEmpty else {
+        log("[TAP] 尚无目标音频进程")
+        exit(3)
     }
-    for sig in [SIGINT, SIGTERM] {
+    let engine = TapEngine()
+    guard engine.start(objects: objects) else { engine.stop(); exit(3) }
+    let signals = [SIGINT, SIGTERM].map { sig in
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        source.setEventHandler(handler: cleanup)
+        source.setEventHandler { engine.stop(); exit(0) }
         source.resume()
-        _ = source
+        return source
     }
-    RunLoop.main.run()
+    let watch = DispatchSource.makeTimerSource(queue: .main)
+    watch.schedule(deadline: .now() + 1, repeating: 1)
+    watch.setEventHandler {
+        guard let current = processObjects(for: bundles), current != objects else { return }
+        log("[TAP] 播放器音频进程变化，重新绑定")
+        engine.stop()
+        exit(3) // Python 重启 Tap，并重新读取 PCM 格式。
+    }
+    watch.resume()
+    withExtendedLifetime((signals, watch)) { RunLoop.main.run() }
 } else {
     log("[TAP] 需要 macOS 14.2 或更高版本")
     exit(2)
