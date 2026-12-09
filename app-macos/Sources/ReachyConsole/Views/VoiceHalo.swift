@@ -6,6 +6,7 @@ struct VoiceHalo: View {
     let level: Double
     let radius: CGFloat
     var musicAccent: MusicStageBeat.Pulse? = nil
+    var reachyOff = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageAppearance) private var appearance
     @State private var startedAt: Date?
@@ -15,30 +16,34 @@ struct VoiceHalo: View {
     @State private var choice: HaloChoice?
 
     private var visible: Bool { phase == .listening || phase == .speaking }
+    private var style: HaloStyle { appearance.glyph(reachyOff: reachyOff).halo }
     private var moving: Bool { !reduceMotion && (visible || musicAccent != nil) }
 
     var body: some View {
         let intensity = reduceMotion ? 0.75 : 0.65 + level * 0.30
         let warm = visible ? phase == .speaking : (musicAccent != nil || lastWarm)
-        let selected = choice ?? .preview(appearance.haloStyle, warm: warm)
+        let selected = choice.flatMap { $0.style == style || (style == .random && $0.style != .reachyOff) ? $0 : nil }
+            ?? .preview(style, warm: warm)
+        let idle = style == .reachyOff ? 0.68 : 0
         StageFrames(interval: 1.0 / 60, paused: !moving) { date in
             let runTime = startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
             let frame = (motion ?? .preview).frame(at: reduceMotion ? 0 : elapsed + runTime,
                                                   classic: selected.style == .classic)
             let pulse = reduceMotion ? 0 : musicAccent?.energy(at: date) ?? 0
             HaloLight(frame: frame, radius: radius, warm: warm,
-                      tintRGB: warm ? appearance.speakTint : appearance.listenTint, choice: selected)
+                      tintRGB: reachyOff ? appearance.offRGB : (warm ? appearance.speakTint : appearance.listenTint),
+                      choice: selected)
                 .scaleEffect(1 + 0.18 * pulse)
-                .opacity(max(visible ? intensity : 0, pulse))
+                .opacity(max(visible ? intensity : idle, pulse))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: visible)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: intensity)
         }
         .onChange(of: phase, initial: true) { _, phase in
             guard visible else { return }
             lastWarm = phase == .speaking
-            choice = .next(for: appearance.haloStyle, after: choice)
+            choice = .next(for: style, after: choice)
         }
-        .onChange(of: appearance.haloStyle) { _, style in
+        .onChange(of: style) { _, style in
             choice = visible ? .next(for: style, after: choice) : nil
         }
         .onChange(of: moving, initial: true) { _, moving in
@@ -69,7 +74,9 @@ struct HaloLight: View {
 
     var body: some View {
         let tint = Color(hex: tintRGB ?? (warm ? 0xFFC263 : 0x60CFFF))
-        if choice.style == .classic, let classic = frame.classic, let mask = Self.textures["classic"] {
+        if choice.style == .reachyOff {
+            offArcs(tint)
+        } else if choice.style == .classic, let classic = frame.classic, let mask = Self.textures["classic"] {
             let shade = tint.mix(with: classic.tint >= 0 ? .white : .black, by: abs(classic.tint) * 0.14)
             ZStack {
                 cloud(mask, extent: classic.extent, tint: shade).opacity(0.43 * classic.brightness)
@@ -88,6 +95,21 @@ struct HaloLight: View {
                 .rotationEffect(.degrees(frame.tilt * drift))
                 .offset(x: radius * frame.x * drift, y: radius * frame.y * drift)
                 .opacity(frame.brightness)
+        }
+    }
+
+    private func offArcs(_ tint: Color) -> some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            for (start, end) in [(20.0, 150.0), (200.0, 330.0)] {
+                var arc = Path()
+                arc.addArc(center: center, radius: radius * 1.48, startAngle: .degrees(start),
+                           endAngle: .degrees(end), clockwise: false)
+                context.stroke(arc, with: .color(tint.opacity(0.10)),
+                               style: StrokeStyle(lineWidth: radius * 0.15, lineCap: .round))
+                context.stroke(arc, with: .color(tint.opacity(0.82)),
+                               style: StrokeStyle(lineWidth: max(1.4, radius * 0.034), lineCap: .round))
+            }
         }
     }
 

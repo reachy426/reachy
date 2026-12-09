@@ -45,6 +45,10 @@ extension AppModel {
         case "stage":
             if let value = event.data["stage"]?.string {
                 stage = value
+                if event.replay != true {
+                    if value == "connected" { connected = true }
+                    if ["hardware_error", "closed"].contains(value) { connected = false }
+                }
                 if ["session_start", "session_stopped", "homed", "closed", "error"].contains(value) {
                     musicBeat = .init()
                     musicText = .init()

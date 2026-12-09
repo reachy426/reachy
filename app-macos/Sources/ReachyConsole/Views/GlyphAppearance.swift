@@ -1,0 +1,87 @@
+import SwiftUI
+
+struct GlyphAppearance: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.locale) private var locale
+    @State private var reachyOff = false
+    @State private var category = ConsolePreferences.Mark.Category.geometry
+
+    var body: some View {
+        @Bindable var model = model
+        let profile = reachyOff ? $model.preferences.offGlyph : $model.preferences.onGlyph
+        Card(title: locale.ui("舞台图形"), subtitle: locale.ui("舞台按机器人连接状态自动切换。")) {
+            Picker(locale.ui("编辑外观"), selection: $reachyOff) {
+                Text(verbatim: "Reachy On").tag(false)
+                Text(verbatim: "Reachy Off").tag(true)
+            }
+            .pickerStyle(.segmented)
+            Picker(locale.ui("光晕样式"), selection: profile.halo) {
+                ForEach(reachyOff ? HaloStyle.allCases : HaloStyle.normal) { style in
+                    Text(locale.ui(style.title)).tag(style)
+                }
+            }
+            .pickerStyle(.menu)
+            if profile.halo.wrappedValue == .random {
+                Text(locale.ui("开始倾听或播报时换样式，预览为示例。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if profile.mark.wrappedValue.usesSharedPose {
+                Picker(locale.ui("变化逻辑"), selection: profile.motion) {
+                    Text(locale.ui("随声音")).tag(ConsolePreferences.MarkMotion.voice)
+                    Text(locale.ui("自由呼吸")).tag(ConsolePreferences.MarkMotion.breathe)
+                    Text(locale.ui("随机形变")).tag(ConsolePreferences.MarkMotion.drift)
+                }
+                .pickerStyle(.segmented)
+            } else {
+                LabeledContent(locale.ui("变化逻辑"), value: locale.ui("图形专属"))
+            }
+            HStack(spacing: 12) {
+                Slider(value: profile.speed.quantized(in: 0.25...2.5, step: 0.05), in: 0.25...2.5) {
+                    Text(locale.ui("动画速度"))
+                }
+                Text(profile.speed.wrappedValue.formatted(.number.precision(.fractionLength(2)).locale(locale)) + "×")
+                    .monospacedDigit()
+            }
+            Toggle(locale.ui("Glitch 撕裂效果"), isOn: profile.glitch).toggleStyle(.switch)
+            Toggle(locale.ui("Stripe 图形条纹"), isOn: profile.stripe).toggleStyle(.switch)
+            preview
+            Picker(locale.ui("图形分类"), selection: $category) {
+                ForEach(ConsolePreferences.Mark.Category.allCases) { group in
+                    Text(locale.ui(group.title)).tag(group)
+                }
+            }
+            .pickerStyle(.menu)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
+                ForEach(category.marks) { preset in
+                    let selected = profile.mark.wrappedValue == preset
+                    Button { profile.mark.wrappedValue = preset } label: {
+                        VStack(spacing: 8) {
+                            StageGlyph(preset: preset, radius: 20, reachyOff: reachyOff)
+                                .frame(width: 48, height: 48).accessibilityHidden(true)
+                            Text(locale.ui(preset.title)).font(.caption)
+                                .lineLimit(2).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 78)
+                        .contentShape(RoundedRectangle(cornerRadius: 18))
+                        .selectionBubble(selected)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .onChange(of: profile.mark.wrappedValue, initial: true) { _, mark in category = mark.category }
+        .onChange(of: reachyOff) { _, _ in category = profile.mark.wrappedValue.category }
+    }
+
+    private var preview: some View {
+        ZStack {
+            VoiceHalo(phase: .speaking, level: 0.6, radius: 29, reachyOff: reachyOff)
+                .frame(width: 170, height: 170)
+            ReachyMark(phase: .speaking, level: 0.6, startupAt: nil, reachyOff: reachyOff)
+        }
+        .frame(height: 108)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}

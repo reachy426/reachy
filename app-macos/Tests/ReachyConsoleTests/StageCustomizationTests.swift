@@ -106,7 +106,7 @@ struct StageCustomizationTests {
 
     @Test @MainActor func saveDesignContactSheetWhenRequested() throws {
         guard let directory = ProcessInfo.processInfo.environment["REACHY_SNAPSHOTS"] else { return }
-        let marks = Array(ConsolePreferences.Mark.allCases.suffix(11))
+        let marks = ConsolePreferences.Mark.Category.space.marks
         let sheet = LazyVGrid(columns: Array(repeating: GridItem(.fixed(140), spacing: 12), count: 4), spacing: 18) {
             ForEach(marks) { mark in
                 VStack(spacing: 6) {

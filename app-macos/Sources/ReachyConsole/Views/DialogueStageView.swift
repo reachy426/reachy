@@ -16,6 +16,9 @@ struct DialogueStageView: View {
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
     private var musicTextVisible: Bool { !model.demo.running && state.phase == .ready && heard == nil }
+    private var offLabel: String? {
+        model.reachyOff ? appearance.offLabel.text(custom: appearance.offLabelText) : nil
+    }
     private var status: String {
         if model.demo.running { return locale.message("本机演示 · \(locale.ui(state.phase.label))") }
         if model.launchWithoutRobot || model.state?.fake == true { return locale.ui("演示待机") }
@@ -26,6 +29,7 @@ struct DialogueStageView: View {
     }
 
     var body: some View {
+        let profile = appearance.glyph(reachyOff: model.reachyOff)
         let beat = reduceMotion || model.demo.running ? MusicStageBeat() : model.musicBeat
         let beatEnd = beat.end
         let pulsing = beatEnd.map { $0 != expiredBeat && $0 > .now } ?? false
@@ -44,13 +48,20 @@ struct DialogueStageView: View {
                 .position(x: center.x, y: proxy.size.height * 0.83)
                 .animation(transitionTiming, value: showGlow)
                 .id(state.presentationID)
+                if let offLabel {
+                    Text(verbatim: offLabel)
+                        .font(.caption.weight(.medium)).foregroundStyle(ConsolePalette.reachyOffLabel)
+                        .lineLimit(1).frame(maxWidth: proxy.size.width * 0.7)
+                        .position(x: center.x, y: proxy.size.height * 0.12)
+                        .accessibilityHidden(true)
+                }
                 VoiceHalo(phase: state.phase, level: state.level, radius: radius,
-                          musicAccent: pulsing ? beat.accent : nil)
+                          musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff)
                     .frame(width: radius * 5.8, height: radius * 5.8)
                     .position(center)
                 ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
                            pitch: state.pitch, accent: state.accent, cadence: state.cadence,
-                           kick: pulsing ? beat.kick : nil)
+                           kick: pulsing ? beat.kick : nil, reachyOff: model.reachyOff)
                     .frame(width: markSize.width, height: markSize.height)
                     .position(center)
                 if musicTextVisible, appearance.musicTitle.visible, let title = model.musicText.title {
@@ -67,8 +78,8 @@ struct DialogueStageView: View {
         .background(StageFrameDriver(
             clock: clock,
             active: !reduceMotion && (pulsing || showGlow || state.phase == .listening
-                || state.phase == .speaking || model.preferences.glitch
-                || model.preferences.motion != .voice || (startupAt != nil && introActive)),
+                || state.phase == .speaking || profile.glitch || profile.mark.hasIdleMotion
+                || (profile.mark.usesSharedPose && profile.motion != .voice) || (startupAt != nil && introActive)),
             fullScreen: fullScreen).frame(width: 0, height: 0))
         .task(id: beatEnd) {
             guard let beatEnd else { return }
@@ -83,7 +94,8 @@ struct DialogueStageView: View {
             introActive = false
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(locale.message("对话舞台 · \(status)"))
+        .accessibilityLabel(locale.message("对话舞台 · \(status)")
+                            + (offLabel.map { " · " + $0 } ?? ""))
         .task(id: state.heardUntil) {
             transcriptTime = .now
             if let expiry = state.heardUntil {

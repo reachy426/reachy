@@ -8,6 +8,7 @@ enum ConsoleAssets {
 enum ConsolePalette {
     static let smoke = Color(hex: 0x15161A)
     static let ink = Color(hex: 0xF7F4EE)
+    static let reachyOffLabel = Color(hex: 0x999AA0)
     static let muted = Color(hex: 0xD6CFC1)
     static let accent = Color(hex: 0xEAC988)
 }

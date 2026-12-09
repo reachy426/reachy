@@ -63,8 +63,8 @@ struct DialogueRenderTests {
         }
     }
 
-    @Test(arguments: ConsolePreferences.Mark.allCases) @MainActor
-    func everyGlyphReactsToPitchAndLoudness(preset: ConsolePreferences.Mark) throws {
+    @Test(arguments: ConsolePreferences.Mark.allCases.filter(\.usesSharedPose)) @MainActor
+    func originalGlyphsKeepTheirPitchAndLoudnessResponse(preset: ConsolePreferences.Mark) throws {
         func render(_ level: Double, _ pitch: Double) throws -> Data {
             let view = StageGlyph(preset: preset, radius: 53, level: level, time: 0.4,
                                   pitch: pitch, accent: level * 0.7)

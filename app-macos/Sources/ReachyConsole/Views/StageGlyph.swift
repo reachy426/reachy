@@ -8,18 +8,21 @@ struct StageGlyph: View {
     var time: TimeInterval = 0
     var pitch: Double = 0
     var accent: Double = 0
+    var reachyOff = false
+    var arrival: Double? = nil
 
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let r = radius
-            let ink = ConsolePalette.ink
-            let cool = Color(hex: appearance.accentRGB)
-            let custom = appearance.glyphAccent == nil ? nil : cool
+            let r = radius * (preset.isCompactEye ? 0.67 : 1)
+            let ink = reachyOff ? Color(hex: appearance.offRGB) : ConsolePalette.ink
+            let cool = reachyOff ? ink.mix(with: .white, by: 0.18) : Color(hex: appearance.accentRGB)
+            let custom = reachyOff || appearance.glyphAccent != nil ? cool : nil
             let width = max(1.25, r * (0.026 + 0.018 * accent))
             let energy = level
             let tone = pitch * energy
             let pi = Double.pi
+            let drive = GlyphDrive(time: time, energy: energy, tone: tone, accent: accent)
             let pen = GlyphBrush(context: context, center: center, radius: r, width: width, ink: ink, cool: cool)
             let point = pen.point
             let ellipse = pen.ellipse
@@ -119,6 +122,21 @@ struct StageGlyph: View {
                         return point(x * (0.78 + 0.13 * cos(k / 2)), y + x * tone * 0.32)
                     }, i == 0 ? ink : cool.opacity(0.56 - abs(k) * 0.07), i == 0 ? 1 : 0.7)
                 }
+            case .almondEye, .catEye, .irisEye, .scanEye, .radarEye, .dotEye,
+                 .crescentEye, .facetEye, .lensEye, .eyePinhole:
+                EyeGlyphs(pen: pen, drive: drive).draw(preset)
+            case .twinEyes, .twinCapsules, .twinHollows, .twinCrescents, .twinPixels,
+                 .twinAsymmetry, .sleepCross, .twinEclipse, .twinReeds:
+                TwinGlyphs(pen: pen, drive: drive).draw(preset, arrival: arrival)
+            case .mitosis, .mycelium, .jellyVeil, .pollen, .diatom, .shedSkin,
+                 .coilingFern, .dropletWalk, .murmuration, .tidePool:
+                LivingGlyphs(pen: pen, drive: drive).draw(preset)
+            case .afterimage, .filmSplice, .stencil, .deadChannel, .ditherMoon, .foldedPrint,
+                 .semaphore, .frameSkip, .inkStamp, .pinholeFilm:
+                RasterGlyphs(pen: pen, drive: drive).draw(preset)
+            case .counterweight, .domino, .flywheel, .escapement, .hangingYoke, .ratchetLatch,
+                 .marbleTrack, .foldLever, .dropPress, .overstack:
+                KineticGlyphs(pen: pen, drive: drive).draw(preset)
             case .spectrum, .telegraph, .needle, .shutter, .helix, .arcTree, .magnetic, .shuttle, .bellows, .parallax:
                 InstrumentGlyphs(pen: pen, energy: energy, tone: tone, accent: accent, time: time,
                                  customizedAccent: custom != nil).draw(preset)

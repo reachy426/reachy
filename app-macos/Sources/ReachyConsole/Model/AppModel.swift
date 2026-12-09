@@ -34,6 +34,7 @@ final class AppModel {
     var tapStatus: AudioTapStatus?
     var lastPatch: SettingsPatchResult?
     var connected = false
+    var reachyOff: Bool { !connected && !launchWithoutRobot && !demo.running && state?.fake != true }
     var dialogue = DialogueStageState()
     var conversationLatency = ConversationLatency()
     var stageSpeechSuppressed = false

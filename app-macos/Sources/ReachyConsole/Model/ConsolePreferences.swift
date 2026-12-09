@@ -20,9 +20,14 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     }
 
     enum Mark: String, Codable, CaseIterable, Identifiable {
-        case fractured, circle, echo, wave, dots, ribbon, ink, orbit, prism, lattice
+        case dots, twinCapsules, twinHollows, twinCrescents, twinPixels, twinAsymmetry, sleepCross, twinEyes, twinEclipse, twinReeds
+        case almondEye, catEye, irisEye, scanEye, radarEye, dotEye, crescentEye, facetEye, lensEye, eyePinhole
+        case fractured, circle, echo, wave, ribbon, ink, orbit, prism, lattice
         case spectrum, telegraph, needle, shutter, helix, arcTree, magnetic, shuttle, bellows, parallax
         case starGate, terrain, docking, uplink, transfer, tomogram, synapse, lunarRelay, registry, pixelFocus, celCockpit
+        case mitosis, mycelium, jellyVeil, pollen, diatom, shedSkin, coilingFern, dropletWalk, murmuration, tidePool
+        case afterimage, filmSplice, stencil, deadChannel, ditherMoon, foldedPrint, semaphore, frameSkip, inkStamp, pinholeFilm
+        case counterweight, domino, flywheel, escapement, hangingYoke, ratchetLatch, marbleTrack, foldLever, dropPress, overstack
         var id: Self { self }
     }
 
@@ -46,6 +51,11 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     var stageAutoHide: Bool?
     var transcriptMotion: String?
     var glyphAccent: UInt32?
+    var reachyOffColor: UInt32?
+    var savedOffGlyph: GlyphProfile?
+    var reachyOffHalo: Bool? // Legacy setting used only to choose the initial Off halo.
+    var offLabelStyle: OffStageLabel?
+    var offLabelCustomText: String?
     var transcriptHanTypeface: HanTypeface? // Legacy preset keys.
     var transcriptLatinTypeface: LatinTypeface?
     var transcriptFonts: DialogueFonts?
@@ -83,6 +93,24 @@ nonisolated struct ConsolePreferences: Codable, Equatable {
     }
 
     var haloStyle: HaloStyle { get { stageHaloStyle ?? .fog } set { stageHaloStyle = newValue } }
+    var offRGB: UInt32 { get { reachyOffColor ?? 0x9B9CA1 } set { reachyOffColor = newValue } }
+    var offLabel: OffStageLabel { get { offLabelStyle ?? .notConnected } set { offLabelStyle = newValue } }
+    var offLabelText: String { get { offLabelCustomText ?? "" } set { offLabelCustomText = String(newValue.prefix(80)) } }
+
+    var onGlyph: GlyphProfile {
+        get { GlyphProfile(mark: mark, motion: motion, speed: speed, glitch: glitch, stripe: stripe, halo: haloStyle) }
+        set {
+            mark = newValue.mark; motion = newValue.motion; speed = newValue.speed
+            glitch = newValue.glitch; stripe = newValue.stripe; haloStyle = newValue.halo
+        }
+    }
+
+    var offGlyph: GlyphProfile {
+        get { savedOffGlyph ?? GlyphProfile(halo: reachyOffHalo == false ? haloStyle : .reachyOff) }
+        set { savedOffGlyph = newValue }
+    }
+
+    func glyph(reachyOff: Bool) -> GlyphProfile { reachyOff ? offGlyph : onGlyph }
     var windowBlur: Double {
         get { GlassOptics.percent(windowBlurAmount ?? transparency) }
         set { windowBlurAmount = GlassOptics.percent(newValue) }

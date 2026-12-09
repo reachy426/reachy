@@ -73,7 +73,8 @@ struct PreferencesTests {
             let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             captures.insert(data)
         }
-        #expect(captures.count == 31)
+        #expect(ConsolePreferences.Mark.allCases.count == 80)
+        #expect(captures.count == ConsolePreferences.Mark.allCases.count)
     }
 
     @Test @MainActor func continuousSliderBindingSnapsAndKeepsEndpoints() {

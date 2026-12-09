@@ -8,16 +8,20 @@ struct ReachyMark: View {
     var accent: Double = 0
     var cadence: Double = 0
     var kick: MusicStageBeat.Pulse? = nil
+    var reachyOff = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageFullScreen) private var fullScreen
     @Environment(\.stageAppearance) private var appearance
     @State private var introFinished = false
     @State private var clock = MarkClock()
     @State private var seed: UInt64 = 0
+    @State private var crossStarted: Date?
+
+    private var profile: GlyphProfile { appearance.glyph(reachyOff: reachyOff) }
 
     var body: some View {
         let voiced = phase == .listening || phase == .speaking
-        let rate = appearance.speed * (1 + (voiced ? 1.15 * cadence : 0))
+        let rate = profile.speed * (1 + (voiced ? 1.15 * cadence : 0))
         Group {
             if let startupAt, !reduceMotion, !introFinished,
                Date.now.timeIntervalSince(startupAt) < StartupRibbon.duration {
@@ -33,11 +37,18 @@ struct ReachyMark: View {
             } else {
                 GeometryReader { proxy in
                     let radius = StartupRibbon.radius(in: proxy.size)
-                    let animate = !reduceMotion && (appearance.motion != .voice || appearance.glitch || level > 0 || kick != nil)
-                    StageFrames(interval: 1.0 / 60, paused: !animate) { date in
-                        let pulse = reduceMotion ? 0 : kick?.energy(at: date) ?? 0
-                        animatedGlyph(radius: radius, time: clock.time(at: date))
-                            .scaleEffect(1 + 0.16 * pulse)
+                    let animate = !reduceMotion && (profile.mark.hasIdleMotion || profile.motion != .voice
+                        || profile.glitch || level > 0 || kick != nil)
+                    Group {
+                        if profile.mark == .sleepCross {
+                            crossGlyph(radius: radius)
+                        } else {
+                            StageFrames(interval: 1.0 / 60, paused: !animate) { date in
+                                let pulse = reduceMotion ? 0 : kick?.energy(at: date) ?? 0
+                                animatedGlyph(radius: radius, time: clock.time(at: date), pulse: pulse)
+                                    .scaleEffect(profile.mark.usesSharedPose ? 1 + 0.16 * pulse : 1)
+                            }
+                        }
                     }
                     .frame(width: 2.54 * radius, height: 2.54 * radius)
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -58,22 +69,42 @@ struct ReachyMark: View {
         .accessibilityHidden(true)
     }
 
-    private func animatedGlyph(radius: CGFloat, time: Double) -> some View {
-        let voiced = phase == .listening || phase == .speaking
+    private func crossGlyph(radius: CGFloat) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: crossStarted == nil || reduceMotion)) { tick in
+            let time = crossStarted.map { max(0, tick.date.timeIntervalSince($0)) * profile.speed }
+            animatedGlyph(radius: radius, time: time ?? 0, arrival: reduceMotion ? nil : time)
+        }
+        .task(id: reduceMotion ? nil : reachyOff) {
+            guard !reduceMotion else { crossStarted = nil; return }
+            crossStarted = .now
+            do { try await Task.sleep(for: .seconds(TwinGlyphs.goodbyeDuration / max(0.25, profile.speed))) }
+            catch { return }
+            crossStarted = nil
+        }
+    }
+
+    @ViewBuilder private func animatedGlyph(radius: CGFloat, time: Double, pulse: Double = 0, arrival: Double? = nil) -> some View {
+        let voiced = profile.mark != .sleepCross && (phase == .listening || phase == .speaking)
         let energy = voiced && !reduceMotion ? sqrt(max(0, min(1, level))) : 0
         let tone = voiced && !reduceMotion ? pitch : 0
         let attack = voiced && !reduceMotion ? accent : 0
         let clock = reduceMotion ? 0 : time
-        let motion = MarkPose(mode: reduceMotion ? .voice : appearance.motion,
-                              phase: reduceMotion ? .ready : phase, level: energy, time: clock,
-                              pitch: tone, accent: attack, seed: seed)
-        let body = StageGlyph(preset: appearance.mark, radius: radius, level: energy,
-                              time: clock, pitch: tone, accent: attack)
-        return body.modifier(StageEffects(radius: radius, time: clock, signal: attack,
-                                         glitch: appearance.glitch, stripe: appearance.stripe, reduced: reduceMotion))
-        .scaleEffect(x: motion.xScale, y: motion.yScale)
-        .rotationEffect(.degrees(motion.degrees))
-        .offset(x: radius * motion.x, y: radius * motion.y)
+        let legacy = profile.mark.usesSharedPose
+        let signal = legacy ? attack : max(attack, pulse * 0.62)
+        let body = StageGlyph(preset: profile.mark, radius: radius, level: legacy ? energy : max(energy, pulse * 0.54),
+                              time: clock, pitch: tone, accent: signal, reachyOff: reachyOff, arrival: arrival)
+            .modifier(StageEffects(radius: radius, time: clock, signal: signal,
+                                   glitch: profile.glitch, stripe: profile.stripe, reduced: reduceMotion))
+        if legacy {
+            let motion = MarkPose(mode: reduceMotion ? .voice : profile.motion,
+                                  phase: reduceMotion ? .ready : phase, level: energy, time: clock,
+                                  pitch: tone, accent: attack, seed: seed)
+            body.scaleEffect(x: motion.xScale, y: motion.yScale)
+                .rotationEffect(.degrees(motion.degrees))
+                .offset(x: radius * motion.x, y: radius * motion.y)
+        } else {
+            body
+        }
     }
 }
 
