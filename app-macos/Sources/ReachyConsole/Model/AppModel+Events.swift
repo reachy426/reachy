@@ -87,7 +87,10 @@ extension AppModel {
             applyLab(event)
         case "tts":
             guard live, event.data["event"]?.string == "fallback" else { break }
-            session.ttsEngine = event.data["engine"]?.string
+            if updatesState {
+                stateEventSeq = event.seq
+                session.ttsEngine = event.data["engine"]?.string
+            }
             if let message = event.data["message"]?.string { errorText = message }
             Task { await loadCatalogs() }
         case "error":

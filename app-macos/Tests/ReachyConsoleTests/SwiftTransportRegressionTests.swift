@@ -48,6 +48,23 @@ struct SwiftTransportRegressionTests {
         #expect(model.audioWaiting)
     }
 
+    @Test func `a slow poll cannot undo the new local voice fallback`() throws {
+        let model = AppModel()
+        var cloud = try snapshot(id: "current", sequence: 20, stage: "session_ready")
+        var session = SessionSnapshot.idle
+        session.active = true
+        session.ttsEngine = "s3-pro-free"
+        cloud.session = session
+        #expect(model.applySnapshot(cloud, request: model.nextSnapshotRequest()))
+        let inFlightPoll = model.nextSnapshotRequest()
+
+        model.apply(event(21, "tts", ["event": .string("fallback"), "engine": .string("local"),
+                                     "message": .string("Switched to local voice")]))
+        #expect(!model.applySnapshot(cloud, request: inFlightPoll))
+        #expect(model.session.ttsEngine == "local")
+        #expect(model.errorText == "Switched to local voice")
+    }
+
     @Test func `an expired cursor recovers retained logs without reviving expired state`() throws {
         let model = AppModel()
         let initial = try snapshot(id: "current", sequence: 2, stage: "connected")
