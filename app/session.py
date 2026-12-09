@@ -13,6 +13,7 @@ from app.session_control import SessionControl
 from app.session_io import close_chat, close_session, halt, open_io, reset_io
 from app.session_voice import start_voice
 from brain.chat_api import make_chat
+from brain.music import music
 from brain.runtime import ReachyFSM, State
 from brain.stt import STT
 from brain.tts import make_tts, preflight_tts
@@ -33,7 +34,7 @@ class RobotSession(SessionControl):
         self._factory.update(factories or {})
         self.mode: str | None = None
         self.voice_backend = "local"
-        self.muted = False
+        self.voice_ready = self.muted = False
         self.fsm: ReachyFSM | None = None
         self.duplex: DuplexAudio | None = None
         self.tts = self.llm = self.stt = None
@@ -74,6 +75,8 @@ class RobotSession(SessionControl):
         if mode != "voice":
             return
         if live_enabled():
+            if music.enabled:
+                raise LiveConfigurationError("请先退出音乐模式，再启动千问 Live")
             if not enabled(MIC_ENABLED):
                 raise LiveConfigurationError("麦克风已关闭，无法启动千问 Live")
             if not self._factory.get("allow_live", True):
@@ -116,6 +119,7 @@ class RobotSession(SessionControl):
         self._stop = stop_event if stop_event is not None else asyncio.Event()
         self.mode = mode
         self.voice_backend = "qwen_live" if use_live else "local"
+        self.voice_ready, self.last_error = False, ""
         if self.fsm is None:
             if duplex is None and not (mode == "music" and self._factory.get("no_duplex", False)):
                 duplex = self._factory["duplex"](gain=1.0 if use_live else 2.0)
@@ -139,16 +143,14 @@ class RobotSession(SessionControl):
             attach(fsm, self.pet)
             vad = self._factory["vad"](energy_threshold=max(0.02, LOUD_RMS * 0.6))
             self._tasks.append(asyncio.create_task(run_walle(fsm, duplex, self._stop, self.vision, self.pet, vad=vad)))
-        elif mode != "voice" and duplex is not None:
-            self._tasks.append(asyncio.create_task(self._read_music(fsm, duplex)))
         self._tasks.append(asyncio.create_task(fsm.motion_loop(self._stop, self.vision)))
         if use_live:
             from app.session_live import start_live
 
             await start_live(self, fsm, duplex)
-        elif mode == "voice":
+        elif mode == "voice" or (mode == "music" and duplex is not None):
             await start_voice(self, fsm, duplex, vad_listen=vad_listen, vad_speak=vad_speak,
-                              stt=stt, tts=tts, llm=llm)
+                              stt=stt, tts=tts, llm=llm, partial=mode == "music")
         if config.drum_debug_ui and self._factory.get("media_metadata", True):
             from motion.drum_debug_server import serve
 
@@ -182,7 +184,7 @@ class RobotSession(SessionControl):
 
     async def discard_chat(self) -> None:
         async with self._lifecycle:
-            if self.mode == "voice" and self.voice_backend == "local":
+            if self.mode in ("voice", "music") and self.voice_backend == "local":
                 await finish(halt(self))
             await finish(close_chat(self))
 

@@ -18,7 +18,8 @@ extension AppModel {
         let testRepo = BridgeProcess.testRepo
         let fake = demoMode || testRepo != nil
         let config = BridgeProcess.Config(python: pythonPath, repo: testRepo ?? repoPath,
-                                          serial: serial, demo: fake, secrets: fake ? [:] : Keychain.all())
+                                          serial: serial, demo: fake, secrets: fake ? [:] : Keychain.all(),
+                                          interactionStartup: interactionStartup)
         let launch = Task { [weak self] in
             guard let self, self.generation == generation, !Task.isCancelled else { return }
             defer {

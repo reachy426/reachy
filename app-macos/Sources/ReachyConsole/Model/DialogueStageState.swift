@@ -41,11 +41,14 @@ nonisolated struct DialogueStageState: Equatable, Sendable {
             phase = .listening
         case "recognizing": phase = .recognizing
         case "thinking": phase = .thinking
-        case "caption":
-            guard let text, !text.isEmpty else { return }
+        case "speaking", "caption":
+            let reply = text.flatMap { $0.isEmpty ? nil : $0 }
+            guard event == "speaking" || reply != nil else { return }
+            let alreadySpeaking = phase == .speaking
             phase = .speaking
-            caption = text
+            caption = reply
             if transcript(at: time) != nil { transcriptDimmed = true }
+            if alreadySpeaking && event == "caption" && level == 0 { return }
         case "transcript":
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             heard = text

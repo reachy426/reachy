@@ -91,10 +91,10 @@ class ReachyFSM:
         elif gesture == "thumbs_up":
             print("[GESTURE] 触发 thumbs_up → 正向反馈+点头", flush=True)
             self.affect.on_tag("agree", now); self.overlay.trigger("nod", now)
-    async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
+    async def listen_loop(self, duplex, vad_listen, vad_speak, stt, stop_event, *, accept_chat=True) -> None:
         from brain.listen import listen
 
-        await listen(self, duplex, vad_listen, vad_speak, stt, stop_event)
+        await listen(self, duplex, vad_listen, vad_speak, stt, stop_event, accept_chat=accept_chat)
 
     async def respond_loop(self, duplex, llm, tts, stop_event) -> None:
         self._tts = tts  # 供主动问候播放固定短句（不经过 LLM）
@@ -115,7 +115,7 @@ class ReachyFSM:
                 turn = self.turn_id
             if turn != self.turn_id:
                 return
-            if self.mini is not None and is_dance_command(text):
+            if self.mini is not None and not music.enabled and is_dance_command(text):
                 self.transition(State.DANCING); self.interrupt_turn(duplex); self.gaze.reset()
                 await self._dance.session(duplex, stop_event); duplex.drain()
             else:
@@ -136,8 +136,11 @@ class ReachyFSM:
         self.dialogue_event("interrupted")
 
     def submit_text(self, text: str, duplex) -> bool:
-        if self.state is State.DANCING or music.enabled:
+        if self.state is State.DANCING:
             return False
+        if music.configure_voice_chat(text):
+            self.dialogue_event("transcript", text=text)
+            return True
         self.stop_speaking(duplex)
         self.dialogue_event("transcript", text=text)
         self.affect.on_speech(time.monotonic())

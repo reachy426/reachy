@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from app import media_settings as media
-from app.live_settings import LIVE_REGIONS, LIVE_VOICES
+from app.live_settings import LIVE_PROVIDERS, LIVE_REGIONS, LIVE_VOICES
 from brain.tts import LOCAL_TTS, TTS_BACKENDS
 from config import TTS_SPEAKERS
 
@@ -51,6 +51,7 @@ SETTINGS: tuple[dict, ...] = (
     _spec("REACHY_FX_PARAMS", None, "voice", "声线参数文件", "path", "process"),
     _spec("REACHY_OUTPUT_VOLUME", "output_volume", "media", "扬声器音量", "int", "hot", min=0, max=100, step=1),
     _spec("REACHY_VOICE_BACKEND", None, "voice", "语音后端（Live 上传麦克风）", "choice", choices=["local", "qwen_live"]),
+    _spec("QWEN_LIVE_PROVIDER", None, "voice", "千问 Live 接入平台", "choice", choices=list(LIVE_PROVIDERS)),
     _spec("DASHSCOPE_API_KEY", None, "voice", "千问 Live API Key（钥匙串）", "secret"),
     _spec("QWEN_LIVE_REGION", None, "voice", "千问 Live 地域", "choice", choices=list(LIVE_REGIONS)),
     _spec("QWEN_LIVE_WORKSPACE_ID", None, "voice", "千问 Live 工作空间 ID"),

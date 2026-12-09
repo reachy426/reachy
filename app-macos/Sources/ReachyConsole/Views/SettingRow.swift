@@ -81,7 +81,7 @@ struct SettingRow: View {
                 set: { draft[item.env] = $0 }
             )) {
                 ForEach(choices, id: \.self) { choice in
-                    Text(item.env == "TTS_BACKEND" ? ttsEngineTitle(choice, locale: locale) : choice).tag(choice)
+                    Text(choiceTitle(choice)).tag(choice)
                 }
             }.labelsHidden()
         } else if item.type == "int" || item.type == "float" {
@@ -109,6 +109,15 @@ struct SettingRow: View {
             )).labelsHidden()
             .textFieldStyle(.roundedBorder)
             .consoleFont(13)
+        }
+    }
+
+    private func choiceTitle(_ choice: String) -> String {
+        switch (item.env, choice) {
+        case ("TTS_BACKEND", _): ttsEngineTitle(choice, locale: locale)
+        case ("QWEN_LIVE_PROVIDER", "qwen_platform"): locale.ui("千问 AI 平台")
+        case ("QWEN_LIVE_PROVIDER", "bailian"): locale.ui("阿里云百炼")
+        default: choice
         }
     }
 

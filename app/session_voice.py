@@ -8,7 +8,16 @@ from brain.tts import LOCAL_TTS, make_local_tts, make_tts
 
 
 async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
-                      stt=None, tts=None, llm=None) -> None:
+                      stt=None, tts=None, llm=None, partial=False) -> None:
+    failed = set()
+
+    async def load(name, loader):
+        try:
+            await loader()
+        except Exception:  # In music, unrelated voice features must still work.
+            if not partial:
+                raise
+            failed.add(name)
     async def load_stt():
         if session.stt is None:
             session._emit("stage", stage="stt_load")
@@ -16,6 +25,8 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
             if warmup := getattr(model, "warmup", None):
                 await warmup()
             session.stt = model
+        fsm.vads = (vad_listen or session._factory["vad"](energy_threshold=0.013),
+                    vad_speak or session._factory["vad"](energy_threshold=0.048))
 
     async def load_tts():
         if session.tts is None:
@@ -45,16 +56,14 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
     capture = getattr(duplex, "capture_enabled", True)
     reader = None
     if capture:
-        fsm.vads = (vad_listen or session._factory["vad"](energy_threshold=0.013),
-                    vad_speak or session._factory["vad"](energy_threshold=0.048))
         # Keep beat detection fed during warmup without starting two mic readers.
         reader = asyncio.create_task(session._read_music(fsm, duplex))
     try:
         async with asyncio.TaskGroup() as tasks:
             if capture:
-                tasks.create_task(load_stt())
-            tasks.create_task(load_tts())
-            tasks.create_task(load_chat())
+                tasks.create_task(load("STT", load_stt))
+            tasks.create_task(load("TTS", load_tts))
+            tasks.create_task(load("LLM", load_chat))
     except ExceptionGroup as exc:
         if len(exc.exceptions) == 1:
             raise exc.exceptions[0] from None
@@ -63,7 +72,14 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
         if reader is not None:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
+    if failed:
+        session.last_error = f"音乐照常播放；不可用：{', '.join(sorted(failed))}"
+        session._emit("error", where="music_voice", message=session.last_error)
+    session.voice_ready = not failed.intersection({"TTS", "LLM"})
     if capture:
         duplex.drain()
-        session._tasks.append(asyncio.create_task(fsm.listen_loop(duplex, *fsm.vads, session.stt, session._stop)))
-    session._tasks.append(asyncio.create_task(fsm.respond_loop(duplex, session.llm, session.tts, session._stop)))
+        read = session._read_music(fsm, duplex) if "STT" in failed else fsm.listen_loop(
+            duplex, *fsm.vads, session.stt, session._stop, accept_chat=session.voice_ready)
+        session._tasks.append(asyncio.create_task(read))
+    if session.voice_ready:
+        session._tasks.append(asyncio.create_task(fsm.respond_loop(duplex, session.llm, session.tts, session._stop)))

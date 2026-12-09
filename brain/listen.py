@@ -17,7 +17,7 @@ _STOP_SPEECH = frozenset({"停一下", "请停一下", "等一下", "请等一�
                           "别说了", "別說了", "不要说了", "不要說了", "stop", "stoptalking"})
 
 
-async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
+async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event, *, accept_chat=True) -> None:
     from brain.runtime import (
         MAX_UTTERANCE_FRAMES,
         PRE_ROLL_FRAMES,
@@ -69,7 +69,7 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
                 run = run + 1 if vad.is_speech(frame) and loud else 0
                 if run >= need:
                     stop_serial = fsm._speech_stop
-                    turn = None if guarded else begin(fsm.mic_rms)
+                    turn = None if guarded or music.enabled else begin(fsm.mic_rms)
                     vad_listen.reset()
                     prev_vad = vad_listen
                     meter.level = 0.0
@@ -100,11 +100,12 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
         if is_echo(text, fsm._spoken_norm, approximate=guarded):
             print("[STT] 丢弃回声文本", flush=True)
             continue
-        if guarded and norm_text(text) in _STOP_SPEECH:
+        in_music = music.enabled
+        if guarded and not in_music and norm_text(text) in _STOP_SPEECH:
             fsm.stop_speaking(duplex)
             print("[VAD] 用户叫停播报", flush=True)
             continue
-        if not music.enabled:
+        if not in_music:
             if heard := catalog_tag(text):
                 fsm.moves.request(*heard)
             else:
@@ -113,10 +114,10 @@ async def listen(fsm, duplex, vad_listen, vad_speak, stt, stop_event) -> None:
                 print("[MUSIC] 本地直通：进入听歌模式", flush=True)
                 music.enter()
                 continue
-        if handle_music(fsm, text):
-            continue
-        print(f"[STT] 转写：{text}", flush=True)
         energy = max((rms(frame) for frame in frames), default=0.0)
         fsm.dialogue_event("transcript", text=text, level=energy, emotion=getattr(stt, "last_emotion", None))
+        if (in_music and handle_music(fsm, text)) or not accept_chat:
+            continue
+        print(f"[STT] 转写：{text}", flush=True)
         fsm.affect.on_speech(time.monotonic())
-        fsm.transcripts.put_nowait((turn, text if guarded else fsm._unspoken.append(text, time.monotonic())))
+        fsm.transcripts.put_nowait((turn, text if turn is None else fsm._unspoken.append(text, time.monotonic())))

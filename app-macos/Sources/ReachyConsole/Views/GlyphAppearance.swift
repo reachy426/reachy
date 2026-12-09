@@ -6,6 +6,7 @@ struct GlyphAppearance: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editingOff: Bool?
     @State private var category = ConsolePreferences.Mark.Category.geometry
+    @State private var previewStarted: Date?
 
     private var reachyOff: Bool { editingOff ?? !model.connected }
 
@@ -74,6 +75,8 @@ struct GlyphAppearance: View {
     private func glyphPicker(_ profile: Binding<GlyphProfile>) -> some View {
         SettingsSubgroup(title: locale.ui("图形与预览")) {
             preview
+            Button(locale.ui("重播图形开场")) { previewStarted = .now }
+                .disabled(reduceMotion)
             Picker(locale.ui("图形分类"), selection: $category) {
                 ForEach(ConsolePreferences.Mark.Category.allCases) { group in
                     Text(locale.ui(group.title)).tag(group)
@@ -112,8 +115,9 @@ struct GlyphAppearance: View {
                     haloPreview(kick: nil)
                 }
             }.frame(width: 158, height: 158)
-            ReachyMark(phase: .speaking, level: 0.6, startupAt: nil, reachyOff: reachyOff)
-                .frame(width: 170, height: 108)
+            ReachyMark(phase: .speaking, level: 0.6, startupAt: previewStarted, reachyOff: reachyOff)
+                .frame(maxWidth: 440).frame(height: 108)
+                .id(previewStarted)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 158)

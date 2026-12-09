@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.catalog_settings import BY_ENV, SECRET_ENVS, SETTINGS
-from app.live_settings import LIVE_DEFAULTS, valid_workspace
+from app.live_settings import LIVE_DEFAULTS, selected_live_provider, valid_workspace
 from app.settings_store import diff, read_env
 from brain.tts import valid_voice_id
 
@@ -79,6 +79,8 @@ def _row_value(row: dict, file_values: dict[str, str], settings: Any) -> Any:
     env = row["env"]
     if env in SECRET_ENVS:
         return SECRET_MASK if os.environ.get(env) or file_values.get(env) else ""
+    if env == "QWEN_LIVE_PROVIDER":
+        return selected_live_provider(dict(os.environ) | file_values)
     default = (getattr(settings, row["field"], "") if row["field"]
                else row.get("default", LIVE_DEFAULTS.get(env, "")))
     fallback = ",".join(default) if isinstance(default, (list, tuple)) else str(default)
@@ -95,15 +97,14 @@ def settings_catalog() -> dict[str, Any]:
 
     env = read_env()
     rows = []
+    fields = ("env", "group", "label", "type", "restart", "choices", "min", "max", "step")
     for row in SETTINGS:
-        item = {key: row[key] for key in
-                ("env", "group", "label", "type", "restart", "choices", "min", "max", "step") if key in row}
+        item = {key: row[key] for key in fields if key in row}
         item["value"] = _row_value(row, env, config)
         item["secret"] = row["env"] in SECRET_ENVS
         item["file_value"] = None if item["secret"] else env.get(row["env"])
         rows.append(item)
-    groups = sorted({row["group"] for row in rows})
-    return {"groups": groups, "items": rows,
+    return {"groups": sorted({row["group"] for row in rows}), "items": rows,
             "restarts": sorted({row["restart"] for row in rows})}
 
 

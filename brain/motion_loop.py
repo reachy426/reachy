@@ -133,7 +133,7 @@ async def run_motion(fsm, stop_event: asyncio.Event, vision=None) -> None:
         if status:
             print(status, flush=True)
         face = vision.latest() if vision is not None else None
-        greeting = greeter.update(now, face is not None, idle)
+        greeting = greeter.update(now, face is not None, idle and not music_on)
         if greeting:
             print("[PROACTIVE] 触发欢迎", flush=True)
             fsm.affect.on_speech(now); fsm.overlay.trigger("perk", now)

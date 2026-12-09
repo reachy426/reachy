@@ -136,7 +136,7 @@ class LiveDialogue:
                     text = event["delta"]
                     self.fsm._note_spoken(text)
                     self.caption["robot"] = (self.caption["robot"] + text)[-4096:]
-                    if self.play_from is not None:
+                    if self.fsm.state is State.SPEAKING:
                         self.fsm.dialogue_event("caption", text=self.caption["robot"])
                 elif pcm := event_audio(event):
                     self.last_audio = asyncio.get_running_loop().time()
@@ -188,7 +188,7 @@ class LiveDialogue:
             level = rms(chunk)
             if self.fsm.state is not State.SPEAKING and level > 1e-4:
                 self.fsm._on_speech_start()
-                self.fsm.dialogue_event("caption", text=self.caption["robot"], level=level)
+                self.fsm.dialogue_event("speaking", text=self.caption["robot"], level=level)
             self.fsm._set_rms(level)
             self.fsm.dialogue_event("output", level=level)
             self.writing = asyncio.create_task(self.duplex.write(chunk))

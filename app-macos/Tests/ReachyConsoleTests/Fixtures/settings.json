@@ -3,6 +3,7 @@
     "brain",
     "conn",
     "drums",
+    "media",
     "music",
     "presence",
     "stt",
@@ -12,6 +13,56 @@
     "voice"
   ],
   "items": [
+    {
+      "env": "REACHY_CAMERA_ENABLED",
+      "group": "media",
+      "label": "摄像头",
+      "type": "bool",
+      "restart": "process",
+      "value": true,
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_CAMERA_DEVICE",
+      "group": "media",
+      "label": "摄像头设备",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_MIC_ENABLED",
+      "group": "media",
+      "label": "麦克风",
+      "type": "bool",
+      "restart": "process",
+      "value": true,
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_MIC_DEVICE",
+      "group": "media",
+      "label": "麦克风设备",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "REACHY_OUTPUT_DEVICE",
+      "group": "media",
+      "label": "扬声器设备",
+      "type": "text",
+      "restart": "process",
+      "value": "",
+      "secret": false,
+      "file_value": null
+    },
     {
       "env": "TTS_BACKEND",
       "group": "tts_provider",
@@ -26,7 +77,7 @@
       ],
       "value": "local",
       "secret": false,
-      "file_value": "local"
+      "file_value": null
     },
     {
       "env": "FISH_AUDIO_API_KEY",
@@ -44,9 +95,9 @@
       "label": "Fish Audio 音色 ID（两个 Fish 模型共用）",
       "type": "text",
       "restart": "process",
-      "value": "1fae70d77354402d9f83eee6b646b0bf",
+      "value": "",
       "secret": false,
-      "file_value": "1fae70d77354402d9f83eee6b646b0bf"
+      "file_value": null
     },
     {
       "env": "SEED_TTS_API_KEY",
@@ -162,9 +213,9 @@
         "tiny_spk",
         "none"
       ],
-      "value": "clean",
+      "value": "",
       "secret": false,
-      "file_value": "clean"
+      "file_value": null
     },
     {
       "env": "REACHY_FX_PARAMS",
@@ -178,8 +229,8 @@
     },
     {
       "env": "REACHY_OUTPUT_VOLUME",
-      "group": "voice",
-      "label": "Reachy 扬声器音量",
+      "group": "media",
+      "label": "扬声器音量",
       "type": "int",
       "restart": "hot",
       "min": 0,
@@ -200,6 +251,20 @@
         "qwen_live"
       ],
       "value": "local",
+      "secret": false,
+      "file_value": null
+    },
+    {
+      "env": "QWEN_LIVE_PROVIDER",
+      "group": "voice",
+      "label": "千问 Live 接入平台",
+      "type": "choice",
+      "restart": "process",
+      "choices": [
+        "qwen_platform",
+        "bailian"
+      ],
+      "value": "qwen_platform",
       "secret": false,
       "file_value": null
     },
@@ -289,9 +354,9 @@
         "0.6b",
         "1.7b"
       ],
-      "value": "1.7b",
+      "value": "0.6b",
       "secret": false,
-      "file_value": "1.7b"
+      "file_value": null
     },
     {
       "env": "TTS_MODEL_DIR",
@@ -299,7 +364,7 @@
       "label": "TTS 权重目录",
       "type": "path",
       "restart": "tts",
-      "value": "/Users/jonathan/reachy-mini-cli/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
+      "value": "/Users/jonathan/reachy-mini-cli/models/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
       "secret": false,
       "file_value": null
     },
@@ -315,7 +380,7 @@
       ],
       "value": "preset",
       "secret": false,
-      "file_value": "preset"
+      "file_value": null
     },
     {
       "env": "TTS_SPEAKER",
@@ -336,7 +401,7 @@
       ],
       "value": "Serena",
       "secret": false,
-      "file_value": "Aiden"
+      "file_value": null
     },
     {
       "env": "TTS_REF_AUDIO",
@@ -383,7 +448,7 @@
       "step": 0.05,
       "value": 0.55,
       "secret": false,
-      "file_value": "0.65"
+      "file_value": null
     },
     {
       "env": "TTS_EN_TEMPERATURE",
@@ -422,7 +487,7 @@
       "step": 0.01,
       "value": 1.15,
       "secret": false,
-      "file_value": "1.2"
+      "file_value": null
     },
     {
       "env": "MLX_AUDIO_VENV_PY",
@@ -533,9 +598,9 @@
       "min": 2.0,
       "max": 30.0,
       "step": 0.5,
-      "value": 30.0,
+      "value": 15.0,
       "secret": false,
-      "file_value": "30.0"
+      "file_value": null
     },
     {
       "env": "VAD_MODEL",
@@ -559,9 +624,9 @@
         "local",
         "smart"
       ],
-      "value": "cloud",
+      "value": "auto",
       "secret": false,
-      "file_value": "cloud"
+      "file_value": null
     },
     {
       "env": "OPENAI_CHAT_ENABLED",
@@ -583,9 +648,9 @@
         "gpt-6.1-terra",
         "gpt-6-luna"
       ],
-      "value": "gpt-6.1-terra",
+      "value": "",
       "secret": false,
-      "file_value": "gpt-6.1-terra"
+      "file_value": null
     },
     {
       "env": "OPENAI_API_KEY",
@@ -779,7 +844,7 @@
       "restart": "llm",
       "value": true,
       "secret": false,
-      "file_value": "1"
+      "file_value": null
     },
     {
       "env": "WEB_SEARCH_TIMEOUT",
@@ -1066,7 +1131,7 @@
       "restart": "process",
       "value": true,
       "secret": false,
-      "file_value": "1"
+      "file_value": null
     },
     {
       "env": "MUSIC_MOVE_PARTS",
@@ -1082,9 +1147,9 @@
         "head,antennas,body",
         "none"
       ],
-      "value": "head,antennas",
+      "value": "antennas",
       "secret": false,
-      "file_value": "head,antennas"
+      "file_value": null
     },
     {
       "env": "MUSIC_BPM_SWAY",
@@ -1092,9 +1157,9 @@
       "label": "BPM 慢摆",
       "type": "bool",
       "restart": "process",
-      "value": true,
+      "value": false,
       "secret": false,
-      "file_value": "1"
+      "file_value": null
     },
     {
       "env": "MUSIC_BPM_MOTION",
@@ -1104,7 +1169,7 @@
       "restart": "process",
       "value": true,
       "secret": false,
-      "file_value": "1"
+      "file_value": null
     },
     {
       "env": "MUSIC_IDLE_EXIT_SEC",
@@ -1140,7 +1205,7 @@
       "restart": "process",
       "value": true,
       "secret": false,
-      "file_value": "1"
+      "file_value": null
     },
     {
       "env": "MUSIC_META_SOURCE",
@@ -1154,9 +1219,9 @@
         "applescript",
         "off"
       ],
-      "value": "applescript",
+      "value": "auto",
       "secret": false,
-      "file_value": "applescript"
+      "file_value": null
     },
     {
       "env": "MUSIC_AUDIO_SOURCE",
@@ -1170,9 +1235,9 @@
         "blackhole",
         "mic"
       ],
-      "value": "tap",
+      "value": "auto",
       "secret": false,
-      "file_value": "tap"
+      "file_value": null
     },
     {
       "env": "MUSIC_AUDIO_DEVICE",

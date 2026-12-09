@@ -35,6 +35,7 @@ class SessionControl:
     pet: Any
     mode: str | None
     voice_backend: str
+    voice_ready: bool
     muted: bool
     last_error: str
     _preview: asyncio.Task | None
@@ -90,8 +91,7 @@ class SessionControl:
             self._preview = None
 
     def submit_text(self, text: str) -> bool:
-        if (not self.active or self.mode != "voice" or self.voice_backend != "local"
-                or self.fsm is None or self.tts is None or self.duplex is None):
+        if not self.active or not self.voice_ready or self.fsm is None or self.duplex is None:
             return False
         return self.fsm.submit_text(text, self.duplex)
 
@@ -187,10 +187,9 @@ class SessionControl:
             "moveParts": parts,
             "fx": getattr(getattr(self.duplex, "fx", None), "preset", None),
             "fxParams": self.fx_params() if self.mode == "voice" and not is_live else {},
-            "ttsReady": self.mode == "voice" and self.active and not is_live and self.tts is not None,
-            "ttsEngine": (getattr(self.tts, "engine", "local")
-                          if self.mode == "voice" and not is_live and self.tts is not None else None),
-            "llmEngine": engine if self.mode == "voice" else None,
+            "ttsReady": self.active and self.voice_ready,
+            "ttsEngine": getattr(self.tts, "engine", "local") if self.voice_ready else None,
+            "llmEngine": engine if is_live or self.voice_ready else None,
             "vision": bool(self.vision is not None and self.vision.available),
             "error": self.last_error,
         }

@@ -44,6 +44,8 @@ struct MusicView: View {
     private var statusCard: some View {
         Card(title: locale.ui("播放状态"), subtitle: model.musicLine.isEmpty
              ? locale.ui("播放音乐时按元数据自动进入；也可手动开启") : model.musicLine) {
+            Text(locale.ui("听歌时可打字聊天。语音默认只显示字幕和执行播放指令；输入「听歌时也跟我聊天」可临时开启语音对话。"))
+                .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Toggle(locale.ui("听歌模式"), isOn: Binding(
                     get: { model.session.music },

@@ -335,6 +335,7 @@
 "程序化合成：机械起势音 + 姿态跟随，无需素材" = "Synthesized mechanical sounds and coordinated poses. No assets needed.";
 "听歌模式" = "Music mode";
 "播放音乐时按元数据自动进入；也可手动开启" = "Starts from track metadata or can be enabled manually.";
+"听歌时可打字聊天。语音默认只显示字幕和执行播放指令；输入「听歌时也跟我聊天」可临时开启语音对话。" = "You can type to chat while music plays. Speech only shows captions and controls playback by default. Type ‘Enable voice chat while listening to music’ to allow voice replies until you leave music mode.";
 "律动部位：%@" = "Moving parts: %@";
 "手动锁定曲风：%@" = "Locked style: %@";
 "恢复自动" = "Return to automatic";
@@ -358,6 +359,13 @@
 "重新连接" = "Reconnect";
 "重启后端" = "Restart bridge";
 "互动" = "Interaction";
+"后端启动时" = "On backend startup";
+"手动启动" = "Start manually";
+"自动启动本地对话" = "Auto-start local dialogue";
+"自动启动（包括千问 Live）" = "Auto-start (including Qwen Live)";
+"千问 Live 自动开始后会上传麦克风音频并计费；设备断开后不会自动重连。" = "Auto-starting Qwen Live streams microphone audio and incurs charges. It won’t reconnect after a device disconnects.";
+"重播图形开场" = "Replay glyph intro";
+"输入消息给小瑞…" = "Message Reachy…";
 "voice = 完整对话；walle = 拟声桌面宠物" = "Voice is full conversation. WALL·E is the sound-only desktop pet.";
 "模式" = "Mode";
 "WALL·E 拟声" = "WALL·E sounds";
@@ -414,7 +422,8 @@
 "回车发送，Esc 收起" = "Return to send, Esc to close";
 "最多可发送 600 个字符。" = "Messages can be up to 600 characters.";
 "千问 Live 暂不支持文字输入。" = "Text input is not available with Qwen Live.";
-"请在听歌或跳舞结束后发送。" = "Send after music or dancing ends.";
+"请在跳舞结束后发送。" = "Send after Reachy finishes dancing.";
+"音乐对话未就绪，请检查麦克风、扬声器和语音设置。" = "Music chat isn’t ready. Check your microphone, speakers, and voice settings.";
 "请先开始语音互动。" = "Start voice interaction first.";
 "未能发送，请重试。" = "Couldn’t send. Try again.";
 "未能切换静音。" = "Couldn’t change mute.";
@@ -442,6 +451,10 @@
 "火山引擎语音 API Key（钥匙串）" = "Volcengine speech API key (Keychain)";
 "Seed TTS 3.0 音色 ID" = "Seed TTS 3.0 voice ID";
 "语音后端（Live 上传麦克风）" = "Voice backend (Live uploads microphone audio)";
+"千问 Live 接入平台" = "Qwen Live provider";
+"千问 AI 平台" = "Qwen AI Platform";
+"阿里云百炼" = "Alibaba Cloud Model Studio";
+"在「高级设置 → 密钥」保存所选平台的 API Key，再重启后端。" = "Save the selected provider’s API key in Advanced Settings → Secrets, then restart the backend.";
 "千问 Live API Key（钥匙串）" = "Qwen Live API key (Keychain)";
 "千问 Live 地域" = "Qwen Live region";
 "千问 Live 工作空间 ID" = "Qwen Live workspace ID";
@@ -462,6 +475,7 @@
 "写入 .env" = "Save to .env";
 "立即重启子系统" = "Restart affected services";
 "应用" = "Apply";
+"应用并重启后端" = "Apply and restart backend";
 "上次写入" = "Last saved";
 "只显示真正变化的键；写入前会保留注释" = "Only changed keys are shown. Existing comments are preserved.";
 "相关子系统已重启" = "Affected services restarted";

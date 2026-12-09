@@ -62,7 +62,7 @@ VLM_ENABLED=1
 
 - **音乐律动**（`motion/groove.py`，`MUSIC_GROOVE_ENABLED=1`）：纯 numpy 能量包络 + onset + 中位间隔估 BPM。仅 IDLE/LISTENING、无人声、连续稳定 ~2.5s 才淡入；人声/对话/音乐停立刻让位。叠加在 50Hz mixer，最终仍走 `HeadLimiter`（6°/4°/12°/s）。
 - **克制主动欢迎**（`brain/proactive.py`，`PROACTIVE_GREET_ENABLED=1`）：离开 `PROACTIVE_AWAY_SEC`（默认 600s）→ 人脸重新稳定 1s → 空闲态 → 距上次 ≥ `PROACTIVE_COOLDOWN_SEC`（默认 1800s）才触发一次 `perk`/`nod`；`PROACTIVE_SPEAK=1` 时补一句「回来啦」。日志 `[PROACTIVE] 触发欢迎`。
-- **听歌模式**（Tool `set_music_mode`，或竖掌 `stop` 退出）：开启后 VAD/STT 照常，但歌词片段只打印 `[MUSIC] 忽略歌词片段：…`、不进 LLM、不打断律动；命中「小瑞/大瑞/瑞/停/别动/退出/别唱」才退出并处理该句；`MUSIC_IDLE_EXIT_SEC`（默认 20s）按**音频能量**判定：RMS ≥ `MUSIC_SOUND_FLOOR`（默认 0.006）即续期，间奏/人声段没锁住拍子也不退出，持续安静满时长才退出；其间冻结打盹计时。
+- **听歌模式**（Tool `set_music_mode`，或竖掌 `stop` 退出）：VAD/STT 照常，普通语音只显示字幕，不发给 LLM 或打断回复。文字随时可聊；输入「听歌时也跟我聊天」临时开启语音回复，重新进入时重置。`MUSIC_IDLE_EXIT_SEC`（默认 20s）按**音频能量**判定：RMS ≥ `MUSIC_SOUND_FLOOR`（默认 0.006）即续期，持续安静满时长才退出；其间冻结打盹计时。
 - **音频前端**：`motion/audio_dsp.py` 汉宁窗 + 1024 点 rfft → 低频 60–150Hz 半波整流频谱通量 → 快攻 0.65 / 慢放 0.12 包络；15s 滑动 AGC 给相对张力（脱离绝对音量阈值），`SILENT_FLOOR=0.004` 判真静音，每帧 `seq` 去重。`Groove` 用 8s 归一化自相关估 BPM（65–160，冷启动 4s 内 conf=0，抛物线插值 + 半拍纠正），`conf≥0.4` 锁拍走真实 BPM，低置信用 95 BPM 基底，低频瞬态直接叠加点头/天线。
 - **音乐态幅度**：常规 pitch 18° / roll 15° / yaw 15° / 40°/s，4/4 重拍脉冲可短时到物理上限 20°；保留 `|head_yaw-body_yaw| ≤ 60°` 颈部保护与非音乐态/打盹原限幅。
 - **军鼓瞬态**：`AudioDsp` 新增 `snare`（2–6kHz 高频通量快包络 / 慢基线比值，压制持续人声与铺底），帧级极轻量；命中阈值且冷却结束（`MUSIC_SNARE_ACCENT_ENABLED`、`MUSIC_SNARE_COOLDOWN_SEC` 默认 1.8s）时与 4/4 重拍共用一次大动作与冷却，冷却期内 2/4 拍军鼓只走常规律动；ambient/让位态不触发，仍受 13°/9°/26°/s 与 60° 颈部约束。
@@ -86,7 +86,7 @@ VLM_ENABLED=1
 - **无元数据兜底**：`snapshot() is None` 且麦克风 `conf ≥ 0.30` 稳定锁拍 ≥3s → 自动进入音乐态（pitch/roll 20°、45°/s）并冻结打盹；静音 >1.5s 淡出恢复。状态行始终显示最近一次有效 `est BPM`（冷启动才回退 95）；`[GROOVE] 锁拍` 仅在状态切换或 BPM 变化 ≥5 且间隔 ≥2.5s 时打印。
 - **顺滑轮询**：`PlaybackWorker` 按 `is_playing` 动态间隔——暂停/停止退避到 `METADATA_PAUSED_POLL_SEC`（默认 8s），检测到播放或 `request_refresh()`（搜歌/切歌/调音量后）立即回到 `METADATA_POLL_SEC`（3s）；Web API 超时/SSL 异常按 15s 短退避并降级 AppleScript，不打断交互。
 - **开口降音已移除**：实测反复压低/静音，已删除 ducking 链路；改为听歌模式内直接执行切歌/暂停/继续/音量的本地词汇库（见下）。
-- **听歌控制词汇库**（本地直执，不等 LLM）：`下一首/下一曲/换一首/切歌/跳过`、`上一首/前一首/回上一首`、`暂停/停一下/安静一下`、`继续/接着放/恢复播放`、`大点声/小声点`（±20%）、`音量N`、`停止音乐/别放了/关掉音乐`（退出并暂停）、`退出听歌/别动了`（仅退出）；其余判为歌词丢弃，问句/唤醒词退出后交 LLM。
+- **听歌控制词汇库**（本地直执，不等 LLM）：`下一首/下一曲/换一首/切歌/跳过`、`上一首/前一首/回上一首`、`暂停/停一下/安静一下`、`继续/接着放/恢复播放`、`大点声/小声点`（±20%）、`音量N`、`停止音乐/别放了/关掉音乐`（退出并暂停）、`退出听歌/别动了`（仅退出）；只匹配整句指令，其余语音默认仅字幕。
 - **播放控制工具**：`next_track`、`previous_track`、`pause_playback`、`resume_playback`、`set_volume` 与 `play_spotify_track` 并列；Web API 优先（401 刷新、404 选设备重试一次，`user-modify-playback-state` scope），无 token/设备时 AppleScript 兜底并如实报错，不编造成功。
 - **语音点播**：Tool `play_spotify_track(query, artist?)` 走 Web API `/search`（track limit 1，带 artist 优先精确匹配，搜不到退回宽搜）→ `PUT /me/player/play`；404 无活跃设备时读 `/me/player/devices` 选设备重试一次；401 复用 token 刷新重试；结果字符串交给 LLM 播报（不编造播放）。无 `SPOTIFY_CLIENT_ID`/token 时用 AppleScript 打开 `spotify:search:` 并明确提示需授权，绝不假成功。工具在 `asyncio.to_thread` 执行，不阻塞 50Hz 循环；播放后由 3s 元数据轮询联动进入听歌模式。需重新授权以获取 `user-modify-playback-state`。
 - **手势诊断**：`robot/eyes.py` 启动打印 `[GESTURE] 手势检测已启用/未启用（VISION_GESTURES_ENABLED=0）`；相机不可用时 main 打印 `[GESTURE] 相机不可用，手势链路未生效`；每次真实触发打 `[GESTURE] 触发 stop/wave/thumbs_up`。

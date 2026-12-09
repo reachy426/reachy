@@ -1,6 +1,21 @@
 import Foundation
 import Observation
 
+enum InteractionStartup: String, CaseIterable, Identifiable, Sendable {
+    case manual, local
+    case includingLive = "including_live"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .manual: "手动启动"
+        case .local: "自动启动本地对话"
+        case .includingLive: "自动启动（包括千问 Live）"
+        }
+    }
+}
+
 /// 全部界面状态：一个实例，由 App 注入到视图树。
 @Observable @MainActor
 final class AppModel {
@@ -13,6 +28,10 @@ final class AppModel {
     var serial: String { didSet { store("serial", serial) } }
     var demoMode: Bool { didSet { store("demoMode", demoMode) } }
     var lastMode: String { didSet { store("lastMode", lastMode) } }
+    var interactionStartup = UserDefaults.standard.string(forKey: "interactionStartup")
+        .flatMap(InteractionStartup.init(rawValue:)) ?? .local {
+        didSet { store("interactionStartup", interactionStartup.rawValue) }
+    }
 
     // 后端状态
     var stage = "init"

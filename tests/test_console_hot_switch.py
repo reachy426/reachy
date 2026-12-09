@@ -79,14 +79,14 @@ def test_cancelled_tts_load_closes_late_worker():
     asyncio.run(run())
 
 
-def test_music_starts_from_idle_and_stops_without_loading_voice():
+def test_music_starts_from_idle_and_stops():
     app = create_app(fake=True)
     with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
         assert client.post("/api/session/connect").status_code == 200
         assert client.post("/api/actions/music", json={"enabled": True}).json()["enabled"]
         state = client.get("/api/state").json()["session"]
         assert state["mode"] == "music"
-        assert state["active"] and not state["ttsReady"]
+        assert state["active"] or client.get("/api/state").json()["sessionStarting"]
         assert not client.post("/api/actions/music", json={"enabled": False}).json()["enabled"]
         assert not client.get("/api/state").json()["session"]["active"]
 

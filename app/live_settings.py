@@ -1,15 +1,18 @@
-"""Reachy voice backend selection and workspace-scoped DashScope settings."""
+"""Reachy voice backend selection and official Qwen Live endpoints."""
 
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+LIVE_PROVIDERS = ("qwen_platform", "bailian")
 LIVE_REGIONS = ("cn-beijing", "ap-southeast-1")
 LIVE_VOICES = ("yunshu", "xiaoman", "wanfeng", "qingyou", "poxiao", "maiya", "wulong", "xuesong")
 LIVE_DEFAULTS = {
     "REACHY_VOICE_BACKEND": "local",
+    "QWEN_LIVE_PROVIDER": LIVE_PROVIDERS[0],
     "QWEN_LIVE_REGION": LIVE_REGIONS[0],
     "QWEN_LIVE_WORKSPACE_ID": "",
     "QWEN_LIVE_VOICE": LIVE_VOICES[0],
@@ -56,16 +59,33 @@ def valid_workspace(value: str) -> bool:
     return _WORKSPACE.fullmatch(value) is not None
 
 
-def live_options() -> LiveOptions:
-    key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
-    if not key or any(not "!" <= char <= "~" for char in key):
-        raise LiveConfigurationError("请在「密钥」中填写同地域的 DASHSCOPE_API_KEY，再重启后端")
-    workspace = _setting("QWEN_LIVE_WORKSPACE_ID")
+def selected_live_provider(settings: Mapping[str, str]) -> str:
+    provider = settings.get("QWEN_LIVE_PROVIDER", "").strip()
+    workspace = settings.get("QWEN_LIVE_WORKSPACE_ID", "").strip()
+    return provider or ("bailian" if workspace else LIVE_DEFAULTS["QWEN_LIVE_PROVIDER"])
+
+
+def _live_host(provider: str, workspace: str) -> str:
+    if provider == "qwen_platform":
+        return "maas.qianwenaiapi.com"
     if not valid_workspace(workspace):
         raise LiveConfigurationError("请填写百炼工作空间 ID（只填 ID，不是 WebSocket 地址）")
     region = _setting("QWEN_LIVE_REGION")
     if region not in LIVE_REGIONS:
         raise LiveConfigurationError("QWEN_LIVE_REGION 只接受 cn-beijing 或 ap-southeast-1")
+    return f"{workspace}.{region}.maas.aliyuncs.com"
+
+
+def live_options() -> LiveOptions:
+    workspace = _setting("QWEN_LIVE_WORKSPACE_ID")
+    provider = selected_live_provider(os.environ)
+    if provider not in LIVE_PROVIDERS:
+        raise LiveConfigurationError("QWEN_LIVE_PROVIDER 只接受 qwen_platform 或 bailian")
+    key = os.environ.get("DASHSCOPE_API_KEY", "").strip()
+    if not key or any(not "!" <= char <= "~" for char in key):
+        issuer = "千问 AI 平台" if provider == "qwen_platform" else "同地域百炼业务空间"
+        raise LiveConfigurationError(f"请在「密钥」保存{issuer}的 API Key（DASHSCOPE_API_KEY），再重启后端")
+    host = _live_host(provider, workspace)
     voice = _setting("QWEN_LIVE_VOICE")
     if voice not in LIVE_VOICES:
         raise LiveConfigurationError("QWEN_LIVE_VOICE 不是受支持的千问 Live 音色 ID")
@@ -76,7 +96,7 @@ def live_options() -> LiveOptions:
     if not 1 <= minutes <= 60:
         raise LiveConfigurationError("QWEN_LIVE_MAX_SESSION_MINUTES 必须是 1–60 的整数")
     prompt = _setting("QWEN_LIVE_INSTRUCTIONS") or DEFAULT_INSTRUCTIONS
-    return LiveOptions(key, f"{workspace}.{region}.maas.aliyuncs.com", voice, prompt, minutes)
+    return LiveOptions(key, host, voice, prompt, minutes)
 
 
 def network_offline() -> bool:

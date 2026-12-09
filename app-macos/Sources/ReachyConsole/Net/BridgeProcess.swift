@@ -9,6 +9,7 @@ final class BridgeProcess {
         var serial: String
         var demo: Bool
         var secrets: [String: String]
+        var interactionStartup: InteractionStartup = .local
 
         func arguments(handshake: URL) -> [String] {
             ["-u", "-m", "app.bridge", "--handshake", handshake.path, "--watch-stdin"]
@@ -118,6 +119,7 @@ final class BridgeProcess {
         }
         environment["PYTHONUNBUFFERED"] = "1"
         environment["REACHY_SERIAL"] = config.serial
+        environment["REACHY_CONSOLE_INTERACTION_STARTUP"] = config.interactionStartup.rawValue
         return environment
     }
 

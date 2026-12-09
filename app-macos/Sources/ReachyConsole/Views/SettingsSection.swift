@@ -9,7 +9,8 @@ struct SettingsSection: View {
     var excluding: Set<String> = []
 
     var body: some View {
-        let items = (model.settings?.items ?? []).filter { !excluding.contains($0.env) }
+        let items = Self.visibleItems(model.settings?.items ?? [], draft: draft)
+            .filter { !excluding.contains($0.env) }
         ForEach(groups, id: \.self) { group in
             let clusters = SettingsCluster.partition(items.filter { $0.group == group }, group: group)
             if !clusters.isEmpty {
@@ -30,9 +31,23 @@ struct SettingsSection: View {
         }
     }
 
+    nonisolated static func visibleItems(_ items: [SettingItem], draft: [String: String?]) -> [SettingItem] {
+        let selector = items.first { $0.env == "QWEN_LIVE_PROVIDER" }
+        let provider = (draft["QWEN_LIVE_PROVIDER"] ?? nil) ?? selector?.value.display
+        guard provider == "qwen_platform" else { return items }
+        return items.filter { $0.env != "QWEN_LIVE_REGION" && $0.env != "QWEN_LIVE_WORKSPACE_ID" }
+    }
+
     private func rows(_ cluster: SettingsCluster) -> some View {
         VStack(spacing: 4) {
-            ForEach(cluster.items) { item in SettingRow(item: item, draft: $draft) }
+            ForEach(cluster.items) { item in
+                SettingRow(item: item, draft: $draft)
+                if item.env == "QWEN_LIVE_PROVIDER" {
+                    Text(locale.ui("在「高级设置 → 密钥」保存所选平台的 API Key，再重启后端。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
     }
 

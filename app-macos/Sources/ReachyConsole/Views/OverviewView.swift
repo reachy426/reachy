@@ -86,7 +86,15 @@ struct OverviewView: View {
     }
 
     private var interactionCard: some View {
-        Card(title: locale.ui("互动"), subtitle: locale.ui("voice = 完整对话；walle = 拟声桌面宠物")) {
+        @Bindable var model = model
+        return Card(title: locale.ui("互动"), subtitle: locale.ui("voice = 完整对话；walle = 拟声桌面宠物")) {
+            Picker(locale.ui("后端启动时"), selection: $model.interactionStartup) {
+                ForEach(InteractionStartup.allCases) { choice in Text(locale.ui(choice.title)).tag(choice) }
+            }
+            if model.interactionStartup == .includingLive {
+                Text(locale.ui("千问 Live 自动开始后会上传麦克风音频并计费；设备断开后不会自动重连。"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 12) {
                 Picker(locale.ui("模式"), selection: Binding(
                     get: { model.lastMode },

@@ -85,6 +85,7 @@ async def reset_io(session) -> None:
 
 
 async def halt(session) -> None:
+    session.voice_ready = False
     watcher, session._watcher = session._watcher, None
     if watcher is not None and watcher is not asyncio.current_task():
         watcher.cancel()

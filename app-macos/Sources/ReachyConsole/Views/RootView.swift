@@ -112,6 +112,16 @@ struct ConsoleSurface: View {
             StageTextInput(isPresented: inputMode, stageVisible: !showSettings)
                 .padding(.horizontal, 80).padding(.bottom, 26)
         }
+        .overlay(alignment: .bottomLeading) {
+            if !showSettings && (!model.preferences.hideControls || accessibilityEnabled) {
+                let locale = model.preferences.language.locale
+                Button { inputMode.wrappedValue.toggle() } label: { cornerIcon("keyboard") }
+                    .buttonStyle(CornerButtonStyle())
+                    .accessibilityLabel(locale.ui("文字输入模式"))
+                    .help("\(locale.ui("文字输入模式")) (\(model.shortcuts[.textInput].display))")
+                    .padding(.leading, 12).padding(.bottom, 4)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if !showSettings, model.session.muted == true {
                 let label = model.preferences.language.locale.ui("Reachy 已静音")

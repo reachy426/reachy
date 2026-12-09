@@ -1,11 +1,19 @@
-"""Apply audio and offline changes without reopening a paid session."""
+"""Manage audio availability; only explicit starts or launch opt-in may open Live."""
 
 import asyncio
 import os
 
 from app.finish_task import finish
-from app.live_settings import selected_voice_backend
+from app.live_settings import network_offline, selected_voice_backend
 from brain.music import music
+
+
+def startup_plan(mac_audio: bool) -> tuple[tuple[str, str] | None, bool]:
+    setting = os.environ.get("REACHY_CONSOLE_INTERACTION_STARTUP", "local")
+    backend = selected_voice_backend()
+    local = mac_audio and backend == "local" and setting in ("local", "including_live")
+    live = mac_audio and backend == "qwen_live" and setting == "including_live" and not network_offline()
+    return (("voice", "eve_cute") if local else None), live
 
 
 def _local_plan(plan):
@@ -24,6 +32,7 @@ def _resume(runtime, session, plan) -> None:
 
 
 def request_stop(runtime) -> None:
+    runtime.start_live_on_audio = False
     runtime._session_launch.cancel()
     if runtime.session is not None:
         runtime.session.request_stop()
@@ -40,6 +49,11 @@ async def update(runtime, available: bool) -> dict[str, bool]:
     await launch.cancel_pending()
     await session.reset_audio()
     session._factory["no_duplex"] = not available
+    if available and runtime.start_live_on_audio and not runtime.startup_blocked():
+        runtime.start_live_on_audio = False
+        if not runtime.offline and not music.enabled:
+            launch.start(session, "voice", "eve_cute", defer_preflight=True)
+            return {"available": available}
     _resume(runtime, session, runtime.desired)
     return {"available": available}
 
@@ -57,10 +71,29 @@ async def set_music(runtime, enabled: bool, preset: str | None) -> dict:
         launch.cancel()
         await finish(runtime._stop_session())
         runtime._require_startup()
+    elif enabled and target == "walle":
+        await launch.cancel_pending()
+        await session.reset_audio()
+        runtime._require_startup()
     result = session.music(enabled, preset)
-    if enabled and not session.active and not launch.pending:
-        launch.start(session, "music", "none")
+    if enabled:
+        runtime.start_live_on_audio = False
+        if not session.active and not launch.pending:
+            launch.start(session, "music", "none")
     return result
+
+
+async def follow_music(runtime) -> None:
+    """Close Live when metadata starts music; do not reopen a paid socket later."""
+    session = runtime.session
+    if (session is None or session.mode != "voice" or not music.enabled or session.voice_backend != "qwen_live"
+            or runtime.startup_blocked() or runtime._transition.locked()):
+        return
+    async with runtime._transition:
+        await runtime._session_launch.cancel_pending()
+        await session.reset_audio()
+        if not runtime.startup_blocked():
+            runtime._session_launch.start(session, "music", "none", defer_preflight=True)
 
 
 async def _reroute(runtime, enabled: bool) -> None:
@@ -73,7 +106,7 @@ async def _reroute(runtime, enabled: bool) -> None:
     voice_pending = launch.plan is not None and launch.plan[0] == "voice"
     if live and not enabled:
         return
-    if mode == "voice" or voice_pending:
+    if mode in ("voice", "music") or voice_pending:
         await launch.cancel_pending()
         if live:
             await session.reset_audio()
@@ -87,6 +120,8 @@ async def set_offline(runtime, enabled: bool) -> None:
     if runtime.offline == enabled:
         return
     runtime.offline = enabled
+    if enabled:
+        runtime.start_live_on_audio = False
     os.environ["REACHY_OFFLINE"] = "1" if enabled else "0"
     runtime.bus.emit("state", offline=enabled)
     operations = [_reroute(runtime, enabled)]

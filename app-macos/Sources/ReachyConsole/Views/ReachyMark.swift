@@ -25,14 +25,18 @@ struct ReachyMark: View {
         let rate = profile.speed * (1 + (voiced ? 1.15 * cadence : 0))
         Group {
             if let startupAt, !reduceMotion, !introFinished,
-               Date.now.timeIntervalSince(startupAt) < StartupRibbon.duration {
+               Date.now.timeIntervalSince(startupAt) < GlyphOverture.duration {
                 StageFrames(interval: 1.0 / 60, paused: false) { date in
-                    StartupRibbon(progress: date.timeIntervalSince(startupAt) / StartupRibbon.duration)
+                    GlyphOverture(mark: profile.mark,
+                                  progress: date.timeIntervalSince(startupAt) / GlyphOverture.duration,
+                                  reachyOff: reachyOff)
                 }
                 .task(id: startupAt) {
-                    let remaining = StartupRibbon.duration - Date.now.timeIntervalSince(startupAt)
+                    let remaining = GlyphOverture.duration - Date.now.timeIntervalSince(startupAt)
                     do { try await Task.sleep(for: .seconds(max(0, remaining))) }
                     catch { return }
+                    clock = MarkClock(anchor: .now)
+                    clock.retime(to: rate, at: .now)
                     introFinished = true
                 }
             } else {
@@ -51,6 +55,9 @@ struct ReachyMark: View {
                             }
                         }
                     }
+                    .id(profile.mark)
+                    .transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: profile.mark)
                     .frame(width: 2.54 * radius, height: 2.54 * radius)
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: phase)

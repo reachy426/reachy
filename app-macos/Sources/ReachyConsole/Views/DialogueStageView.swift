@@ -15,8 +15,13 @@ struct DialogueStageView: View {
     private var heard: String? { model.showMyTranscript ? state.transcript(at: transcriptTime) : nil }
     private var showGlow: Bool { model.showTranscriptGlow && heard != nil }
     private var musicTextVisible: Bool { !model.demo.running && state.phase == .ready && heard == nil }
+    private var playingIntro: Bool {
+        guard introActive, !reduceMotion, let startupAt else { return false }
+        return Date.now.timeIntervalSince(startupAt) < GlyphOverture.duration
+    }
+    private var stageOff: Bool { model.reachyOff && !playingIntro }
     private var offLabel: String? {
-        model.reachyOff ? appearance.offLabel.text(custom: appearance.offLabelText) : nil
+        stageOff ? appearance.offLabel.text(custom: appearance.offLabelText) : nil
     }
     private var status: String {
         if model.demo.running { return locale.message("本机演示 · \(locale.ui(state.phase.label))") }
@@ -35,7 +40,7 @@ struct DialogueStageView: View {
         return model.connected ? locale.ui("已连接 · 待机") : locale.ui("本机待机")
     }
     var body: some View {
-        let profile = appearance.glyph(reachyOff: model.reachyOff)
+        let profile = appearance.glyph(reachyOff: stageOff)
         let beat = reduceMotion || model.demo.running ? MusicStageBeat() : model.musicBeat
         let musicPlaying = !model.demo.running && (model.musicText.title != nil || beat.kickIndex != nil)
         let beatEnd = beat.end
@@ -64,12 +69,12 @@ struct DialogueStageView: View {
                 }
                 ZStack {
                     VoiceHalo(phase: state.phase, level: state.level, radius: radius, accent: state.accent,
-                              musicAccent: pulsing ? beat.accent : nil, reachyOff: model.reachyOff, musicPlaying: musicPlaying,
+                              musicAccent: pulsing ? beat.accent : nil, reachyOff: stageOff, musicPlaying: musicPlaying,
                               kickIndex: beat.kickIndex, cover: model.musicText.artwork?.available(offline: model.offline))
                         .frame(width: radius * 5.8, height: radius * 5.8)
                     ReachyMark(phase: state.phase, level: state.level, startupAt: startupAt,
                                pitch: state.pitch, accent: state.accent, cadence: state.cadence,
-                               kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: model.reachyOff)
+                               kick: pulsing ? beat.kick : nil, kickIndex: beat.kickIndex, reachyOff: stageOff)
                         .frame(width: markSize.width, height: markSize.height)
                 }
                 .modifier(StageDisplayOptics(mode: appearance.displayMode, kick: beat.kick))
@@ -91,7 +96,7 @@ struct DialogueStageView: View {
             clock: clock,
             active: !reduceMotion && (pulsing || (musicPlaying && profile.haloEffect == .flow) || showGlow || state.phase == .listening
                 || state.phase == .speaking || appearance.displayMode.animates || profile.glitch || profile.mark.hasIdleMotion
-                || (profile.mark.usesSharedPose && profile.motion != .voice) || (startupAt != nil && introActive)),
+                || (profile.mark.usesSharedPose && profile.motion != .voice) || playingIntro),
             fullScreen: fullScreen).frame(width: 0, height: 0))
         .task(id: beatEnd) {
             guard let beatEnd else { return }
@@ -101,7 +106,7 @@ struct DialogueStageView: View {
         }
         .task(id: startupAt) {
             guard let startupAt else { introActive = false; return }
-            do { try await Task.sleep(for: .seconds(max(0, StartupRibbon.duration + startupAt.timeIntervalSinceNow))) }
+            do { try await Task.sleep(for: .seconds(max(0, GlyphOverture.duration + startupAt.timeIntervalSinceNow))) }
             catch { return }
             introActive = false
         }

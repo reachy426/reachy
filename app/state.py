@@ -35,8 +35,7 @@ class BridgeRuntime:
         self.stage, self.error, self.hardware_error = "init", "", ""
         self.mac_audio = mac_audio and not fake
         self.audio_available = not self.mac_audio
-        autostart = self.mac_audio and selected_voice_backend() == "local"
-        self.desired: tuple[str, str] | None = ("voice", "eve_cute") if autostart else None
+        self.desired, self.start_live_on_audio = console_audio.startup_plan(self.mac_audio)
         self.offline = os.environ.get("REACHY_OFFLINE", "") == "1"
         self._telemetry: asyncio.Task | None = None
         self._transition, self._hardware = asyncio.Lock(), asyncio.Lock()
@@ -110,6 +109,7 @@ class BridgeRuntime:
                 self.desired = mode, fx
                 return {"mode": mode, "starting": False}
             self._session_launch.start(self.get_session(), mode, fx, reload)
+            self.start_live_on_audio = False
             if self.mac_audio and mode != "music":
                 self.desired = None if manual_voice else (mode, fx)
             self.error = ""

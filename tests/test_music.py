@@ -1,6 +1,4 @@
-"""听歌模式：歌词静默、唤醒词/手势退出、无音乐超时退出、工具切换。"""
-import contextlib
-import io
+"""听歌模式：明确指令、临时语音聊天、无音乐超时退出。"""
 import json
 import unittest
 
@@ -15,17 +13,20 @@ def sse(*deltas):
 
 
 class MusicModeTest(unittest.TestCase):
-    def test_lyrics_dropped_but_wake_word_passes(self):
+    def test_voice_chat_requires_typed_opt_in_each_time(self):
         mode = MusicMode(idle_exit_sec=20)
+        self.assertFalse(mode.configure_voice_chat("听歌时也跟我聊天"))
         mode.enter(0.0)
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            self.assertIsNone(mode.filter_text("这是歌词啊"))
-        self.assertIn("[MUSIC] 忽略歌词片段：这是歌词啊", buffer.getvalue())
-        self.assertTrue(mode.enabled)
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(mode.filter_text("小瑞，停一下"), "小瑞，停一下")
-        self.assertFalse(mode.enabled)
+        self.assertFalse(mode.voice_chat)
+        self.assertTrue(mode.configure_voice_chat("小瑞，听歌时也跟我聊天！"))
+        mode.enter(manual=True)
+        self.assertTrue(mode.voice_chat)
+        self.assertTrue(mode.configure_voice_chat("听歌时只显示字幕"))
+        self.assertFalse(mode.voice_chat)
+        self.assertTrue(mode.configure_voice_chat("听歌时也跟我聊天"))
+        mode.exit("test")
+        mode.enter()
+        self.assertFalse(mode.voice_chat)
 
     def test_sound_refreshes_timeout_even_without_bpm_lock(self):
         mode = MusicMode(idle_exit_sec=20)

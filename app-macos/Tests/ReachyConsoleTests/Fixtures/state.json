@@ -2,7 +2,7 @@
   "version": "1.0.0",
   "stage": "connected",
   "error": "",
-  "bridgeId": "418b7400c1e84146b717f63cc20ffd9f",
+  "bridgeId": "397b5a090c2743309fe60b56f3f2e09c",
   "eventSeq": 10,
   "fake": true,
   "offline": false,
@@ -29,8 +29,10 @@
     "state": "LISTENING",
     "rms": 0.0,
     "music": false,
+    "muted": false,
     "moveParts": [
-      "antennas"
+      "antennas",
+      "head"
     ],
     "fx": "eve_cute",
     "fxParams": {

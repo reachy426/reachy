@@ -1,4 +1,4 @@
-"""brain/music_intent.py — 听歌模式文本意图：歌词丢弃、控制直执、提问交 LLM。"""
+"""Route music-mode speech after its subtitle has been emitted."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ _CONTROL = {"next": player_control.next_track,
 
 
 def _execute(fsm, verdict: str) -> None:
-    music.exit_by_user(f"播放控制 {verdict}")
     if verdict.startswith("volume_set:"):
         task = asyncio.to_thread(player_control.set_volume, int(verdict.split(":", 1)[1]))
     elif verdict == "volume_up":
@@ -34,8 +33,8 @@ def handle(fsm, text: str) -> bool:
     if not music.enabled:
         return False
     verdict = music.classify(text)
-    if verdict == "lyrics":
-        print("[MUSIC] 忽略歌词片段", flush=True)
+    if verdict == "exit":
+        music.exit_by_user("退出音乐模式")
         return True
     if verdict == "switch":
         music.switch_style()
@@ -45,8 +44,7 @@ def handle(fsm, text: str) -> bool:
         asyncio.create_task(asyncio.to_thread(player_control.pause_playback))
         fsm.overlay.trigger("nod", time.monotonic())
         return True
-    if verdict in _CONTROL or verdict.startswith("volume_set:"):
+    if verdict in _CONTROL or verdict.startswith("volume_"):
         _execute(fsm, verdict)
         return True
-    music.exit_by_user("用户指令")  # 提问/唤醒：退出并把该句交给 LLM
-    return False
+    return not music.voice_chat

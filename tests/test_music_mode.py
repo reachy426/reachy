@@ -1,4 +1,4 @@
-"""听歌模式：控制词汇库直执、歌词丢弃、提问退出交 LLM、默认音乐模式。"""
+"""听歌模式：明确指令直执、普通语音仅字幕、临时语音聊天。"""
 import asyncio
 import contextlib
 import io
@@ -25,7 +25,7 @@ class ClassifyTest(unittest.TestCase):
 
     def test_control_vocabulary(self):
         cases = {
-            "我要飞得更高": "lyrics",
+            "我要飞得更高": "transcript",
             "暂停": "pause",
             "停一下": "pause",
             "下一首": "next",
@@ -35,9 +35,13 @@ class ClassifyTest(unittest.TestCase):
             "大点声": "volume_up",
             "声音小一点": "volume_down",
             "音量调到42": "volume_set:42",
-            "现在几点了？": "exit",
-            "聊聊天吧": "exit",
-            "小瑞": "exit",
+            "现在几点了？": "transcript",
+            "聊聊天吧": "transcript",
+            "小瑞": "transcript",
+            "为什么不播下一首？": "transcript",
+            "不要切歌": "transcript",
+            "小瑞，请暂停音乐。": "pause",
+            "退出听歌模式": "exit",
             "停止音乐": "stop",
             "别放了": "stop",
             "关掉音乐": "stop",
@@ -91,9 +95,9 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
         with patch("brain.music_intent.player_control.next_track",
                    return_value="切下一首成功。"):
             fsm, log, phases = await self._listen("下一首", mode)
-        self.assertNotIn("transcript", phases)
+        self.assertIn("transcript", phases)
         self.assertEqual(fsm.transcripts.qsize(), 0)  # 本地执行，不交 LLM
-        self.assertFalse(mode.enabled)
+        self.assertTrue(mode.enabled)
         self.assertIn("[MUSIC] 执行 next", log)
 
     async def test_stop_music_exits_and_pauses(self):
@@ -106,22 +110,25 @@ class RuntimeGateTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mode.enabled)
         self.assertIn("[MUSIC] 退出听歌模式", log)
 
-    async def test_question_exits_and_reaches_llm(self):
+    async def test_question_and_lyrics_show_subtitles_without_reply_or_interrupt(self):
         mode = MusicMode()
         mode.enter()
-        fsm, _log, phases = await self._listen("现在几点了？", mode)
-        self.assertIn("transcript", phases)
-        self.assertEqual(fsm.transcripts.qsize(), 1)
-        self.assertFalse(mode.enabled)
+        for text in ("现在几点了？", "我要飞得更高", "听歌时也跟我聊天"):
+            fsm, log, phases = await self._listen(text, mode)
+            self.assertEqual(phases, ["transcript"])
+            self.assertNotIn(text, log)
+            self.assertEqual(fsm.transcripts.qsize(), 0)
+            self.assertTrue(mode.enabled)
+            self.assertFalse(mode.voice_chat)
 
-    async def test_lyrics_still_ignored(self):
+    async def test_typed_opt_in_enables_speech_without_leaving_music(self):
         mode = MusicMode()
         mode.enter()
-        fsm, log, phases = await self._listen("我要飞得更高", mode)
-        self.assertNotIn("transcript", phases)
-        self.assertNotIn("我要飞得更高", log)
-        self.assertEqual(fsm.transcripts.qsize(), 0)
-        self.assertIn("[MUSIC] 忽略歌词片段", log)
+        with patch("brain.runtime.music", mode):
+            self.assertTrue(main.ReachyFSM(FakeMini()).submit_text("听歌时也跟我聊天", Mock()))
+        fsm, _log, phases = await self._listen("现在几点了？", mode)
+        self.assertEqual(fsm.transcripts.get_nowait(), (None, "现在几点了？"))
+        self.assertEqual(phases, ["transcript"])
         self.assertTrue(mode.enabled)
 
     async def test_normal_mode_passes_text(self):

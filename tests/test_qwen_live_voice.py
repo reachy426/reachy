@@ -8,12 +8,13 @@ from unittest.mock import AsyncMock, Mock
 import numpy as np
 import pytest
 
-from app import catalog, fake
+from app import catalog, console_audio, fake
 from app.events import EventBus
 from app.live_settings import LIVE_DEFAULTS, LiveConfigurationError, live_options
 from app.session import RobotSession
 from app.session_launch import SessionStartError
 from app.state import BridgeRuntime
+from brain.music import music
 
 
 @pytest.fixture
@@ -27,7 +28,6 @@ def live_env(monkeypatch):
     monkeypatch.setenv("QWEN_LIVE_VOICE", "qingyou")
     monkeypatch.setenv("QWEN_LIVE_INSTRUCTIONS", "用粤语回答")
     return monkeypatch
-
 
 def test_live_configuration_and_catalog(live_env):
     live_env.setattr(catalog, "read_env", dict)
@@ -46,7 +46,6 @@ def test_live_configuration_and_catalog(live_env):
         with pytest.raises(catalog.CatalogError):
             catalog.validate({key: value})
 
-
 def test_missing_key_fails_before_opening_audio(live_env):
     live_env.delenv("DASHSCOPE_API_KEY")
     audio = Mock()
@@ -54,7 +53,6 @@ def test_missing_key_fails_before_opening_audio(live_env):
     with pytest.raises(LiveConfigurationError, match="DASHSCOPE_API_KEY"):
         asyncio.run(session.start(mode="voice"))
     audio.assert_not_called()
-
 
 def test_mac_audio_does_not_autoconnect_live(live_env):
     async def scenario():
@@ -77,8 +75,10 @@ def test_mac_audio_does_not_autoconnect_live(live_env):
     pytest.importorskip("websockets.asyncio.client")
     asyncio.run(scenario())
 
-
-def test_live_roundtrip_and_barge_in(live_env):
+@pytest.mark.parametrize(("platform", "automatic"), [(False, False), (True, True)])
+def test_live_roundtrip_and_barge_in(live_env, platform, automatic):
+    if platform:
+        live_env.delenv("QWEN_LIVE_WORKSPACE_ID")
     from websockets.asyncio.server import serve
 
     from brain import live
@@ -87,7 +87,6 @@ def test_live_roundtrip_and_barge_in(live_env):
         first, pending, done, closed = (asyncio.Event() for _ in range(4))
         played = []
         hello, stale, reply = 1000, 2000, 3000
-
         class Audio(fake.FakeDuplex):
             async def write(self, chunk):
                 sample = round(float(chunk[0]) * 32768)
@@ -96,11 +95,9 @@ def test_live_roundtrip_and_barge_in(live_env):
                     await asyncio.Future()  # barge-in must cancel even a blocked write
                 played.append(sample)
                 (first if sample == hello else done).set()
-
         async def handler(ws):
             async def send(kind, **fields):
                 await ws.send(json.dumps({"type": kind, **fields}))
-
             async def audio(sample, start):
                 delta = base64.b64encode(np.full(480, sample, dtype="<i2")).decode()
                 await send("session.output_audio.delta", delta=delta, start_ms=start, end_ms=start + 20)
@@ -116,9 +113,9 @@ def test_live_roundtrip_and_barge_in(live_env):
             assert frame["type"] == "session.input_audio.append"
             assert len(base64.b64decode(frame["audio"])) == 960
             await send("session.input_transcript.delta", delta="你好呀", start_ms=30, end_ms=60)
-            await send("session.output_transcript.delta", delta="机器人第一句", start_ms=80, end_ms=100)
             await audio(hello, 100)
             await first.wait()
+            await send("session.output_transcript.delta", delta="机器人第一句", start_ms=100, end_ms=120)
             await send("session.input_transcript.delta", delta="机器人第一句", start_ms=120, end_ms=150)
             await audio(stale, 140)  # echo must not block playback
             await pending.wait()
@@ -131,35 +128,42 @@ def test_live_roundtrip_and_barge_in(live_env):
                     await send("session.closed", reason="close_requested")
                     closed.set()
                     return
-
         async with serve(handler, "127.0.0.1", 0) as server:
             port = next(iter(server.sockets)).getsockname()[1]
             connect = live.LiveConnect
-
             def connect_local(url, **kwargs):
-                assert url == "wss://llm-test.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/live?model=qwen-audio-3.1-live"
+                host = "maas.qianwenaiapi.com" if platform else "llm-test.ap-southeast-1.maas.aliyuncs.com"
+                assert url == f"wss://{host}/api-ws/v1/live?model=qwen-audio-3.1-live"
                 return connect(f"ws://127.0.0.1:{port}", **kwargs)
 
             live_env.setattr(live, "LiveConnect", connect_local)
-            local_engine = Mock(side_effect=AssertionError("must not warm a local engine"))
+            local_tts = Mock(wraps=fake.FakeTTS)
             bus = EventBus()
             runtime = BridgeRuntime(bus)
             session = RobotSession(None, bus, factories=fake.factories() | {
-                "allow_live": True, "duplex": Audio, "stt": local_engine, "tts": local_engine, "chat": local_engine,
+                "allow_live": True, "duplex": Audio, "tts": local_tts,
             })
             runtime.session = session
             try:
                 await session.start(fx="eve_cute")
                 assert session.snapshot()["llmEngine"] == "qwen_live"
-                assert not session.snapshot()["ttsReady"]
-                assert session.duplex.fx is None
+                assert not session.snapshot()["ttsReady"] and session.duplex.fx is None
                 await asyncio.wait_for(done.wait(), 2)
                 assert played == [hello, reply]
-                assert any(row["data"].get("phase") == "interrupted" for row in bus.since())
-                assert (await runtime.set_music(True, None))["enabled"]
-                assert closed.is_set()  # Shutdown joins the cloud socket before enabling music.
-                await asyncio.sleep(0)
-                assert session.mode == "music"
+                phases = {(d["phase"], d.get("text")) for row in bus.since() if row["type"] == "dialogue" and (d := row["data"])}
+                assert {("speaking", ""), ("caption", "机器人第一句"), ("interrupted", None)} <= phases
+                local_tts.assert_not_called()
+                if automatic:
+                    music.enter()
+                    await console_audio.follow_music(runtime)
+                else:
+                    assert (await runtime.set_music(True, None))["enabled"]
+                assert closed.is_set()  # Join the cloud socket before starting local interaction.
+                task = runtime._session_launch._task
+                assert task is not None
+                await asyncio.wait_for(task, 2)
+                assert session.mode == "music" and session.snapshot()["ttsReady"]
+                assert music.manual is not automatic
             finally:
                 await runtime.shutdown()
             assert closed.is_set()
@@ -167,11 +171,10 @@ def test_live_roundtrip_and_barge_in(live_env):
                     if row["type"] == "transcript"] == [
                 ("user", "你好呀"), ("robot", "机器人第一句"), ("user", "等一下"), ("robot", "我在听"),
             ]
-            local_engine.assert_not_called()
+            local_tts.assert_called_once()
 
     pytest.importorskip("websockets.asyncio.server")
     asyncio.run(asyncio.wait_for(scenario(), 5))
-
 
 def test_cli_stops_while_live_handshake_is_pending(live_env):
     pytest.importorskip("websockets.asyncio.client")
@@ -181,11 +184,9 @@ def test_cli_stops_while_live_handshake_is_pending(live_env):
     async def scenario():
         entered, stop = asyncio.Event(), asyncio.Event()
         audio = fake.FakeDuplex()
-
         async def open_socket():
             entered.set()
             await asyncio.Future()
-
         socket = Mock(open=AsyncMock(side_effect=open_socket), close=AsyncMock())
         live_env.setattr(session_live, "LiveSession", Mock(return_value=socket))
         live_env.setattr(main, "RobotSession", lambda mini, factories: RobotSession(
@@ -196,5 +197,4 @@ def test_cli_stops_while_live_handshake_is_pending(live_env):
         await cli
         socket.close.assert_awaited_once()
         assert audio._stop.is_set()
-
     asyncio.run(asyncio.wait_for(scenario(), 3))

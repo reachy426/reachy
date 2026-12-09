@@ -6,7 +6,7 @@ import sys
 import time
 from typing import Any
 
-from app import session_hardware
+from app import console_audio, session_hardware
 from app.actions import limits
 from config import config
 from robot.audio_devices import query_devices
@@ -30,7 +30,8 @@ def bridge_snapshot(runtime, version: str) -> dict[str, Any]:
         "bridgeId": runtime.bus.bridge_id, "eventSeq": event_seq,
         "fake": runtime.fake, "offline": runtime.offline, "serial": runtime.serial,
         "hardwareError": runtime.hardware_error, "sessionStarting": runtime._session_launch.pending,
-        "audioWaiting": runtime.mac_audio and not runtime.audio_available and runtime.desired is not None,
+        "audioWaiting": runtime.mac_audio and not runtime.audio_available
+        and (runtime.desired is not None or runtime.start_live_on_audio),
         "daemon": {"host": runtime.host, "port": runtime.port,
                    "reachable": runtime.mini is not None and not runtime._motion_failed},
         "limits": limits(), "session": runtime.session.snapshot() if runtime.session is not None else None,
@@ -41,6 +42,7 @@ async def telemetry(runtime) -> None:
     while True:
         try:
             await session_hardware.check(runtime)
+            await console_audio.follow_music(runtime)
             if runtime.session is not None:
                 snap = runtime.session.snapshot()
                 runtime.bus.emit("telemetry", **snap, t=time.time(), stage=runtime.stage,

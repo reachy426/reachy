@@ -22,7 +22,9 @@ struct SettingsApplyBar: View {
     }
 
     private var requiresPersist: Bool { restarts.contains("process") }
-    private var restartsForMedia: Bool { changes.contains { $0.group == "media" && $0.restart == "process" } }
+    private var restartsBridge: Bool {
+        changes.contains { $0.env == "REACHY_VOICE_BACKEND" || ($0.group == "media" && $0.restart == "process") }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -45,10 +47,10 @@ struct SettingsApplyBar: View {
                     .toggleStyle(.checkbox).disabled(requiresPersist || submitting)
                 Toggle(locale.ui("立即重启子系统"), isOn: $restart).toggleStyle(.checkbox)
                     .disabled(submitting || restarts.allSatisfy { $0 == "process" })
-                Button(locale.ui("应用")) {
+                Button(locale.ui(restartsBridge ? "应用并重启后端" : "应用")) {
                     let values = Dictionary(uniqueKeysWithValues: changes.map { ($0.env, draft[$0.env] ?? nil) })
                     let write = persist || requiresPersist
-                    let restartBridge = restartsForMedia
+                    let restartBridge = restartsBridge
                     let reload = restart && !restartBridge
                     submitting = true
                     Task {
