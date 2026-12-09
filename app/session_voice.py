@@ -41,9 +41,12 @@ async def start_voice(session, fsm, duplex, *, vad_listen=None, vad_speak=None,
             session.llm = model
 
     fsm.pet_audio = session.pet
+    session.stt, session.tts = stt or session.stt, tts or session.tts
+    if not getattr(duplex, "capture_enabled", True):
+        await load_tts()  # Keep manual playback without loading a listener or STT.
+        return
     fsm.vads = (vad_listen or session._factory["vad"](energy_threshold=0.013),
                 vad_speak or session._factory["vad"](energy_threshold=0.048))
-    session.stt, session.tts = stt or session.stt, tts or session.tts
     # Keep beat detection fed while voice models warm up, but never have two mic readers.
     reader = asyncio.create_task(session._read_music(fsm, duplex))
     try:

@@ -1,9 +1,11 @@
 """PortAudio device discovery shared by the console and its diagnostics."""
 
+import os
 import threading
 
 import sounddevice as sd
 
+from app.media_settings import MIC_DEVICE, MIC_ENABLED, OUTPUT_DEVICE, enabled
 from config import config
 
 _device_lock = threading.Lock()
@@ -15,7 +17,20 @@ def system_devices() -> tuple[int, int]:
         sd._terminate()
         sd._initialize()
         mic, speaker = sd.default.device
-        return mic, speaker
+        devices = sd.query_devices()
+        return (
+            _resolve(devices, MIC_DEVICE, "max_input_channels", mic) if enabled(MIC_ENABLED) else -1,
+            _resolve(devices, OUTPUT_DEVICE, "max_output_channels", speaker),
+        )
+
+
+def _resolve(devices, key: str, channels: str, default: int) -> int:
+    if not (name := os.environ.get(key)):
+        return default
+    matches = [i for i, dev in enumerate(devices) if dev["name"] == name and dev[channels] > 0]
+    if len(matches) != 1:
+        raise RuntimeError(f"找不到唯一的音频设备：{name}")
+    return matches[0]
 
 
 def query_devices():

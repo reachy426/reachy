@@ -14,6 +14,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    MediaSettings(draft: $draft)
                     VersionsView()
                     runtimeCard
                     if BridgeProcess.testRepo == nil { secretsCard }

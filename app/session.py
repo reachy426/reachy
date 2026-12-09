@@ -8,6 +8,7 @@ from typing import Any
 
 from app.finish_task import finish
 from app.live_settings import LiveConfigurationError, live_enabled, preflight_live
+from app.media_settings import MIC_ENABLED, enabled
 from app.session_control import SessionControl
 from app.session_io import close_chat, close_session, halt, open_io, reset_io
 from app.session_voice import start_voice
@@ -67,6 +68,8 @@ class RobotSession(SessionControl):
         if mode != "voice":
             return
         if live_enabled():
+            if not enabled(MIC_ENABLED):
+                raise LiveConfigurationError("麦克风已关闭，无法启动千问 Live")
             if not self._factory.get("allow_live", True):
                 raise LiveConfigurationError("演示模式不连接付费千问 Live；请切回 local 或关闭演示模式")
             preflight_live()

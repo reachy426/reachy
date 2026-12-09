@@ -16,6 +16,7 @@ from contextlib import suppress
 import numpy as np
 import sounddevice as sd
 
+from app.media_settings import MIC_ENABLED, enabled
 from config import config, output_volume
 from robot.audio_devices import reachy_device
 
@@ -34,11 +35,14 @@ class DuplexAudio:
     """单一全双工 sd.Stream：一个设备句柄、一个回调，同时采集与播放。"""
 
     def __init__(self, device: int | tuple[int | None, int | None] | None = None, gain: float = 2.0) -> None:
-        self.device = device if device is not None else reachy_device()
-        if self.device is None:
+        device = device if device is not None else reachy_device()
+        if device is None:
             raise RuntimeError(f"未找到全双工设备：{config.audio_device_keyword}")
-        if isinstance(self.device, tuple) and any(idx is None or idx < 0 for idx in self.device):
-            raise RuntimeError("Mac 需要可用的默认麦克风和扬声器")
+        self.capture_enabled = enabled(MIC_ENABLED)
+        mic, speaker = device if isinstance(device, tuple) else (device, device)
+        if speaker is None or speaker < 0 or (self.capture_enabled and (mic is None or mic < 0)):
+            raise RuntimeError("Mac 需要可用的音频设备")
+        self.device = (mic, speaker)
         self.gain = gain
         self.output_volume = output_volume()
         self._output_current = self.output_volume
@@ -47,7 +51,7 @@ class DuplexAudio:
         self._spk: queue.Queue[tuple[np.ndarray, Callable[[], None] | None]] = queue.Queue(maxsize=24)
         self._partial = np.zeros(0, dtype=np.float32)
         self._lock = threading.Lock()
-        self._stream: sd.Stream | None = None
+        self._stream: sd.Stream | sd.OutputStream | None = None
         self._playing = False
         self._silent_frames = 0
         self.underruns = 0          # 播放期间缓冲耗尽（输出静音）的次数
@@ -59,12 +63,13 @@ class DuplexAudio:
         """当前回调是否正在输出非静音样本（带滞后，避免块间静音闪断误切换 VAD 门限）。"""
         return self._playing
 
-    # ---- 内部回调与线程安全桥接 ----
-
     def _on_audio(self, indata, outdata, frames, time_info, status) -> None:
-        was_playing = self._playing
         chunk = np.clip(indata[:, 0] * self.gain, -1.0, 1.0)  # 取 ch0 + 软件增益限幅
-        self._loop.call_soon_threadsafe(self._put_mic, chunk.copy())
+        self._loop.call_soon_threadsafe(self._put_mic, chunk)
+        self._on_output(outdata, frames, time_info, status)
+
+    def _on_output(self, outdata, frames, time_info, status) -> None:
+        was_playing = self._playing
         starts: list[Callable[[], None]] = []
         out = self._read_spk(frames, starts)
         volume = self.output_volume
@@ -120,18 +125,12 @@ class DuplexAudio:
         self._read_spk_underrun = filled < n
         return out
 
-    # ---- 对外接口 ----
-
     def start(self) -> None:
-        self._stream = sd.Stream(
-            device=self.device if isinstance(self.device, tuple) else (self.device, self.device),
-            samplerate=SAMPLE_RATE,
-            channels=(1, 1),
-            dtype="float32",
-            blocksize=FRAME_SAMPLES,
-            latency="low",
-            callback=self._on_audio,
-        )
+        options = {"samplerate": SAMPLE_RATE, "dtype": "float32", "blocksize": FRAME_SAMPLES, "latency": "low"}
+        if self.capture_enabled:
+            self._stream = sd.Stream(device=self.device, channels=(1, 1), callback=self._on_audio, **options)
+        else:
+            self._stream = sd.OutputStream(device=self.device[1], channels=1, callback=self._on_output, **options)
         self._stream.start()
 
     def drain(self) -> None:

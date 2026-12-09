@@ -8,7 +8,15 @@ final class AudioDeviceMonitor {
         let input: AudioDeviceID
         let output: AudioDeviceID
 
-        var ready: Bool { input != kAudioObjectUnknown && output != kAudioObjectUnknown }
+        var topology: [AudioDeviceID] = []
+        var requiresInput = true
+        var inputSelected = false
+        var outputSelected = false
+
+        var ready: Bool {
+            (!requiresInput || inputSelected || input != kAudioObjectUnknown)
+                && (outputSelected || output != kAudioObjectUnknown)
+        }
     }
 
     private let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
@@ -55,9 +63,40 @@ final class AudioDeviceMonitor {
         return stream
     }
 
-    var devices: Devices {
-        Devices(input: Self.device(kAudioHardwarePropertyDefaultInputDevice),
-                output: Self.device(kAudioHardwarePropertyDefaultOutputDevice))
+    func devices(mic: Bool, inputSelected: Bool, outputSelected: Bool) -> Devices {
+        Devices(input: mic && !inputSelected ? Self.device(kAudioHardwarePropertyDefaultInputDevice) : 0,
+                output: outputSelected ? 0 : Self.device(kAudioHardwarePropertyDefaultOutputDevice),
+                topology: inputSelected || outputSelected ? Self.topology() : [],
+                requiresInput: mic, inputSelected: inputSelected, outputSelected: outputSelected)
+    }
+
+    // Enumerate live CoreAudio devices rather than PortAudio's open-stream snapshot.
+    static func deviceNames(input: Bool) -> [String] {
+        topology().compactMap { id in
+            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                mScope: input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain)
+            var size: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &size) == noErr, size > 0 else { return nil }
+            var nameAddress = address(kAudioObjectPropertyName)
+            var name: Unmanaged<CFString>?
+            size = UInt32(MemoryLayout.size(ofValue: name))
+            guard AudioObjectGetPropertyData(id, &nameAddress, 0, nil, &size, &name) == noErr else { return nil }
+            return name?.takeRetainedValue() as String?
+        }
+    }
+
+    private static func topology() -> [AudioDeviceID] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = address(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.stride)
+        let status = ids.withUnsafeMutableBufferPointer {
+            guard let buffer = $0.baseAddress else { return OSStatus(kAudioHardwareUnspecifiedError) }
+            return AudioObjectGetPropertyData(system, &address, 0, nil, &size, buffer)
+        }
+        return status == noErr ? ids.sorted() : []
     }
 
     func stop() {

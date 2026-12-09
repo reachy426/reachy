@@ -10,6 +10,8 @@ from __future__ import annotations
 import threading
 import time
 
+from app.media_settings import CAMERA_ENABLED, enabled
+from robot.camera_devices import pick_camera
 from robot.eyes import Eyes
 
 _MOVE = 0.08  # 归一化坐标上的位移，小于此视为抖动
@@ -57,6 +59,8 @@ class FaceTracker:
         self.frames = 0  # 实际处理（检测）帧数，供自检统计 FPS
         self._session = None
         self._delegate = None
+        if not enabled(CAMERA_ENABLED):
+            return
         try:
             import AVFoundation as AV
             import CoreMedia as CM
@@ -66,7 +70,11 @@ class FaceTracker:
             print(f"[vision] pyobjc 不可用，视觉注视关闭：{type(exc).__name__}: {exc}", flush=True)
             return
         self._CM, self._Vision = CM, Vision
-        device = self._pick_device(AV, keywords, index)
+        try:
+            device = pick_camera(AV, keywords, index)
+        except Exception as exc:  # noqa: BLE001 — discovery failure disables tracking
+            print(f"[vision] 相机查询失败：{exc}", flush=True)
+            return
         if device is None:
             print("[vision] 未找到可用相机，视觉注视关闭（无相机降级）", flush=True)
             return
@@ -91,22 +99,6 @@ class FaceTracker:
         self.available = True
         print(f"[vision] 相机就绪：{device.localizedName()}（{fps} FPS 节流，Vision 人脸检测）", flush=True)
         threading.Thread(target=self._start, args=(AV, session), daemon=True).start()
-
-    # ---- 设备选择 ----
-
-    def _pick_device(self, AV, keywords: list[str], index: int | None):
-        try:
-            devices = AV.AVCaptureDevice.devicesWithMediaType_(AV.AVMediaTypeVideo)
-        except Exception:  # noqa: BLE001
-            return None
-        if index is not None and 0 <= index < len(devices):
-            return devices[index]
-        if keywords:
-            for dev in devices:
-                name = dev.localizedName() or ""
-                if any(k.lower() in name.lower() for k in keywords):
-                    return dev
-        return devices[0] if devices else None  # 无关键字命中 → 首台相机兜底
 
     # ---- 采集与检测 ----
 

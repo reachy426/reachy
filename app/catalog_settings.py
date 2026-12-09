@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from app import media_settings as media
 from app.live_settings import LIVE_REGIONS, LIVE_VOICES
 from brain.tts import LOCAL_TTS, TTS_BACKENDS
 from config import TTS_SPEAKERS
@@ -14,7 +15,6 @@ SECRETS = (
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY",
     "VLM_API_KEY", "SPOTIFY_CLIENT_ID", "DASHSCOPE_API_KEY", "FISH_AUDIO_API_KEY", "SEED_TTS_API_KEY",
 )
-
 _IN_PROCESS = frozenset({
     "MIXER_HZ", "REACHY_OUTPUT_VOLUME", "REACHY_AGENT_ENABLED", "STT_INITIAL_PROMPT",
     "STT_RECHECK", "STT_KEEP_YUE", "LLM_MODE", "OPENAI_CHAT_ENABLED", "OPENAI_CHAT_MODEL",
@@ -23,16 +23,18 @@ _IN_PROCESS = frozenset({
     "TTS_SPEAKER", "TTS_REF_AUDIO", "TTS_REF_TEXT", "TTS_MIXED_LANGUAGE", "TTS_ZH_TEMPERATURE",
     "TTS_EN_TEMPERATURE", "TTS_TOP_P", "TTS_REPETITION_PENALTY",
 })
-
-
 def _spec(env: str, field: str | None, group: str, label: str, kind: str = "text",
           restart: str = "hot", **extra) -> dict:
     row = {"env": env, "field": field, "group": group, "label": label,
            "type": kind, "restart": restart if env in _IN_PROCESS else "process"}
     row.update(extra)
     return row
-
 SETTINGS: tuple[dict, ...] = (
+    _spec(media.CAMERA_ENABLED, None, "media", "摄像头", "bool", default=True),
+    _spec(media.CAMERA_DEVICE, None, "media", "摄像头设备"),
+    _spec(media.MIC_ENABLED, None, "media", "麦克风", "bool", default=True),
+    _spec(media.MIC_DEVICE, None, "media", "麦克风设备"),
+    _spec(media.OUTPUT_DEVICE, None, "media", "扬声器设备"),
     _spec("TTS_BACKEND", None, "tts_provider", "TTS 引擎（云端仅发送待朗读文本）", "choice", choices=list(TTS_BACKENDS), default=LOCAL_TTS),
     _spec("FISH_AUDIO_API_KEY", None, "tts_provider", "Fish Audio API Key（钥匙串）", "secret"),
     _spec("FISH_AUDIO_VOICE_ID", None, "tts_provider", "Fish Audio 音色 ID（两个 Fish 模型共用）"),
@@ -40,17 +42,14 @@ SETTINGS: tuple[dict, ...] = (
     _spec("SEED_TTS_VOICE_ID", None, "tts_provider", "Seed TTS 3.0 音色 ID"),
     _spec("REACHY_HOST", "reachy_host", "conn", "Daemon 主机", restart="session"),
     _spec("REACHY_PORT", "reachy_port", "conn", "Daemon 端口", "int", "session", min=1, max=65535),
-    _spec("REACHY_MEDIA_BACKEND", "reachy_media_backend", "conn", "媒体后端", "choice",
-          "session", choices=["no_media", "default"]),
+    _spec("REACHY_MEDIA_BACKEND", "reachy_media_backend", "conn", "媒体后端", "choice", "session", choices=["no_media", "default"]),
     _spec("AUDIO_DEVICE_KEYWORD", "audio_device_keyword", "conn", "音频设备关键字", restart="session"),
-    _spec("AUDIO_DEVICE_INDEX", "audio_device_index", "conn", "音频设备索引", "int",
-          "session", min=-1, max=64),
+    _spec("AUDIO_DEVICE_INDEX", "audio_device_index", "conn", "音频设备索引", "int", "session", min=-1, max=64),
     _spec("CAMERA_KEYWORDS", "camera_keywords", "conn", "相机关键字（逗号分隔）", "list", "session"),
     _spec("CAMERA_INDEX", "camera_index", "conn", "相机索引", "int", "session", min=-1, max=64),
-    _spec("REACHY_FX", None, "voice", "声线预设", "choice", "hot",
-          choices=["clean", "eve_cute", "walle_metal", "pocket_bot", "tiny_spk", "none"]),
+    _spec("REACHY_FX", None, "voice", "声线预设", "choice", "hot", choices=["clean", "eve_cute", "walle_metal", "pocket_bot", "tiny_spk", "none"]),
     _spec("REACHY_FX_PARAMS", None, "voice", "声线参数文件", "path", "process"),
-    _spec("REACHY_OUTPUT_VOLUME", "output_volume", "voice", "Reachy 扬声器音量", "int", "hot", min=0, max=100, step=1),
+    _spec("REACHY_OUTPUT_VOLUME", "output_volume", "media", "扬声器音量", "int", "hot", min=0, max=100, step=1),
     _spec("REACHY_VOICE_BACKEND", None, "voice", "语音后端（Live 上传麦克风）", "choice", choices=["local", "qwen_live"]),
     _spec("DASHSCOPE_API_KEY", None, "voice", "千问 Live API Key（钥匙串）", "secret"),
     _spec("QWEN_LIVE_REGION", None, "voice", "千问 Live 地域", "choice", choices=list(LIVE_REGIONS)),

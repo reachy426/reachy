@@ -9,6 +9,8 @@ from __future__ import annotations
 import threading
 import time
 
+from app.media_settings import CAMERA_ENABLED, enabled
+from robot.camera_devices import pick_camera
 from robot.frame import cgimage_jpeg, frame_cgimage
 
 
@@ -16,25 +18,16 @@ class GrabError(RuntimeError):
     """相机不可用或超时。"""
 
 
-def _pick_device(AV, keywords: list[str], index: int | None):
-    devices = AV.AVCaptureDevice.devicesWithMediaType_(AV.AVMediaTypeVideo)
-    if index is not None and 0 <= index < len(devices):
-        return devices[index]
-    for device in devices:
-        name = device.localizedName() or ""
-        if any(k.lower() in name.lower() for k in keywords):
-            return device
-    return devices[0] if devices else None
-
-
 def grab(keywords: list[str], index: int | None, timeout: float = 3.0) -> bytes:
     """返回 JPEG 字节；失败抛 GrabError（调用方转 503）。"""
+    if not enabled(CAMERA_ENABLED):
+        raise GrabError("摄像头已关闭")
     try:
         import AVFoundation as AV
         from libdispatch import DISPATCH_QUEUE_SERIAL, dispatch_queue_create  # ty: ignore[missing-module-member]
     except Exception as exc:  # pyobjc 缺失时明确报错
         raise GrabError(f"pyobjc 不可用：{type(exc).__name__}: {exc}") from exc
-    device = _pick_device(AV, keywords, index)
+    device = pick_camera(AV, keywords, index)
     if device is None:
         raise GrabError("没有可用相机")
     done = threading.Event()

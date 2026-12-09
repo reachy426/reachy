@@ -22,6 +22,7 @@ struct SettingsApplyBar: View {
     }
 
     private var requiresPersist: Bool { restarts.contains("process") }
+    private var restartsForMedia: Bool { changes.contains { $0.group == "media" && $0.restart == "process" } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -47,7 +48,8 @@ struct SettingsApplyBar: View {
                 Button(locale.ui("应用")) {
                     let values = Dictionary(uniqueKeysWithValues: changes.map { ($0.env, draft[$0.env] ?? nil) })
                     let write = persist || requiresPersist
-                    let reload = restart
+                    let restartBridge = restartsForMedia
+                    let reload = restart && !restartBridge
                     submitting = true
                     Task {
                         defer { submitting = false }
@@ -55,6 +57,7 @@ struct SettingsApplyBar: View {
                             for key in values.keys where draft[key] == values[key] {
                                 draft.removeValue(forKey: key)
                             }
+                            if restartBridge { await model.restartBridge() }
                         }
                     }
                 }

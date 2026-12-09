@@ -5,6 +5,7 @@ struct SettingRow: View {
     @Environment(\.locale) private var locale
     let item: SettingItem
     @Binding var draft: [String: String?]
+    var devices: [MediaDevice]? = nil
     @Environment(AppModel.self) private var model
     @State private var volume: Double?
 
@@ -40,7 +41,15 @@ struct SettingRow: View {
     }
 
     @ViewBuilder private var control: some View {
-        if item.env == "REACHY_OUTPUT_VOLUME" {
+        if let devices {
+            Picker(label, selection: Binding(get: { value }, set: { draft[item.env] = $0 })) {
+                Text(locale.ui(item.env == "REACHY_CAMERA_DEVICE" ? "自动选择" : "系统默认")).tag("")
+                if !value.isEmpty && !devices.contains(where: { $0.id == value }) {
+                    Text("\(locale.ui("设备不可用")) · \(value)").tag(value)
+                }
+                ForEach(devices) { device in Text(device.name).tag(device.id) }
+            }.labelsHidden()
+        } else if item.env == "REACHY_OUTPUT_VOLUME" {
             HStack(spacing: 8) {
                 let level = volume ?? Double(value) ?? 100
                 Slider(value: Binding(get: { level }, set: { volume = $0 }).quantized(in: 0...100, step: 1),

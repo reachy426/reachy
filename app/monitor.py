@@ -10,6 +10,7 @@ from app import session_hardware
 from app.actions import limits
 from config import config
 from robot.audio_devices import query_devices
+from robot.camera_devices import camera_devices
 
 
 def _peak_bytes() -> int:
@@ -52,6 +53,7 @@ async def telemetry(runtime) -> None:
 
 def devices(runtime) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
+    cameras: list[dict[str, str]] = []
     if not runtime.fake:
         try:
             rows = [{"index": i, "name": d["name"], "in": d["max_input_channels"],
@@ -59,5 +61,12 @@ def devices(runtime) -> dict[str, Any]:
                     for i, d in enumerate(query_devices())]
         except Exception as exc:  # noqa: BLE001 — 查设备失败只影响列表
             runtime.bus.emit("error", where="devices", message=str(exc))
-    return {"audio": rows, "cameraKeywords": config.camera_keywords,
+        try:
+            import AVFoundation as AV
+
+            cameras = [{"id": str(device.uniqueID()), "name": str(device.localizedName())}
+                       for device in camera_devices(AV)]
+        except Exception as exc:  # noqa: BLE001 — enumerate without opening a camera
+            runtime.bus.emit("error", where="cameras", message=str(exc))
+    return {"audio": rows, "cameras": cameras, "cameraKeywords": config.camera_keywords,
             "audioKeyword": config.audio_device_keyword, "serial": runtime.serial}

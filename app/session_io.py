@@ -6,6 +6,7 @@ from functools import partial
 
 from app.events import TeeQueue
 from app.finish_task import finish
+from app.media_settings import CAMERA_ENABLED, MIC_ENABLED, enabled
 from brain import vision_tool
 from brain.music import music
 from brain.runtime import ReachyFSM
@@ -29,7 +30,7 @@ async def open_io(session, duplex) -> None:
     from walle_pet import WallePetEngine
 
     session.pet = WallePetEngine()
-    if config.vision_enabled:
+    if enabled(CAMERA_ENABLED) and config.vision_enabled:
         session.vision = session._factory["vision"](config.camera_keywords, config.camera_index,
                                                    fps=config.vision_fps,
                                                    lost_seconds=config.vision_lost_seconds)
@@ -60,7 +61,9 @@ async def _open_capture(fsm, source, cancelled) -> None:
     def start():
         if cancelled.is_set():
             return None, "mic"
-        return source(fsm.dsp, config.music_audio_source, config.music_audio_device)
+        # An arbitrary legacy music input can itself be a hardware microphone.
+        device = config.music_audio_device if enabled(MIC_ENABLED) else ""
+        return source(fsm.dsp, config.music_audio_source, device)
 
     fsm.capture, audio_mode = await asyncio.to_thread(start)
     if audio_mode != "mic":
